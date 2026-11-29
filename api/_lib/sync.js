@@ -1,4 +1,5 @@
 // api/_lib/sync.js - Sincronización de vídeos del canal con Neon (la usan el cron y el panel /admin).
+import { getDelayDays, queueNewVideoNotifications, releaseDueVideos } from './delay.js';
 import { fetchCandidatesApi, fetchCandidatesRss, generateSlug, triggerDeploy } from './youtube.js';
 
 export async function runSync(pool, source = 'cron') {
@@ -16,6 +17,8 @@ export async function runSync(pool, source = 'cron') {
     const { rows: lastRows } = await pool.query('SELECT max(published_at) AS last FROM videos');
     const cutoff = lastRows[0].last ? new Date(new Date(lastRows[0].last).getTime() - 86400000) : new Date(0);
 
+    // Retraso configurable: el vídeo nuevo entra retenido y no se muestra hasta pasados N días desde su publicación en YouTube.
+    const delayDays = await getDelayDays(pool);
     let added = 0;
     const newVideos = [];
     for (const v of candidates) {
@@ -26,11 +29,11 @@ export async function runSync(pool, source = 'cron') {
       for (let n = 2; usedSlugs.has(slug); n++) slug = `${base}-${n}`;
       usedSlugs.add(slug);
       const r = await pool.query(
-        `INSERT INTO videos (youtube_id, slug, title, description, published_at, duration, views, likes, comments, is_scheduled, scheduled_date, source)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'youtube') ON CONFLICT (youtube_id) DO NOTHING`,
-        [v.id, slug, v.title, v.description, v.publishedAt, v.duration, v.views, v.likes, v.comments, v.isScheduled, v.isScheduled ? v.publishedAt : null]
+        `INSERT INTO videos (youtube_id, slug, title, description, published_at, duration, views, likes, comments, is_scheduled, scheduled_date, source, delay_hold)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'youtube',$12) ON CONFLICT (youtube_id) DO NOTHING`,
+        [v.id, slug, v.title, v.description, v.publishedAt, v.duration, v.views, v.likes, v.comments, v.isScheduled, v.isScheduled ? v.publishedAt : null, delayDays > 0]
       );
-      if (r.rowCount) { added++; newVideos.push({ id: v.id, slug, title: v.title, isScheduled: v.isScheduled }); }
+      if (r.rowCount) { added++; newVideos.push({ id: v.id, slug, title: v.title, isScheduled: v.isScheduled, held: delayDays > 0 }); }
     }
 
     // Refrescar estadísticas de los vídeos ya conocidos cuando hay datos de la API.
@@ -45,28 +48,20 @@ export async function runSync(pool, source = 'cron') {
       updated += r.rowCount;
     }
 
-    // Un vídeo nuevo requiere regenerar su página: lanzar un despliegue en Vercel.
-    const deployTriggered = added > 0 ? await triggerDeploy() : false;
+    // Un vídeo nuevo visible requiere regenerar su página: lanzar un despliegue en Vercel.
+    // Los retenidos no aparecen todavía; se liberan (con su despliegue y aviso) cuando vence el plazo.
+    const immediate = newVideos.filter(v => !v.held);
+    let deployTriggered = immediate.length > 0 ? await triggerDeploy() : false;
 
     // Aviso push automático (se envía unos minutos después, cuando la página ya está publicada).
-    let notified = 0;
-    if (added > 0) {
-      const { rows: s } = await pool.query(`SELECT key, value FROM settings WHERE key IN ('notifications_enabled','auto_notify_new_video')`);
-      const flag = Object.fromEntries(s.map(r => [r.key, r.value === true || r.value === 'true']));
-      if (flag.notifications_enabled && flag.auto_notify_new_video) {
-        for (const v of newVideos.filter(x => !x.isScheduled)) {
-          await pool.query(
-            `INSERT INTO notifications (kind, title, body, url, status, scheduled_for, youtube_id)
-             VALUES ('new_video', $1, $2, $3, 'scheduled', now() + interval '5 minutes', $4)`,
-            ['Nuevo vídeo en Capa Cero 3D', v.title, `/video/${v.slug}`, v.id]
-          );
-          notified++;
-        }
-      }
-    }
+    const notified = await queueNewVideoNotifications(pool, immediate.filter(v => !v.isScheduled).map(v => ({ youtube_id: v.id, slug: v.slug, title: v.title })));
+
+    // Liberar los retenidos cuyo plazo ya venció (p. ej. si se acortó el plazo en el panel).
+    const rel = await releaseDueVideos(pool);
+    deployTriggered = deployTriggered || rel.deployTriggered;
 
     await pool.query(`UPDATE sync_runs SET status='ok', finished_at=now(), new_videos=$2, updated_videos=$3 WHERE id=$1`, [runId, added, updated]);
-    return { new: added, newIds: newVideos.map(v => v.id), updated, method: apiKey ? 'youtube_api' : 'rss', deployTriggered, notificationsQueued: notified };
+    return { new: added, newIds: newVideos.map(v => v.id), updated, method: apiKey ? 'youtube_api' : 'rss', deployTriggered, notificationsQueued: notified + rel.notificationsQueued, held: newVideos.length - immediate.length, released: rel.released };
   } catch (err) {
     await pool.query(`UPDATE sync_runs SET status='error', finished_at=now(), error=$2 WHERE id=$1`, [runId, String(err.message).slice(0, 500)]).catch(() => {});
     throw err;

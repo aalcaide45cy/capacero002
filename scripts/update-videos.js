@@ -633,7 +633,14 @@ async function loadRowsFromDb() {
     await client.connect();
     const src = await client.query("SELECT value FROM settings WHERE key = 'video_source'");
     if (src.rows[0]?.value !== 'db') return null;
-    const { rows } = await client.query('SELECT * FROM videos WHERE NOT hidden AND NOT is_short ORDER BY published_at DESC');
+    // Vídeos nuevos retenidos (delay_hold): solo se muestran cuando pasan N días desde su publicación en YouTube.
+    const delaySetting = await client.query("SELECT value FROM settings WHERE key = 'new_video_delay_days'");
+    const dn = Number(delaySetting.rows[0]?.value);
+    const delayDays = delaySetting.rows[0] && Number.isInteger(dn) && dn >= 0 && dn <= 365 ? dn : 10;
+    const { rows } = await client.query(
+      `SELECT * FROM videos WHERE NOT hidden AND NOT is_short
+         AND (NOT delay_hold OR (published_at IS NOT NULL AND published_at <= now() - make_interval(days => $1::int)))
+       ORDER BY published_at DESC`, [delayDays]);
     if (rows.length === 0) return null;
     return rows.map(r => {
       const dl = Array.isArray(r.downloads) ? r.downloads : [];
