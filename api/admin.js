@@ -11,6 +11,7 @@ import {
 } from './_lib/adminSecurity.js';
 import { extractYoutubeId, fetchVideoById, insertVideo, triggerDeploy } from './_lib/youtube.js';
 import { runSync } from './_lib/sync.js';
+import { getDelayDays, releaseDueVideos, MAX_DELAY_DAYS } from './_lib/delay.js';
 import { sendNotification, processDueNotifications } from './_lib/push.js';
 
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'aalcaide45cy@gmail.com').toLowerCase();
@@ -301,7 +302,7 @@ async function pageDashboard(pool, ctx) {
 }
 
 async function pageVideos(pool, ctx) {
-  const { rows } = await pool.query(`SELECT youtube_id, slug, title, published_at, views, hidden, is_featured, is_scheduled, extra->>'category' AS category FROM videos ORDER BY published_at DESC NULLS LAST LIMIT 300`);
+  const { rows } = await pool.query(`SELECT youtube_id, slug, title, published_at, views, hidden, is_featured, is_scheduled, extra->>'category' AS category, delay_hold FROM videos ORDER BY published_at DESC NULLS LAST LIMIT 300`);
   const cats = (await pool.query(`SELECT DISTINCT extra->>'category' c FROM videos WHERE extra->>'category' IS NOT NULL ORDER BY 1`)).rows.map(r => r.c);
   const csrf = esc(ctx.session.csrf);
   return `<h1>Vídeos</h1>${flashBox(ctx.query)}
@@ -314,7 +315,7 @@ async function pageVideos(pool, ctx) {
     <button>Añadir vídeo</button></form>
     <p class="mut">Se leen los datos del vídeo, se guarda en la base, se regenera la web y se programa el aviso.</p></div>
   <div class="card scroll"><table><tr><th>Vídeo</th><th>Fecha</th><th>Vistas</th><th></th></tr>
-  ${rows.map(v => `<tr><td><a href="/video/${esc(v.slug)}" style="color:var(--acc)">${esc(v.title)}</a><div class="mut">${esc(v.category || 'sin categoría')}${v.hidden ? ' · <span class="bad">oculto</span>' : ''}${v.is_featured ? ' · ⭐ destacado' : ''}${v.is_scheduled ? ' · programado' : ''}</div></td>
+  ${rows.map(v => `<tr><td><a href="/video/${esc(v.slug)}" style="color:var(--acc)">${esc(v.title)}</a><div class="mut">${esc(v.category || 'sin categoría')}${v.hidden ? ' · <span class="bad">oculto</span>' : ''}${v.is_featured ? ' · ⭐ destacado' : ''}${v.is_scheduled ? ' · programado' : ''}${v.delay_hold ? ' · <span class="bad">retenido</span>' : ''}</div></td>
     <td>${fmtDate(v.published_at)}</td><td>${num(v.views)}</td><td style="white-space:nowrap">
     <form class="inline" method="post" action="/admin/videos/toggle"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}"><input type="hidden" name="field" value="hidden"><button class="sec">${v.hidden ? 'Mostrar' : 'Ocultar'}</button></form>
     <form class="inline" method="post" action="/admin/videos/toggle"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}"><input type="hidden" name="field" value="is_featured"><button class="sec">${v.is_featured ? 'Quitar ⭐' : '⭐'}</button></form></td></tr>`).join('')}
@@ -385,6 +386,8 @@ async function pageSettings(pool, ctx) {
   const notif = asBool(await getSetting(pool, 'notifications_enabled', false));
   const auto = asBool(await getSetting(pool, 'auto_notify_new_video', false));
   const interval = Number(await getSetting(pool, 'sync_interval_minutes', 360)) || 360;
+  const delayDays = await getDelayDays(pool);
+  const held = Number((await pool.query(`SELECT count(*) c FROM videos WHERE delay_hold AND NOT hidden`)).rows[0].c);
   const csrf = esc(ctx.session.csrf);
   return `<h1>Ajustes</h1>${flashBox(ctx.query)}
   <div class="card"><h2>Notificaciones</h2><form method="post" action="/admin/settings"><input type="hidden" name="csrf" value="${csrf}">
@@ -398,6 +401,11 @@ async function pageSettings(pool, ctx) {
     <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
     <form method="post" action="/admin/sync"><input type="hidden" name="csrf" value="${csrf}"><button class="sec">Sincronizar ahora</button></form>
     <form method="post" action="/admin/deploy" style="margin-top:10px"><input type="hidden" name="csrf" value="${csrf}"><button class="sec">Regenerar la web ahora</button></form></div>
+  <div class="card"><h2>Retraso de vídeos nuevos</h2><p class="mut">Un vídeo nuevo de YouTube aparece en la web pasados estos días desde su fecha de publicación (si publicas hoy, entra dentro de ese número de días). Solo afecta a los vídeos nuevos detectados por la sincronización; los que ya están en la web no cambian. Al guardar, se aplica al momento a los vídeos retenidos.</p>
+    <form method="post" action="/admin/settings/delay"><input type="hidden" name="csrf" value="${csrf}"><label>Días de retraso (0 = aparece de inmediato)</label>
+      <input name="days" type="number" min="0" max="${MAX_DELAY_DAYS}" step="1" value="${delayDays}" required>
+      <p class="mut">Ahora mismo hay ${held} vídeo${held === 1 ? '' : 's'} retenido${held === 1 ? '' : 's'} (en la lista de Vídeos llevan la etiqueta «retenido»).</p>
+      <p style="margin-top:14px"><button>Guardar retraso</button></p></form></div>
   <div class="card"><h2>Seguridad</h2><p class="mut">Sesión de ${esc(ctx.session.email)}. Las sesiones caducan a las ${SESSION_HOURS} horas.</p>
     <form method="post" action="/admin/logout-all"><input type="hidden" name="csrf" value="${csrf}"><button class="danger">Cerrar todas las sesiones</button></form></div>`;
 }
@@ -595,6 +603,19 @@ const POST_ACTIONS = {
     await setSetting(pool, 'sync_interval_minutes', minutes);
     await audit(pool, ctx.session, 'sync_interval_saved', { minutes }, ctx.ip);
     return ['/admin/settings', 'm', 'Frecuencia guardada.'];
+  },
+  async 'settings/delay'(pool, ctx) {
+    const raw = String(ctx.body.days ?? '').trim();
+    const days = /^\d{1,3}$/.test(raw) ? parseInt(raw, 10) : -1;
+    if (days < 0 || days > MAX_DELAY_DAYS) return ['/admin/settings', 'e', `Indica un número de días entre 0 y ${MAX_DELAY_DAYS}.`];
+    const before = await getDelayDays(pool);
+    await setSetting(pool, 'new_video_delay_days', days);
+    // Aplicación inmediata: libera los retenidos que ya cumplen el nuevo plazo y regenera la web.
+    const rel = await releaseDueVideos(pool);
+    let deployed = rel.deployTriggered;
+    if (!rel.released && days !== before) deployed = await triggerDeploy();
+    await audit(pool, ctx.session, 'new_video_delay_saved', { before, days, released: rel.released, deployed }, ctx.ip);
+    return ['/admin/settings', 'm', `Retraso guardado: ${days} día${days === 1 ? '' : 's'}.${rel.released ? ` Se liberan ${rel.released} vídeo(s).` : ''}${deployed ? ' La web se está regenerando (1-2 minutos).' : ''}`];
   },
   async sync(pool, ctx) {
     const r = await runSync(pool, 'admin').catch(err => ({ error: err.message }));

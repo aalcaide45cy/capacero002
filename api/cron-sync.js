@@ -3,6 +3,7 @@
 import { getPool } from './_lib/db.js';
 import { timingSafeCompare } from './_lib/auth.js';
 import { runSync } from './_lib/sync.js';
+import { releaseDueVideos } from './_lib/delay.js';
 import { processDueNotifications } from './_lib/push.js';
 
 export default async function handler(req, res) {
@@ -19,8 +20,10 @@ export default async function handler(req, res) {
     const interval = Math.max(10, Number(cfg[0]?.value) || 360);
     const { rows: last } = await pool.query(`SELECT extract(epoch FROM now() - max(started_at)) / 60 AS ago FROM sync_runs WHERE status = 'ok'`);
     if (last[0].ago !== null && Number(last[0].ago) < interval - 10) {
+      // Aunque no toque buscar, cada hora se liberan los vídeos retenidos cuyo plazo ya venció.
+      const released = await releaseDueVideos(pool).catch(err => { console.error('release error:', err); return null; });
       const notifications = await processDueNotifications(pool).catch(err => { console.error('push error:', err); return null; });
-      return res.status(200).json({ ok: true, skipped: 'intervalo', intervalMinutes: interval, notifications });
+      return res.status(200).json({ ok: true, skipped: 'intervalo', intervalMinutes: interval, released, notifications });
     }
     const result = await runSync(pool, 'cron');
     const notifications = await processDueNotifications(pool).catch(err => { console.error('push error:', err); return null; });
