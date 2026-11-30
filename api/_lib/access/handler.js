@@ -149,10 +149,12 @@ export async function accessHandler(req, res, route, deps) {
     if (sub === 'me' && req.method === 'GET') {
       if (!googleConfigured()) return res.status(200).json({ ok: true, configured: false, enforced: false, loggedIn: false, tools: [], joinUrl: JOIN_URL });
       const ctx = await loadAccessContext(deps.pool, req);
+      // Sin sesión solo se ven las herramientas públicas (las que no piden entrar).
+      const pub = ctx ? [] : (await deps.pool.query(`SELECT slug, name, path, access FROM access_tools WHERE enabled AND access = 'public' ORDER BY sort_order, slug`)).rows;
       return res.status(200).json({
         ok: true, configured: true, enforced: true, loggedIn: Boolean(ctx), isOwner: Boolean(ctx?.isOwner), via: ctx?.via || null, joinUrl: JOIN_URL,
         user: ctx ? { name: ctx.user.name, email: ctx.user.email, picture: ctx.user.picture } : null,
-        tools: ctx ? ctx.tools.filter(t => t.enabled).map(t => ({ slug: t.slug, name: t.name, path: t.path, allowed: ctx.allowed.has(t.slug) })) : []
+        tools: ctx ? ctx.tools.filter(t => t.enabled).map(t => ({ slug: t.slug, name: t.name, path: t.path, access: t.access, allowed: ctx.allowed.has(t.slug) })) : pub.map(t => ({ ...t, allowed: true }))
       });
     }
     if (sub === 'logout' && req.method === 'POST') {

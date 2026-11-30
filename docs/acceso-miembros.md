@@ -1,7 +1,6 @@
 # Acceso por membresía de YouTube
 
-Las herramientas privadas (`/tp` teleprompter, `/editor`, `/qpush` llamadas rápidas…) solo se abren a quien entra con Google y es
-miembro del canal, invitado manual o el propietario. Dieta y Estadísticas son solo del propietario.
+Cada herramienta tiene un modo que decide el administrador en `/admin/tools`: **Solo yo** (por defecto, todas), **Miembros e invitados** (según nivel de membresía) o **Pública**. Nada se asigna a miembros hasta que el administrador lo elige.
 
 ## Piezas
 - `api/_lib/access/google.js`: OAuth 2.0 con PKCE (state + nonce en cookie firmada de 10 min, `__Host-cc_oauth`).
@@ -16,7 +15,7 @@ miembro del canal, invitado manual o el propietario. Dieta y Estadísticas son s
 1. **Propietario**: cuenta de Google con el mismo email que el administrador de `/admin` (la primera cuenta que entra queda fijada por su identificador `sub`). Todas las herramientas; con `next=/admin` entra también al panel (la contraseña+TOTP sigue como vía de reserva).
 2. **Invitado**: email de Google dado de alta en `/admin/members`, con herramientas elegidas y caducidad opcional.
 3. **Miembro**: canal con membresía activa en `yt_members`. Herramientas = las de «Cualquier miembro» + las de cada nivel al que accede (`/admin/tools`).
-Una herramienta desactivada o reservada al propietario no se concede a nadie más.
+Una herramienta desactivada no se concede a nadie; una en modo «Solo yo» solo la usa el propietario; una «Pública» no pide entrar. Los invitados y los niveles solo pueden recibir herramientas en modo «Miembros e invitados».
 
 ## Cómo sabe la web quién es miembro
 La API no da emails, solo canales. Un miembro entra con Google (scopes básicos); si no es invitado y aún no se conoce su canal, se le pide
@@ -37,7 +36,7 @@ Marca bajas, cierra sesiones y elimina vínculos de Llamadas rápidas de quien s
 - Si `GOOGLE_CLIENT_ID/SECRET` no están configurados, **no se exige nada** (para no dejar fuera al propietario durante la puesta en marcha).
 
 ## Añadir una herramienta nueva
-1. `/admin/tools` → «Añadir herramienta» (identificador, nombre, ruta) y marcar en la matriz qué niveles la incluyen.
+1. `/admin/tools` → «Añadir herramienta» (identificador, nombre, ruta, modo) y, si es para miembros, marcar en la matriz qué niveles la incluyen.
 2. En el código, envolver su página con `<ToolGate slug="identificador">…</ToolGate>` (ver `src/App.jsx`) y, si tiene API propia, llamar a `checkTool(pool, req, 'identificador')` de `api/_lib/access/core.js`.
 
 ## Puesta en marcha (una vez)

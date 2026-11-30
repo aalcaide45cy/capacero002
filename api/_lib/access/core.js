@@ -22,17 +22,19 @@ export const siteCookie = (token, maxAgeSec = SESSION_DAYS * 86400) =>
 
 /**
  * Herramientas a las que puede entrar un usuario (función pura).
- * data = { tools:[{slug,enabled,owner_only}], levelTools: Map(levelId -> Set(slug)), guest, member }
- * - Propietario: todas las activas (incluidas las reservadas al propietario).
- * - Invitado vigente: las suyas (o todas las no reservadas).
- * - Miembro activo: las de "Cualquier miembro" y las de cada nivel al que accede.
- * Las desactivadas y las reservadas al propietario nunca se dan a nadie más.
+ * data = { tools:[{slug,enabled,access}], levelTools: Map(levelId -> Set(slug)), guest, member }
+ * Cada herramienta tiene un modo (lo decide el administrador): 'admin' solo propietario, 'members' miembros e invitados, 'public' cualquiera.
+ * - Todos: las públicas activas.
+ * - Propietario: todas las activas.
+ * - Invitado vigente: las suyas (o todas las de modo 'members').
+ * - Miembro activo: las de "Cualquier miembro" y las de cada nivel al que accede, solo si son de modo 'members'.
+ * Las desactivadas no se dan a nadie, y las de modo 'admin' a nadie más que al propietario.
  */
 export function toolsFor(user, data, now = Date.now()) {
   const enabled = data.tools.filter(t => t.enabled);
   if (user.is_owner) return enabled.map(t => t.slug);
-  const open = new Set(enabled.filter(t => !t.owner_only).map(t => t.slug));
-  const out = new Set();
+  const open = new Set(enabled.filter(t => t.access === 'members').map(t => t.slug));
+  const out = new Set(enabled.filter(t => t.access === 'public').map(t => t.slug));
   const g = data.guest;
   if (g && !g.revoked_at && (!g.expires_at || new Date(g.expires_at).getTime() > now)) {
     if (g.all_tools) open.forEach(s => out.add(s));
@@ -54,7 +56,7 @@ const rowsToLevelTools = (rows) => {
 /** Datos de permisos de un usuario concreto (consultas pequeñas, pensadas para cada petición). */
 async function dataFor(pool, user) {
   const [tools, lt, guest, member] = await Promise.all([
-    pool.query('SELECT slug, name, path, description, enabled, owner_only, sort_order FROM access_tools ORDER BY sort_order, slug'),
+    pool.query('SELECT slug, name, path, description, enabled, access, sort_order FROM access_tools ORDER BY sort_order, slug'),
     pool.query('SELECT level_id, tool_slug FROM access_level_tools'),
     pool.query('SELECT * FROM access_guests WHERE lower(email) = $1 AND revoked_at IS NULL', [String(user.email).toLowerCase()]),
     user.channel_id ? pool.query('SELECT * FROM yt_members WHERE channel_id = $1', [user.channel_id]) : { rows: [] }
@@ -84,7 +86,10 @@ export async function loadAccessContext(pool, req) {
 export async function checkTool(pool, req, slug) {
   if (!googleConfigured() || !process.env.DATABASE_URL) return { ok: true, ctx: null };
   const ctx = await loadAccessContext(pool, req);
-  if (!ctx) return { ok: false, status: 401, ctx: null };
+  if (!ctx) {
+    const { rows } = await pool.query(`SELECT 1 FROM access_tools WHERE slug = $1 AND enabled AND access = 'public'`, [slug]);
+    return rows[0] ? { ok: true, ctx: null } : { ok: false, status: 401, ctx: null };
+  }
   return ctx.allowed.has(slug) ? { ok: true, ctx } : { ok: false, status: 403, ctx };
 }
 
@@ -107,7 +112,7 @@ export async function revokeSession(pool, req, reason = 'logout') {
  */
 export async function revokeLostAccess(pool) {
   const [tools, lt, guests, members, users] = await Promise.all([
-    pool.query('SELECT slug, enabled, owner_only FROM access_tools'),
+    pool.query('SELECT slug, enabled, access FROM access_tools'),
     pool.query('SELECT level_id, tool_slug FROM access_level_tools'),
     pool.query('SELECT * FROM access_guests WHERE revoked_at IS NULL'),
     pool.query(`SELECT * FROM yt_members WHERE status = 'active'`),
@@ -116,6 +121,8 @@ export async function revokeLostAccess(pool) {
         OR EXISTS (SELECT 1 FROM call_links l WHERE l.user_id = site_users.id))`)
   ]);
   const levelTools = rowsToLevelTools(lt.rows);
+  // Las herramientas públicas no cuentan: tener acceso es tener alguna que no sea para todo el mundo.
+  tools.rows = tools.rows.filter(t => t.access !== 'public');
   const guestBy = new Map(guests.rows.map(g => [g.email.toLowerCase(), g]));
   const memberBy = new Map(members.rows.map(m => [m.channel_id, m]));
   let sessions = 0, links = 0, affected = 0;
