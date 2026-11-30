@@ -9,6 +9,8 @@
 // La imagen y el guion NO pasan por aquí: solo unos KB de descripción de la conexión.
 import crypto from 'node:crypto';
 import { createRoom, getRoom, setAnswer, deleteRoom, resetOffer, touchRoom } from './_lib/rtcStore.js';
+import { getPool } from './_lib/db.js';
+import { checkTool } from './_lib/access/core.js';
 
 const ORIGINS = /^https:\/\/((www\.)?capacero3d\.com|capacero002b[a-z0-9-]*\.vercel\.app)$/;
 const MAX_SDP = 40000;
@@ -45,6 +47,12 @@ export default async function handler(req, res) {
     }
     if (!b || typeof b !== 'object') return res.status(400).json({ error: 'cuerpo' });
 
+    // Abrir una sala nueva exige ser miembro (o invitado) con acceso al teleprompter. El resto de pasos (móvil, OBS) se protegen con
+    // el identificador de sala, que es imposible de adivinar y solo lo reparte quien ya la abrió. Sin Google configurado no se exige nada.
+    if (b.a === 'create' || b.a === 'reserve') {
+      const gate = process.env.DATABASE_URL ? await checkTool(getPool(), req, 'teleprompter') : { ok: true };
+      if (!gate.ok) return res.status(gate.status).json({ error: gate.status === 401 ? 'login' : 'sin acceso' });
+    }
     if (b.a === 'create') {
       if (!validSdp(b.offer)) return res.status(400).json({ error: 'oferta' });
       const id = newId();

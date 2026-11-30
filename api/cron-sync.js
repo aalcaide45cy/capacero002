@@ -5,6 +5,7 @@ import { timingSafeCompare } from './_lib/auth.js';
 import { runSync } from './_lib/sync.js';
 import { releaseDueVideos } from './_lib/delay.js';
 import { processDueNotifications } from './_lib/push.js';
+import { syncMembersIfDue } from './_lib/access/members.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -16,6 +17,8 @@ export default async function handler(req, res) {
   try {
     // El planificador llama cada hora; la frecuencia real la elige el administrador en el panel (Ajustes).
     const pool = getPool();
+    // Miembros del canal: una vez al día (o en cuanto la última vez falló). Si hay fallo no se quita ningún acceso.
+    const members = await syncMembersIfDue(pool, 20).catch(err => { console.error('members sync error:', err); return { error: 'fallo' }; });
     const { rows: cfg } = await pool.query(`SELECT value FROM settings WHERE key = 'sync_interval_minutes'`);
     const interval = Math.max(10, Number(cfg[0]?.value) || 360);
     const { rows: last } = await pool.query(`SELECT extract(epoch FROM now() - max(started_at)) / 60 AS ago FROM sync_runs WHERE status = 'ok'`);
@@ -23,11 +26,11 @@ export default async function handler(req, res) {
       // Aunque no toque buscar, cada hora se liberan los vídeos retenidos cuyo plazo ya venció.
       const released = await releaseDueVideos(pool).catch(err => { console.error('release error:', err); return null; });
       const notifications = await processDueNotifications(pool).catch(err => { console.error('push error:', err); return null; });
-      return res.status(200).json({ ok: true, skipped: 'intervalo', intervalMinutes: interval, released, notifications });
+      return res.status(200).json({ ok: true, skipped: 'intervalo', intervalMinutes: interval, released, notifications, members });
     }
     const result = await runSync(pool, 'cron');
     const notifications = await processDueNotifications(pool).catch(err => { console.error('push error:', err); return null; });
-    return res.status(200).json({ ok: true, ...result, notifications });
+    return res.status(200).json({ ok: true, ...result, notifications, members });
   } catch (err) {
     console.error('cron-sync error:', err);
     return res.status(500).json({ ok: false, error: 'sync_failed' });

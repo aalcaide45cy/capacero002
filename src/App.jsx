@@ -11,6 +11,8 @@ const LazyTeleprompter = lazy(() => import('./components/Teleprompter/Teleprompt
 const LazyMonitor = lazy(() => import('./components/Teleprompter/remote/MonitorEntry'));
 const V4VideoPage = lazy(() => import('./components/V4/V4VideoPage'));
 const LazyDieta = lazy(() => import('./components/Dieta/DietaApp'));
+const ToolGate = lazy(() => import('./components/Access/ToolGate'));
+const ToolsHub = lazy(() => import('./components/Access/ToolsHub'));
 
 function RouteLoadingFallback() {
     return (
@@ -45,7 +47,9 @@ function App() {
     if (currentPath === '/estadisticas' || currentPath === '/estadisticas/') {
         return (
             <Suspense fallback={<RouteLoadingFallback />}>
-                <AnalyticsDashboard />
+                <ToolGate slug="estadisticas" name="Estadísticas del canal">
+                    <AnalyticsDashboard />
+                </ToolGate>
             </Suspense>
         );
     }
@@ -54,7 +58,9 @@ function App() {
     if (currentPath === '/editor' || currentPath === '/editor/') {
         return (
             <Suspense fallback={<RouteLoadingFallback />}>
-                <LazyEditor />
+                <ToolGate slug="editor" name="Editor Markdown">
+                    <LazyEditor />
+                </ToolGate>
             </Suspense>
         );
     }
@@ -63,7 +69,9 @@ function App() {
     if (currentPath === '/tp/monitor' || currentPath === '/tp/monitor/') {
         return (
             <Suspense fallback={<RouteLoadingFallback />}>
-                <LazyMonitor />
+                <ToolGate slug="teleprompter" name="Monitor del teleprompter">
+                    <LazyMonitor />
+                </ToolGate>
             </Suspense>
         );
     }
@@ -81,7 +89,9 @@ function App() {
     if (currentPath === '/tp' || currentPath === '/tp/') {
         return (
             <Suspense fallback={<RouteLoadingFallback />}>
-                <LazyTeleprompter />
+                <ToolGate slug="teleprompter" name="Teleprompter">
+                    <LazyTeleprompter />
+                </ToolGate>
             </Suspense>
         );
     }
@@ -91,6 +101,15 @@ function App() {
         return (
             <Suspense fallback={<RouteLoadingFallback />}>
                 <LazyDieta />
+            </Suspense>
+        );
+    }
+
+    // 4d. Portada privada con las herramientas de la cuenta que ha entrado con Google
+    if (currentPath === '/herramientas' || currentPath === '/herramientas/') {
+        return (
+            <Suspense fallback={<RouteLoadingFallback />}>
+                <ToolsHub />
             </Suspense>
         );
     }

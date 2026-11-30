@@ -49,6 +49,11 @@ export async function qpushHandler(req, res, route, deps) {
     if (path === '') {
       pageHeaders(res, 'text/html; charset=utf-8', 'no-store');
       res.setHeader('Content-Security-Policy', PAGE_CSP);
+      // Solo miembros (o invitados) con acceso a «llamadas»; sin sesión se ofrece entrar con Google.
+      if (deps.access) {
+        const acc = await deps.access.check(req);
+        if (!acc.ok) return res.status(acc.status === 401 ? 401 : 403).send(gatePage(base, acc.status === 401));
+      }
       return res.status(200).send(buildHtml(base));
     }
     if (path === 'manifest.webmanifest') {
@@ -73,6 +78,10 @@ export async function qpushHandler(req, res, route, deps) {
       return res.status(200).send(CSS);
     }
     if (path === 'extension.zip') {
+      if (deps.access) {
+        const acc = await deps.access.check(req);
+        if (!acc.ok) return res.status(acc.status === 401 ? 401 : 403).send('Necesitas entrar con Google en capacero3d.com/qpush/ con una cuenta con acceso.');
+      }
       const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
       if (!/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return res.status(400).send('Host no válido');
       const { EXTENSION_FILES } = await import('./extension-files.js');
@@ -92,6 +101,15 @@ export async function qpushHandler(req, res, route, deps) {
     console.error('qpush error:', err && err.message);
     return res.status(500).json({ ok: false, error: 'server', message: 'Error interno.' });
   }
+}
+
+function gatePage(base, needLogin) {
+  const next = encodeURIComponent(`${base}/`);
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Llamadas rápidas</title><link rel="stylesheet" href="${base}/app.css"></head><body><main style="padding:24px;max-width:420px;margin:0 auto;text-align:center">
+<h1>Llamadas rápidas</h1>${needLogin
+    ? `<p>Herramienta para miembros del canal. Entra con tu cuenta de Google.</p><p><a href="/api/auth/login?next=${next}">Entrar con Google</a></p>`
+    : '<p>Tu cuenta no tiene acceso a esta herramienta.</p><p><a href="https://www.youtube.com/channel/UCWKLBuYTfVEDwsCFc5GyEOQ/join">Hazte miembro del canal</a></p>'}
+</main></body></html>`;
 }
 
 function cors(req, res, env) {
@@ -125,7 +143,7 @@ function validSubscription(b) {
   return { endpoint: String(b.endpoint), p256dh, auth };
 }
 
-async function api(req, res, action, base, env, { store, push }) {
+async function api(req, res, action, base, env, { store, push, access }) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   const origin = cors(req, res, env);
@@ -188,9 +206,13 @@ async function api(req, res, action, base, env, { store, push }) {
       await checkBlocked();
       const sub = validSubscription(b);
       if (!sub) throw new HttpError(400, 'invalid_subscription', 'Suscripción no válida.');
+      // El iPhone se empareja con la sesión de una cuenta con acceso (miembro, invitado o propietario).
+      const acc = access ? await access.check(req) : null;
+      if (acc && !acc.ok) throw new HttpError(acc.status === 401 ? 401 : 403, acc.status === 401 ? 'login_required' : 'forbidden', acc.status === 401 ? 'Entra con Google en esta app para vincular el iPhone.' : 'Tu cuenta no tiene acceso a Llamadas rápidas.');
       const code = String(b.code || '').trim().toUpperCase();
       const linkId = /^[A-Z2-9]{8}$/.test(code) ? await store.consumeLinkCode(sha256(code)) : null;
       if (!linkId) await failAuth();
+      if (access && acc?.userId) await access.bindLink(linkId, acc.userId);
       const deviceKey = randomKey(32);
       await store.upsertSubscription({ ...sub, deviceKeyHash: sha256(deviceKey), userAgent: clip(req.headers['user-agent'], 300), linkId });
       return res.status(200).json({ ok: true, deviceKey });

@@ -21,6 +21,8 @@ function Login({ onDone }) {
   const [f, setF] = useState({ email: '', password: '', code: '', remember: true });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [google, setGoogle] = useState(false);
+  useEffect(() => { fetch('/api/auth/me').then(r => r.json()).then(j => setGoogle(Boolean(j.configured))).catch(() => {}); }, []);
   const submit = async (e) => {
     e.preventDefault(); setBusy(true); setErr('');
     try { await api('login', { email: f.email, password: f.password, code: f.code, remember: f.remember, remember_days: 30 }); onDone(); }
@@ -38,6 +40,7 @@ function Login({ onDone }) {
         <Field label="Código de la app de autenticación"><Input inputMode="numeric" required autoComplete="one-time-code" pattern="[0-9 ]{6,7}" value={f.code} onChange={e => setF({ ...f, code: e.target.value })} /></Field>
         <label className="flex items-center gap-3 text-[14px] text-zinc-300 mb-5"><input type="checkbox" checked={f.remember} onChange={e => setF({ ...f, remember: e.target.checked })} className="w-5 h-5 accent-emerald-400" /> Mantener sesión 30 días</label>
         <Btn type="submit" disabled={busy} className="w-full">{busy ? 'Entrando…' : 'Entrar'}</Btn>
+        {google && <a href="/api/auth/login?next=/dieta" className="mt-3 block w-full rounded-2xl border border-zinc-700 px-4 py-3 text-center text-[15px] font-semibold text-zinc-200 hover:bg-zinc-800">Entrar con Google (solo propietario)</a>}
         <p className="text-[12px] text-zinc-500 mt-4">Sin marcar, la sesión dura 12 horas. Borrar cookies o navegar en privado la cierra.</p>
       </form>
     </main>
