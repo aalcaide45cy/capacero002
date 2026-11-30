@@ -88,6 +88,17 @@ async function login(pool, req, res) {
   return { ok: true, email: user.email, remember_days: days };
 }
 
+/** Sesión de dieta (30 días) para el propietario que acaba de entrar con Google. Misma tabla y cookie que el acceso con contraseña. */
+export async function startOwnerSession(pool, req, res, ownerId) {
+  const maxAge = 30 * 86400;
+  const token = randomToken(32);
+  await pool.query(
+    `INSERT INTO diet_sessions (owner_id, token_hash, ip, user_agent, remember_days, expires_at)
+     VALUES ($1,$2,$3,$4,30, now() + ($5 || ' seconds')::interval)`,
+    [ownerId, sha256(token), clientIp(req), String(req.headers['user-agent'] || '').slice(0, 300), String(maxAge)]);
+  setCookie(res, token, maxAge);
+}
+
 // ---------- Datos base ----------
 // El catálogo (alimentos USDA SR26 y menú de partida) vive en el código: no hay semilla que duplicar ni que pueda pisar datos.
 // En Neon solo se guardan las fichas que el propietario edita (owner_id), que prevalecen sobre el catálogo.

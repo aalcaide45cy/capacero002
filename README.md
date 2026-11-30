@@ -60,6 +60,7 @@ Se configuran en Vercel (y `YOUTUBE_API_KEY`, `DATABASE_URL` y `CRON_SECRET` tam
 | `STATS_PASSWORD`, `STATS_SECRET` | Acceso a `/estadisticas` |
 | `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` | YouTube Analytics (`scripts/get-youtube-refresh-token.js` genera el token) |
 | `ADMIN_EMAIL`, `ADMIN_ENC_KEY` | Panel `/admin` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Inicio de sesión con Google y acceso por membresía (ver `docs/acceso-miembros.md`); opcional `SITE_URL` |
 | `COLLAB_LEGACY_WEBHOOK` | Opcional: reenvío por correo de los mensajes de colaboración |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Opcional: contador del editor |
 

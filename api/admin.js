@@ -13,8 +13,11 @@ import { extractYoutubeId, fetchVideoById, insertVideo, triggerDeploy } from './
 import { runSync } from './_lib/sync.js';
 import { getDelayDays, releaseDueVideos, MAX_DELAY_DAYS } from './_lib/delay.js';
 import { sendNotification, processDueNotifications } from './_lib/push.js';
+import { accessHandler } from './_lib/access/handler.js';
+import { makeAccessAdmin } from './_lib/access/adminUi.js';
+import { googleConfigured } from './_lib/access/google.js';
+import { checkTool, loadAccessContext } from './_lib/access/core.js';
 
-const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'aalcaide45cy@gmail.com').toLowerCase();
 const COOKIE = '__Host-cc_admin';
 const SESSION_HOURS = 12;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -32,6 +35,8 @@ const ICONS = {
   notifications: '<path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  members: '<path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6z"/><circle cx="12" cy="10" r="2.5"/><path d="M7.5 16c.9-1.7 2.6-2.5 4.5-2.5s3.6.8 4.5 2.5"/>',
+  tools: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
   audit: '<path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
@@ -107,7 +112,7 @@ const EYE_JS = `(function(){var open='<svg class="ic" viewBox="0 0 24 24" fill="
 document.querySelectorAll('input[type=password]').forEach(function(i){var w=document.createElement('div');w.className='pw';i.parentNode.insertBefore(w,i);w.appendChild(i);var b=document.createElement('button');b.type='button';b.className='eye';b.setAttribute('aria-label','Mostrar contraseña');b.innerHTML=open;b.onclick=function(){var s=i.type==='password';i.type=s?'text':'password';b.innerHTML=s?shut:open;b.setAttribute('aria-label',s?'Ocultar contraseña':'Mostrar contraseña');};w.appendChild(b);});})();`;
 
 const SYNC_INTERVALS = [[30, 'Cada 30 minutos'], [60, 'Cada hora'], [180, 'Cada 3 horas'], [360, 'Cada 6 horas'], [720, 'Cada 12 horas'], [1440, 'Una vez al día']];
-const NAV_LINKS = [['', 'Inicio'], ['videos', 'Vídeos'], ['models', 'Modelos'], ['subscribers', 'Suscriptores'], ['collaborations', 'Colaboraciones'], ['notifications', 'Notificaciones'], ['stats', 'Estadísticas'], ['settings', 'Ajustes'], ['audit', 'Auditoría']];
+const NAV_LINKS = [['', 'Inicio'], ['videos', 'Vídeos'], ['models', 'Modelos'], ['subscribers', 'Suscriptores'], ['collaborations', 'Colaboraciones'], ['notifications', 'Notificaciones'], ['stats', 'Estadísticas'], ['members', 'Miembros'], ['tools', 'Herramientas'], ['settings', 'Ajustes'], ['audit', 'Auditoría']];
 
 const themeBtn = `<button type="button" class="theme" data-theme-toggle aria-label="Cambiar tema"><span class="moon">${icon('moon')}</span><span class="sun">${icon('sun')}</span><span>Tema claro/oscuro</span></button>`;
 const THEME_HEAD = `try{var t=localStorage.getItem('cc_theme');if(!t&&matchMedia('(prefers-color-scheme: light)').matches)t='light';if(t)document.documentElement.dataset.theme=t}catch(e){}`;
@@ -182,12 +187,13 @@ async function setSetting(pool, key, value) {
 
 // ---------- Login y alta ----------
 function loginForm(nonce, res, error) {
-  return page(res, 'Entrar', `<div class="card"><h1>Bienvenido</h1><p class="sub">Entra con tu contraseña y el código de tu app de autenticación.</p>${error ? `<div class="flash err">${esc(error)}</div>` : ''}
+  return page(res, 'Entrar', `<div class="card"><h1>Bienvenido</h1><p class="sub">Entra con Google o, como vía de reserva, con tu contraseña y el código de tu app de autenticación.</p>${error ? `<div class="flash err">${esc(error)}</div>` : ''}
     <form method="post" action="/admin/login" autocomplete="off">
     <label>Email</label><input name="email" type="email" required autocomplete="username">
     <label>Contraseña</label><input name="password" type="password" required autocomplete="current-password">
     <label>Código de la app de autenticación (6 dígitos)</label><input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" required autocomplete="one-time-code">
-    <p style="margin-top:20px"><button type="submit">Entrar</button></p></form></div>`, { nonce, nav: false, status: error ? 401 : 200 });
+    <p style="margin-top:20px"><button type="submit">Entrar</button></p></form>
+    ${googleConfigured() ? '<p class="sub" style="text-align:center;margin:18px 0 8px">o</p><a href="/api/auth/login?next=/admin" style="text-decoration:none"><button type="button" class="sec">Entrar con Google</button></a>' : ''}</div>`, { nonce, nav: false, status: error ? 401 : 200 });
 }
 
 async function handleLogin(pool, req, res, nonce) {
@@ -505,7 +511,10 @@ async function addVideo(pool, ctx) {
     : `Añadido «${meta.title}». Falta configurar el Deploy Hook: la página saldrá en el próximo despliegue automático.${extra}`];
 }
 
+const ACCESS = makeAccessAdmin({ esc, fmtDate, num, flashBox, audit });
+
 const POST_ACTIONS = {
+  ...ACCESS.actions,
   async 'collaborations/status'(pool, ctx) {
     const back = `/admin/collaborations?s=${['new', 'read', 'archived'].includes(ctx.body.s) ? ctx.body.s : 'new'}`;
     const id = parseInt(ctx.body.id, 10);
@@ -634,13 +643,33 @@ const POST_ACTIONS = {
   }
 };
 
+// ---------- Acceso por membresía: enganches para Llamadas rápidas y Dieta ----------
+const startDietSession = async (pool, req, res, ownerId) => (await import('./_lib/dieta/handler.js')).startOwnerSession(pool, req, res, ownerId);
+
+/** Llamadas rápidas exige sesión con acceso a «llamadas» para la página, la descarga y el emparejamiento del iPhone. */
+function qpushAccess(pool) {
+  return {
+    async check(req) {
+      const r = await checkTool(pool, req, 'llamadas');
+      return { ok: r.ok, status: r.status, userId: r.ctx?.user?.id ?? null };
+    },
+    async bindLink(linkId, userId) { if (userId) await pool.query('UPDATE call_links SET user_id = $2 WHERE id = $1', [linkId, userId]); },
+    async loggedIn(req) { return Boolean(await loadAccessContext(pool, req)); }
+  };
+}
+
 // ---------- Enrutador ----------
 export default async function handler(req, res) {
   // Llamadas rápidas (/qpush): PWA oculta + API propia, aditiva. Se enruta aquí para no añadir otra función de Vercel.
   const qroute = String(req.query.p || '').replace(/^\/+|\/+$/g, '');
   if (qroute === 'qpush' || qroute.startsWith('qpush/')) {
     const [{ qpushHandler }, { pgStore }] = await Promise.all([import('./_lib/qpush/handler.js'), import('./_lib/qpush/store.js')]);
-    return qpushHandler(req, res, qroute.slice(5), { store: pgStore() });
+    return qpushHandler(req, res, qroute.slice(5), { store: pgStore(), access: qpushAccess(getPool()) });
+  }
+  // Inicio de sesión con Google y acceso por membresía (/api/auth/*): rutas propias, sin la CSP del panel.
+  if (qroute === 'auth' || qroute.startsWith('auth/')) {
+    const pool = getPool();
+    return accessHandler(req, res, qroute, { pool, getAdminSession: () => getSession(pool, req), startAdminSession: startSession, startDietSession, audit });
   }
   const nonce = crypto.randomBytes(16).toString('base64');
   res.setHeader('Cache-Control', 'no-store, private');
@@ -708,7 +737,7 @@ export default async function handler(req, res) {
       return res.status(200).send(csv);
     }
 
-    const views = { '': pageDashboard, videos: pageVideos, models: pageModels, subscribers: pageSubscribers, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
+    const views = { ...ACCESS.views, '': pageDashboard, videos: pageVideos, models: pageModels, subscribers: pageSubscribers, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     if (!(route in views)) return page(res, 'No encontrado', '<h1>No encontrado</h1>', { nonce, session, status: 404, route });
     const body = await views[route](pool, ctx);
     const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : '';

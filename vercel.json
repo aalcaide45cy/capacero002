@@ -435,6 +435,10 @@
             "destination": "/api/admin?p=qpush/:path*&b=/qpush"
         },
         {
+            "source": "/api/auth/:path*",
+            "destination": "/api/admin?p=auth/:path*"
+        },
+        {
             "source": "/api/dieta/:path*",
             "destination": "/api/admin?p=dieta/:path*"
         },
@@ -461,6 +465,14 @@
         {
             "source": "/tp/",
             "destination": "/tp/index.html"
+        },
+        {
+            "source": "/herramientas/",
+            "destination": "/index.html"
+        },
+        {
+            "source": "/herramientas",
+            "destination": "/index.html"
         },
         {
             "source": "/(estadisticas|editor|dieta|tp/monitor|tp/monitor-obs)/",
@@ -504,6 +516,19 @@
         },
         {
             "source": "/dieta",
+            "headers": [
+                {
+                    "key": "X-Robots-Tag",
+                    "value": "noindex, nofollow"
+                },
+                {
+                    "key": "Cache-Control",
+                    "value": "no-store, private"
+                }
+            ]
+        },
+        {
+            "source": "/herramientas",
             "headers": [
                 {
                     "key": "X-Robots-Tag",
