@@ -47,7 +47,7 @@ const writeCache = (slug, ok) => {
 export default function ToolGate({ slug, name, children }) {
     const { status, me, reload } = useAccess();
     const tool = me?.tools?.find(t => t.slug === slug);
-    const allowed = Boolean(me?.loggedIn && (me.isOwner || tool?.allowed));
+    const allowed = Boolean(tool?.allowed || (me?.loggedIn && me.isOwner));
     useEffect(() => { if (status === 'ready' && me.enforced) writeCache(slug, allowed); }, [status, me, slug, allowed]);
 
     if (status === 'loading') {
@@ -80,6 +80,15 @@ export default function ToolGate({ slug, name, children }) {
                 <p className="mb-6 text-sm text-zinc-400">Herramienta para miembros del canal de Capa Cero 3D. Entra con tu cuenta de Google.</p>
                 <PrimaryLink href={loginUrl()}>Entrar con Google</PrimaryLink>
                 <p className="mt-4 text-xs text-zinc-500">Usa la cuenta con la que eres miembro del canal.</p>
+            </Screen>
+        );
+    }
+    if (!tool || tool.access === 'admin') {
+        return (
+            <Screen>
+                <h1 className="mb-2 text-xl font-bold">{title}</h1>
+                <p className="mb-6 text-sm text-zinc-400">Esta herramienta es privada.</p>
+                <GhostBtn onClick={logout}>Usar otra cuenta</GhostBtn>
             </Screen>
         );
     }

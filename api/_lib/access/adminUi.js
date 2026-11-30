@@ -4,6 +4,7 @@ import { revokeLostAccess } from './core.js';
 import { googleConfigured } from './google.js';
 
 const SLUG_RE = /^[a-z0-9-]{2,40}$/;
+const MODES = { admin: 'Solo yo (administrador)', members: 'Miembros e invitados, según nivel', public: 'Pública (cualquiera)' };
 
 /** h = { esc, fmtDate, num, flashBox, audit } (utilidades del panel, para no importar admin.js de forma circular). */
 export function makeAccessAdmin(h) {
@@ -24,11 +25,11 @@ export function makeAccessAdmin(h) {
       pool.query(`SELECT u.id, u.email, u.name, u.channel_id, u.last_login_at, u.is_owner,
                          (SELECT count(*) FROM site_sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > now())::int sessions
                     FROM site_users u ORDER BY u.last_login_at DESC NULLS LAST LIMIT 100`),
-      pool.query('SELECT slug, name, owner_only, enabled FROM access_tools ORDER BY sort_order, slug')
+      pool.query('SELECT slug, name, access, enabled FROM access_tools ORDER BY sort_order, slug')
     ]);
     const o = oauth.rows[0] || {};
     const c = counts.rows[0];
-    const openTools = tools.rows.filter(t => !t.owner_only && t.enabled);
+    const openTools = tools.rows.filter(t => t.access === 'members' && t.enabled);
     const nameOf = Object.fromEntries(tools.rows.map(t => [t.slug, t.name]));
     const configured = googleConfigured();
     return `<h1>Miembros y accesos</h1>${flashBox(ctx.query)}
@@ -47,7 +48,7 @@ export function makeAccessAdmin(h) {
     <form method="post" action="/admin/guests/add">${csrfInput(ctx)}
       <div class="row"><div><label>Email de Google</label><input name="email" type="email" required maxlength="200"></div><div><label>Nota (opcional)</label><input name="note" maxlength="120"></div>
       <div><label>Caduca el (opcional)</label><input name="expires" type="date"></div></div>
-      <div class="chk" style="margin-bottom:0"><input type="checkbox" name="all_tools" id="gall"><label for="gall" style="margin:0;color:inherit">Todas las herramientas (menos las reservadas a mí)</label></div>
+      <div class="chk" style="margin-bottom:0"><input type="checkbox" name="all_tools" id="gall"><label for="gall" style="margin:0;color:inherit">Todas las herramientas en modo «Miembros e invitados»</label></div>
       <div class="row" style="margin:6px 0 12px">${openTools.map(t => `<label style="display:flex;align-items:center;margin:4px 0;color:var(--text)"><input type="checkbox" name="tool" value="${esc(t.slug)}" style="width:auto;margin-right:8px">${esc(t.name)}</label>`).join('')}</div>
       <button>Dar acceso</button></form>
     ${guests.rows.length ? `<div class="scroll" style="margin-top:14px"><table><tr><th>Invitado</th><th>Herramientas</th><th>Caduca</th><th></th></tr>${guests.rows.map(g => `<tr><td><b>${esc(g.email)}</b><div class="mut">${esc(g.note || '')}</div></td>
@@ -71,18 +72,19 @@ export function makeAccessAdmin(h) {
       pool.query('SELECT level_id, tool_slug FROM access_level_tools'),
       ctx.query.edit ? pool.query('SELECT * FROM access_tools WHERE slug = $1', [String(ctx.query.edit)]) : { rows: [] }
     ]);
-    const open = tools.rows.filter(t => !t.owner_only);
+    const open = tools.rows.filter(t => t.access === 'members');
     const on = new Set(lt.rows.map(r => `${r.level_id}|${r.tool_slug}`));
-    const t = edit.rows[0] || { slug: '', name: '', description: '', path: '/', enabled: true, owner_only: false, sort_order: (tools.rows.length ? Math.max(...tools.rows.map(x => x.sort_order)) + 10 : 10) };
+    const t = edit.rows[0] || { slug: '', name: '', description: '', path: '/', enabled: true, access: 'admin', sort_order: (tools.rows.length ? Math.max(...tools.rows.map(x => x.sort_order)) + 10 : 10) };
     return `<h1>Herramientas</h1>${flashBox(ctx.query)}
-  <div class="card scroll"><h2>Qué herramienta incluye cada nivel</h2><p class="mut">Marca lo que puede usar cada nivel de membresía. «Cualquier miembro» se suma a lo del nivel. Los niveles aparecen al sincronizar con YouTube. Las herramientas reservadas al propietario no se pueden dar.</p>
+  <div class="card scroll"><h2>Qué herramienta incluye cada nivel</h2><p class="mut">Marca lo que puede usar cada nivel de membresía. «Cualquier miembro» se suma a lo del nivel. Los niveles aparecen al sincronizar con YouTube. Solo aparecen las herramientas puestas en modo «Miembros e invitados» (se elige en el registro de abajo).</p>${open.length ? '' : '<div class="flash err">Ninguna herramienta está en modo «Miembros e invitados». Cámbialo en el registro de abajo para poder asignarlas por nivel.</div>'}
     <form method="post" action="/admin/tools/matrix">${csrfInput(ctx)}
     <table><tr><th>Nivel</th>${open.map(x => `<th>${esc(x.name)}${x.enabled ? '' : '<div class="bad">desactivada</div>'}</th>`).join('')}</tr>
     ${levels.rows.map(l => `<tr><td><b>${esc(l.name)}</b></td>${open.map(x => `<td><input type="checkbox" name="lt" value="${esc(l.level_id)}|${esc(x.slug)}" ${on.has(`${l.level_id}|${x.slug}`) ? 'checked' : ''} style="width:18px;height:18px"></td>`).join('')}</tr>`).join('')}</table>
     <p style="margin-top:14px"><button>Guardar permisos</button></p></form></div>
   <div class="card scroll"><h2>Registro de herramientas</h2><table><tr><th>Herramienta</th><th>Ruta</th><th>Estado</th><th></th></tr>
     ${tools.rows.map(x => `<tr><td><b>${esc(x.name)}</b><div class="mut">${esc(x.slug)} · ${esc(x.description)}</div></td><td><code>${esc(x.path)}</code></td>
-      <td>${x.enabled ? '<span class="ok">activa</span>' : '<span class="bad">desactivada</span>'}${x.owner_only ? '<div class="mut">solo propietario</div>' : ''}</td>
+      <td>${x.enabled ? '<span class="ok">activa</span>' : '<span class="bad">desactivada</span>'}
+        <form method="post" action="/admin/tools/mode" style="margin-top:6px">${csrfInput(ctx)}<input type="hidden" name="slug" value="${esc(x.slug)}"><select name="access" style="padding:6px 8px">${Object.entries(MODES).map(([k, l]) => `<option value="${k}"${x.access === k ? ' selected' : ''}>${l}</option>`).join('')}</select> <button class="sec" style="padding:6px 12px">Cambiar</button></form></td>
       <td style="white-space:nowrap"><a style="color:var(--acc)" href="/admin/tools?edit=${esc(x.slug)}">Editar</a>
         <form class="inline" method="post" action="/admin/tools/delete">${csrfInput(ctx)}<input type="hidden" name="slug" value="${esc(x.slug)}"><button class="danger">Quitar</button></form></td></tr>`).join('')}</table></div>
   <div class="card"><h2>${edit.rows[0] ? 'Editar herramienta' : 'Añadir herramienta'}</h2>
@@ -91,7 +93,7 @@ export function makeAccessAdmin(h) {
       <div><label>Ruta en la web</label><input name="path" required maxlength="120" value="${esc(t.path)}"></div><div><label>Orden</label><input name="sort_order" type="number" value="${esc(t.sort_order)}"></div></div>
       <label>Descripción</label><input name="description" maxlength="200" value="${esc(t.description)}">
       <div class="chk"><input type="checkbox" name="enabled" id="te" ${t.enabled ? 'checked' : ''}><label for="te" style="margin:0;color:inherit">Activa</label></div>
-      <div class="chk" style="margin-top:0"><input type="checkbox" name="owner_only" id="to" ${t.owner_only ? 'checked' : ''}><label for="to" style="margin:0;color:inherit">Solo propietario (nadie más puede tenerla)</label></div>
+      <label>Quién puede usarla</label><select name="access">${Object.entries(MODES).map(([k, l]) => `<option value="${k}"${t.access === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
       <p><button>Guardar</button> ${edit.rows[0] ? '<a href="/admin/tools" style="color:var(--mut)">cancelar</a>' : ''}</p></form>
     <p class="mut">Para que una herramienta <b>nueva</b> quede protegida, su página debe envolverse con <code>ToolGate</code> con este mismo identificador (ver docs/acceso-miembros.md). Aquí solo se decide quién la puede usar.</p></div>`;
   }
@@ -107,7 +109,7 @@ export function makeAccessAdmin(h) {
     async 'guests/add'(pool, ctx) {
       const email = String(ctx.body.email || '').trim().toLowerCase().slice(0, 200);
       if (!/^[a-z0-9][a-z0-9._%+'-]*@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return ['/admin/members', 'e', 'Email no válido.'];
-      const { rows: valid } = await pool.query('SELECT slug FROM access_tools WHERE NOT owner_only');
+      const { rows: valid } = await pool.query('SELECT slug FROM access_tools WHERE access = \'members\'');
       const ok = new Set(valid.map(r => r.slug));
       const picked = [].concat(ctx.body.tool || []).map(String).filter(s => ok.has(s));
       const all = ctx.body.all_tools === 'on';
@@ -134,7 +136,7 @@ export function makeAccessAdmin(h) {
       return ['/admin/members', 'm', `${r.rowCount} sesión(es) cerrada(s). Podrá volver a entrar si todavía tiene acceso.`];
     },
     async 'tools/matrix'(pool, ctx) {
-      const [{ rows: lv }, { rows: tl }] = await Promise.all([pool.query('SELECT level_id FROM access_levels WHERE active'), pool.query('SELECT slug FROM access_tools WHERE NOT owner_only')]);
+      const [{ rows: lv }, { rows: tl }] = await Promise.all([pool.query('SELECT level_id FROM access_levels WHERE active'), pool.query(`SELECT slug FROM access_tools WHERE access = 'members'`)]);
       const levels = new Set(lv.map(r => r.level_id)), slugs = new Set(tl.map(r => r.slug));
       const pairs = [].concat(ctx.body.lt || []).map(v => { const i = String(v).lastIndexOf('|'); return [String(v).slice(0, i), String(v).slice(i + 1)]; })
         .filter(([l, s]) => levels.has(l) && slugs.has(s));
@@ -155,16 +157,26 @@ export function makeAccessAdmin(h) {
       const name = String(b.name || '').trim().slice(0, 80);
       const path = String(b.path || '').trim().slice(0, 120);
       if (!SLUG_RE.test(slug) || !name || !/^\/[A-Za-z0-9\-._~/]*$/.test(path)) return ['/admin/tools', 'e', 'Revisa el identificador, el nombre y la ruta (debe empezar por /).'];
-      const vals = [slug, name, String(b.description || '').slice(0, 200), path, b.enabled === 'on', b.owner_only === 'on', parseInt(b.sort_order, 10) || 0];
-      if (b.editing) await pool.query('UPDATE access_tools SET name=$2, description=$3, path=$4, enabled=$5, owner_only=$6, sort_order=$7, updated_at=now() WHERE slug=$1', vals);
+      const vals = [slug, name, String(b.description || '').slice(0, 200), path, b.enabled === 'on', MODES[b.access] ? b.access : 'admin', parseInt(b.sort_order, 10) || 0];
+      if (b.editing) await pool.query('UPDATE access_tools SET name=$2, description=$3, path=$4, enabled=$5, access=$6, sort_order=$7, updated_at=now() WHERE slug=$1', vals);
       else {
-        const r = await pool.query('INSERT INTO access_tools (slug, name, description, path, enabled, owner_only, sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (slug) DO NOTHING', vals);
+        const r = await pool.query('INSERT INTO access_tools (slug, name, description, path, enabled, access, sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (slug) DO NOTHING', vals);
         if (!r.rowCount) return ['/admin/tools', 'e', 'Ya existe una herramienta con ese identificador.'];
       }
-      if (vals[5]) await pool.query('DELETE FROM access_level_tools WHERE tool_slug = $1', [slug]);
-      await audit(pool, ctx.session, 'tool_saved', { slug, enabled: vals[4], owner_only: vals[5] }, ctx.ip);
+      if (vals[5] !== 'members') await pool.query('DELETE FROM access_level_tools WHERE tool_slug = $1', [slug]);
+      await audit(pool, ctx.session, 'tool_saved', { slug, enabled: vals[4], access: vals[5] }, ctx.ip);
       const rev = await revokeLostAccess(pool);
       return ['/admin/tools', 'm', `Herramienta guardada.${rev.sessions ? ` ${rev.sessions} sesión(es) sin acceso cerradas.` : ''}`];
+    },
+    async 'tools/mode'(pool, ctx) {
+      const slug = String(ctx.body.slug || ''), access = String(ctx.body.access || '');
+      if (!MODES[access]) return ['/admin/tools', 'e', 'Modo no válido.'];
+      const r = await pool.query('UPDATE access_tools SET access = $2, updated_at = now() WHERE slug = $1', [slug, access]);
+      if (!r.rowCount) return ['/admin/tools', 'e', 'Herramienta no encontrada.'];
+      if (access !== 'members') await pool.query('DELETE FROM access_level_tools WHERE tool_slug = $1', [slug]);
+      await audit(pool, ctx.session, 'tool_mode', { slug, access }, ctx.ip);
+      const rev = await revokeLostAccess(pool);
+      return ['/admin/tools', 'm', `«${slug}»: ${MODES[access]}.${access === 'members' ? ' Ahora asígnala a un nivel en la tabla de arriba.' : ''}${rev.sessions ? ` ${rev.sessions} sesión(es) sin acceso cerradas.` : ''}`];
     },
     async 'tools/delete'(pool, ctx) {
       const slug = String(ctx.body.slug || '');

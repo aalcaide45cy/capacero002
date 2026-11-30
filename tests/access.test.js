@@ -7,35 +7,36 @@ import { normalizeMember } from '../api/_lib/access/members.js';
 import { accessHandler } from '../api/_lib/access/handler.js';
 
 const TOOLS = [
-  { slug: 'teleprompter', enabled: true, owner_only: false },
-  { slug: 'editor', enabled: true, owner_only: false },
-  { slug: 'llamadas', enabled: false, owner_only: false },
-  { slug: 'dieta', enabled: true, owner_only: true }
+  { slug: 'teleprompter', enabled: true, access: 'members' },
+  { slug: 'editor', enabled: true, access: 'members' },
+  { slug: 'llamadas', enabled: false, access: 'members' },
+  { slug: 'dieta', enabled: true, access: 'admin' },
+  { slug: 'lectura', enabled: true, access: 'public' }
 ];
 const lt = (o) => new Map(Object.entries(o).map(([k, v]) => [k, new Set(v)]));
 const data = (extra = {}) => ({ tools: TOLOGS(), levelTools: lt({ '*': ['teleprompter'], gold: ['editor', 'llamadas', 'dieta'] }), guest: null, member: null, ...extra });
 const TOLOGS = () => TOOLS;
 
 test('toolsFor: el propietario entra en todo lo activo, incluido lo reservado', () => {
-  assert.deepEqual(toolsFor({ is_owner: true }, data()).sort(), ['dieta', 'editor', 'teleprompter']);
+  assert.deepEqual(toolsFor({ is_owner: true }, data()).sort(), ['dieta', 'editor', 'lectura', 'teleprompter']);
 });
-test('toolsFor: sin miembro ni invitado no hay nada', () => {
-  assert.deepEqual(toolsFor({ is_owner: false }, data()), []);
+test('toolsFor: sin miembro ni invitado solo las públicas', () => {
+  assert.deepEqual(toolsFor({ is_owner: false }, data()), ['lectura']);
 });
 test('toolsFor: miembro = «cualquier miembro» + su nivel; nunca lo desactivado ni lo reservado', () => {
   const m = { status: 'active', level_ids: ['gold'] };
-  assert.deepEqual(toolsFor({}, data({ member: m })).sort(), ['editor', 'teleprompter']);
-  assert.deepEqual(toolsFor({}, data({ member: { status: 'active', level_ids: [] } })), ['teleprompter']);
+  assert.deepEqual(toolsFor({}, data({ member: m })).sort(), ['editor', 'lectura', 'teleprompter']);
+  assert.deepEqual(toolsFor({}, data({ member: { status: 'active', level_ids: [] } })).sort(), ['lectura', 'teleprompter']);
 });
 test('toolsFor: un miembro dado de baja pierde el acceso', () => {
-  assert.deepEqual(toolsFor({}, data({ member: { status: 'gone', level_ids: ['gold'] } })), []);
+  assert.deepEqual(toolsFor({}, data({ member: { status: 'gone', level_ids: ['gold'] } })), ['lectura']);
 });
 test('toolsFor: invitado con herramientas, todas, caducado y revocado', () => {
   const g = (o) => ({ tool_slugs: [], all_tools: false, expires_at: null, revoked_at: null, ...o });
-  assert.deepEqual(toolsFor({}, data({ guest: g({ tool_slugs: ['editor', 'dieta', 'llamadas'] }) })), ['editor']);
-  assert.deepEqual(toolsFor({}, data({ guest: g({ all_tools: true }) })).sort(), ['editor', 'teleprompter']);
-  assert.deepEqual(toolsFor({}, data({ guest: g({ all_tools: true, expires_at: new Date(Date.now() - 1000).toISOString() }) })), []);
-  assert.deepEqual(toolsFor({}, data({ guest: g({ all_tools: true, revoked_at: new Date().toISOString() }) })), []);
+  assert.deepEqual(toolsFor({}, data({ guest: g({ tool_slugs: ['editor', 'dieta', 'llamadas'] }) })).sort(), ['editor', 'lectura']);
+  assert.deepEqual(toolsFor({}, data({ guest: g({ all_tools: true }) })).sort(), ['editor', 'lectura', 'teleprompter']);
+  assert.deepEqual(toolsFor({}, data({ guest: g({ all_tools: true, expires_at: new Date(Date.now() - 1000).toISOString() }) })), ['lectura']);
+  assert.deepEqual(toolsFor({}, data({ guest: g({ all_tools: true, revoked_at: new Date().toISOString() }) })), ['lectura']);
 });
 
 test('safeNext solo admite rutas internas', () => {
