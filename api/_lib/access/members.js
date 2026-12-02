@@ -24,7 +24,11 @@ export function normalizeMember(item) {
 async function ytGet(path, params, token, f = fetch) {
   const res = await f(`${API}/${path}?${new URLSearchParams(params)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new Error(json.error?.message || `HTTP ${res.status}`); e.status = res.status; throw e; }
+  if (!res.ok) {
+    const reason = json.error?.errors?.[0]?.reason || json.error?.status || '';
+    const e = new Error(`${json.error?.message || `HTTP ${res.status}`} [${path}${reason ? `: ${reason}` : ''}, HTTP ${res.status}]`);
+    e.status = res.status; throw e;
+  }
   return json;
 }
 
