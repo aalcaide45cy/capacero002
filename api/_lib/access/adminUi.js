@@ -1,5 +1,5 @@
 // api/_lib/access/adminUi.js - Páginas y acciones del panel /admin para miembros, invitados y herramientas.
-import { syncMembers } from './members.js';
+import { syncMembers, importMembersCsv } from './members.js';
 import { revokeLostAccess } from './core.js';
 import { googleConfigured } from './google.js';
 
@@ -14,7 +14,7 @@ export function makeAccessAdmin(h) {
   async function pageMembers(pool, ctx) {
     const q = String(ctx.query.q || '').trim().slice(0, 80);
     const [oauth, counts, members, guests, users, tools] = await Promise.all([
-      pool.query('SELECT account_email, connected_at, last_sync_at, last_ok_at, last_error, last_counts, refresh_token_enc IS NOT NULL AS connected FROM access_oauth WHERE id = 1'),
+      pool.query('SELECT account_email, connected_at, last_sync_at, last_ok_at, last_error, last_counts, last_import_at, members_api, refresh_token_enc IS NOT NULL AS connected FROM access_oauth WHERE id = 1'),
       pool.query(`SELECT (SELECT count(*) FROM yt_members WHERE status = 'active')::int active, (SELECT count(*) FROM yt_members WHERE status = 'gone')::int gone,
                          (SELECT count(*) FROM site_users WHERE NOT is_owner)::int accounts,
                          (SELECT count(DISTINCT user_id) FROM site_sessions WHERE revoked_at IS NULL AND expires_at > now())::int sessions`),
@@ -37,11 +37,19 @@ export function makeAccessAdmin(h) {
   <div class="card"><h2>Conexión con el canal de YouTube</h2>
     ${o.connected
       ? `<p>Conectado con <b>${esc(o.account_email || 'cuenta de Google')}</b> desde ${fmtDate(o.connected_at)}.</p>
-         <p class="mut">Última sincronización: ${fmtDate(o.last_sync_at)} · ${o.last_error ? `<span class="bad">${esc(o.last_error)}</span>` : '<span class="ok">correcta</span>'}${o.last_counts ? ` · ${num(o.last_counts.members)} miembros, ${num(o.last_counts.gone)} bajas, ${num(o.last_counts.revoked?.sessions)} sesiones retiradas` : ''}</p>`
+         <p class="mut">Última sincronización: ${fmtDate(o.last_sync_at)} · ${o.last_error ? `<span class="bad">${esc(o.last_error)}</span>` : '<span class="ok">correcta</span>'}${o.members_api === 'forbidden' ? ' (niveles de membresía)' : o.last_counts && o.last_counts.source !== 'csv' ? ` · ${num(o.last_counts.members)} miembros, ${num(o.last_counts.gone)} bajas, ${num(o.last_counts.revoked?.sessions)} sesiones retiradas` : ''}</p>
+         ${o.members_api === 'forbidden' ? '<p class="mut">YouTube no permite a este canal leer la lista de miembros de forma automática (Google solo da ese acceso a mano). Los niveles sí se sincronizan solos; la lista de miembros se actualiza subiendo el archivo de Studio aquí abajo.</p>' : ''}`
       : '<p class="mut">Aún no está conectado: sin esto no se puede saber quién es miembro.</p>'}
     <div class="row" style="margin-top:12px"><div><a href="/api/auth/connect"><button type="button" class="${o.connected ? 'sec' : ''}">${o.connected ? 'Volver a conectar el canal' : 'Conectar canal de YouTube'}</button></a></div>
     <div>${o.connected ? `<form method="post" action="/admin/members/sync">${csrfInput(ctx)}<button class="sec">Sincronizar ahora</button></form>` : ''}</div></div>
     <p class="mut" style="margin-top:12px">La sincronización se hace sola cada día y retira el acceso a quien ya no sea miembro.</p></div>
+  <div class="card"><h2>Subir lista de miembros</h2>
+    <p class="mut">En YouTube Studio: <b>Ingresos → Miembros del canal → Ver los miembros de tu canal</b> y pulsa el icono de descarga (↓). Sube aquí ese archivo CSV. La lista sustituye a la anterior: quien ya no aparezca pierde el acceso. Hazlo cada semana o cada mes, o cuando haya altas.</p>
+    ${o.last_import_at ? `<p class="mut">Última subida: ${fmtDate(o.last_import_at)}${(Date.now() - new Date(o.last_import_at)) > 35 * 864e5 ? ' <span class="bad">(hace más de un mes: conviene subirla de nuevo)</span>' : ''}</p>` : '<p class="mut">Aún no has subido ninguna lista.</p>'}
+    <form method="post" action="/admin/members/import">${csrfInput(ctx)}
+      <label>Archivo CSV de Studio</label><input type="file" accept=".csv,text/csv,text/plain" data-csv-file>
+      <label>…o pega aquí su contenido</label><textarea name="csv" rows="3" required data-csv-text placeholder="Se rellena solo al elegir el archivo"></textarea>
+      <p style="margin-top:12px"><button>Subir lista</button></p></form></div>
   <div class="grid"><div class="card"><div class="mut">Miembros activos</div><div class="big">${num(c.active)}</div></div><div class="card"><div class="mut">Bajas</div><div class="big">${num(c.gone)}</div></div>
     <div class="card"><div class="mut">Cuentas que han entrado</div><div class="big">${num(c.accounts)}</div></div><div class="card"><div class="mut">Con sesión abierta</div><div class="big">${num(c.sessions)}</div></div></div>
   <div class="card"><h2>Invitados (acceso manual)</h2><p class="mut">Entran con su cuenta de Google aunque no sean miembros. Solo las herramientas que marques.</p>
@@ -104,7 +112,17 @@ export function makeAccessAdmin(h) {
       await audit(pool, ctx.session, 'members_sync', r, ctx.ip);
       if (r.error) return ['/admin/members', 'e', `No se pudo sincronizar: ${r.error}`];
       if (r.skipped) return ['/admin/members', 'e', 'Primero conecta el canal de YouTube.'];
+      if (r.csvOnly) return ['/admin/members', 'm', `Niveles actualizados (${r.levels}). La lista de miembros no se puede leer automáticamente: súbela con el archivo de Studio.`];
       return ['/admin/members', 'm', `Sincronizado: ${r.members} miembros, ${r.gone} bajas, ${r.revoked.sessions} sesiones retiradas.`];
+    },
+    async 'members/import'(pool, ctx) {
+      const text = String(ctx.body.csv || '');
+      if (!text.trim()) return ['/admin/members', 'e', 'Elige el archivo CSV de Studio.'];
+      if (text.length > 2_000_000) return ['/admin/members', 'e', 'El archivo es demasiado grande.'];
+      const r = await importMembersCsv(pool, text);
+      await audit(pool, ctx.session, 'members_import', r.error ? { error: r.error } : { members: r.members, gone: r.gone, sessions: r.revoked.sessions, unknownLevels: r.unknownLevels }, ctx.ip);
+      if (r.error) return ['/admin/members', 'e', r.error];
+      return ['/admin/members', 'm', `Lista subida: ${r.members} miembros activos, ${r.gone} bajas, ${r.revoked.sessions} sesiones retiradas.${r.unknownLevels.length ? ` Niveles que no reconozco (pulsa «Sincronizar ahora» para traer los niveles y vuelve a subirla): ${r.unknownLevels.join(', ')}.` : ''}`];
     },
     async 'guests/add'(pool, ctx) {
       const email = String(ctx.body.email || '').trim().toLowerCase().slice(0, 200);
@@ -189,5 +207,8 @@ export function makeAccessAdmin(h) {
 
   return { views: { members: pageMembers, tools: pageTools }, actions };
 }
+
+/** Script de la página de miembros: lee el CSV elegido y lo pone en el formulario (sin subir archivos binarios). */
+export const MEMBERS_JS = `document.querySelectorAll('[data-csv-file]').forEach(function(i){i.onchange=function(){var f=i.files&&i.files[0];if(!f)return;var r=new FileReader();r.onload=function(){var t=i.form.querySelector('[data-csv-text]');t.value=r.result;};r.readAsText(f);};});`;
 
 export const ACCESS_NAV = [['members', 'Miembros'], ['tools', 'Herramientas']];
