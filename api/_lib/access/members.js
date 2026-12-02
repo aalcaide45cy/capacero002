@@ -113,8 +113,9 @@ export async function syncMembers(pool, { env = process.env, f = fetch } = {}) {
   if (!rows[0]?.refresh_token_enc) return { skipped: 'canal sin conectar' };
   try {
     const token = await getOwnerAccessToken(pool, env, f);
-    const levels = await fetchLevelsApi(token, f).catch(() => []);
-    const members = await fetchMembersApi(token, { f });
+    let levelsNote = '';
+    const levels = await fetchLevelsApi(token, f).then(l => { levelsNote = `niveles: ${l.length}`; return l; }, e => { levelsNote = `niveles: error (${String(e.message).slice(0, 120)})`; return []; });
+    const members = await fetchMembersApi(token, { f }).catch(e => { e.message += ` · ${levelsNote}`; throw e; });
     const { rows: prev } = await pool.query(`SELECT count(*)::int n FROM yt_members WHERE status = 'active'`);
     if (members.length === 0 && prev[0].n >= 3) throw new Error('YouTube devolvió 0 miembros pero había ' + prev[0].n + ': se ignora por seguridad');
     const { gone } = await applyMembers(pool, members, levels);
