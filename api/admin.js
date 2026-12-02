@@ -14,7 +14,7 @@ import { runSync } from './_lib/sync.js';
 import { getDelayDays, releaseDueVideos, MAX_DELAY_DAYS } from './_lib/delay.js';
 import { sendNotification, processDueNotifications } from './_lib/push.js';
 import { accessHandler } from './_lib/access/handler.js';
-import { makeAccessAdmin } from './_lib/access/adminUi.js';
+import { makeAccessAdmin, MEMBERS_JS } from './_lib/access/adminUi.js';
 import { googleConfigured } from './_lib/access/google.js';
 import { checkTool, loadAccessContext } from './_lib/access/core.js';
 
@@ -740,7 +740,7 @@ export default async function handler(req, res) {
     const views = { ...ACCESS.views, '': pageDashboard, videos: pageVideos, models: pageModels, subscribers: pageSubscribers, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     if (!(route in views)) return page(res, 'No encontrado', '<h1>No encontrado</h1>', { nonce, session, status: 404, route });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : '';
+    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : '';
     return page(res, route || 'Inicio', body, { nonce, session, script, route });
   } catch (err) {
     console.error('admin error:', err);

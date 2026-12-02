@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { toolsFor, safeNext, addCookie } from '../api/_lib/access/core.js';
 import { parseIdToken, pkcePair, redirectUri, buildAuthUrl, SCOPE_MEMBERS } from '../api/_lib/access/google.js';
-import { normalizeMember } from '../api/_lib/access/members.js';
+import { normalizeMember, parseCsv, membersFromCsv } from '../api/_lib/access/members.js';
 import { accessHandler } from '../api/_lib/access/handler.js';
 
 const TOOLS = [
@@ -121,4 +121,24 @@ test('/auth/callback con state ajeno se rechaza', async () => {
     await accessHandler({ method: 'GET', headers: {}, query: { code: 'x', state: 'y' } }, res, 'auth/callback', { pool: { query: async () => ({ rows: [] }) } });
     assert.equal(res.code, 400);
   } finally { delete process.env.GOOGLE_CLIENT_ID; delete process.env.GOOGLE_CLIENT_SECRET; delete process.env.ADMIN_ENC_KEY; }
+});
+
+test('parseCsv entiende comillas, comas dentro de campos y punto y coma', () => {
+  assert.deepEqual(parseCsv('a,b\n"x, y","di ""hola"""\n'), [['a', 'b'], ['x, y', 'di "hola"']]);
+  assert.deepEqual(parseCsv('\uFEFFa;b\r\n1;2'), [['a', 'b'], ['1', '2']]);
+});
+
+test('membersFromCsv lee el CSV de Studio (canal, nombre y nivel)', () => {
+  const id1 = 'UC' + 'a'.repeat(22), id2 = 'UC' + 'b'.repeat(22);
+  const csv = `Miembro,Enlace al perfil,Nivel actual,Tiempo total en el nivel (meses),Tiempo total como miembro (meses)
+@LUPITO26,https://www.youtube.com/channel/${id1},Primera Capa,0,0
+"Ana, la maker",http://www.youtube.com/channel/${id2},Nivel raro,3,5
+Sin canal,https://www.youtube.com/@x,Primera Capa,1,1`;
+  const r = membersFromCsv(csv, [{ level_id: 'L1', name: 'Primera capa' }, { level_id: '*', name: 'Cualquier miembro' }]);
+  assert.equal(r.members.length, 2);
+  assert.deepEqual(r.members[0], { channel_id: id1, display_name: '@LUPITO26', level_ids: ['L1'], highest_level_id: 'L1', highest_level_name: 'Primera capa', member_since: null });
+  assert.equal(r.members[1].display_name, 'Ana, la maker');
+  assert.deepEqual(r.members[1].level_ids, []);
+  assert.deepEqual(r.unknownLevels, ['Nivel raro']);
+  assert.equal(r.skipped, 1);
 });

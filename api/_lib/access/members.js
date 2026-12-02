@@ -73,6 +73,16 @@ async function recordResult(pool, ok, error, counts) {
     [ok, error, counts ? JSON.stringify(counts) : null]);
 }
 
+/** Guarda los niveles de membresía (sin tocar la lista de miembros). */
+export async function applyLevels(pool, levels) {
+  for (const l of levels) {
+    await pool.query(
+      `INSERT INTO access_levels (level_id, name, sort_order, active, synced_at) VALUES ($1,$2,$3,true,now())
+       ON CONFLICT (level_id) DO UPDATE SET name = EXCLUDED.name, sort_order = EXCLUDED.sort_order, active = true, synced_at = now()`, [l.level_id, l.name, l.sort_order]);
+  }
+  if (levels.length) await pool.query(`UPDATE access_levels SET active = false WHERE level_id <> '*' AND level_id <> ALL($1::text[])`, [levels.map(l => l.level_id)]);
+}
+
 /** Guarda la lista completa de miembros y marca como baja a los que ya no aparecen. */
 export async function applyMembers(pool, members, levels = []) {
   const client = await pool.connect();
@@ -115,7 +125,20 @@ export async function syncMembers(pool, { env = process.env, f = fetch } = {}) {
     const token = await getOwnerAccessToken(pool, env, f);
     let levelsNote = '';
     const levels = await fetchLevelsApi(token, f).then(l => { levelsNote = `niveles: ${l.length}`; return l; }, e => { levelsNote = `niveles: error (${String(e.message).slice(0, 120)})`; return []; });
-    const members = await fetchMembersApi(token, { f }).catch(e => { e.message += ` · ${levelsNote}`; throw e; });
+    let members;
+    try { members = await fetchMembersApi(token, { f }); }
+    catch (e) {
+      // 403 en la lista de miembros con los niveles funcionando: el canal no tiene acceso a members.list (lo concede Google a mano).
+      // No es un error: se guardan los niveles y la lista de miembros sigue siendo la del último CSV subido.
+      if (e.status === 403 && levels.length) {
+        await applyLevels(pool, levels);
+        await pool.query(`UPDATE access_oauth SET members_api = 'forbidden' WHERE id = 1`);
+        await recordResult(pool, true, null, null);
+        return { ok: true, csvOnly: true, levels: levels.length };
+      }
+      e.message += ` · ${levelsNote}`; throw e;
+    }
+    await pool.query(`UPDATE access_oauth SET members_api = 'ok' WHERE id = 1`);
     const { rows: prev } = await pool.query(`SELECT count(*)::int n FROM yt_members WHERE status = 'active'`);
     if (members.length === 0 && prev[0].n >= 3) throw new Error('YouTube devolvió 0 miembros pero había ' + prev[0].n + ': se ignora por seguridad');
     const { gone } = await applyMembers(pool, members, levels);
@@ -167,4 +190,71 @@ export async function syncMembersIfDue(pool, hours = 20, opts) {
   // Si la última vez falló se reintenta en la siguiente llamada del cron; si fue bien, una vez al día.
   if (!rows[0].last_error && rows[0].ago !== null && Number(rows[0].ago) < hours) return { skipped: 'reciente' };
   return syncMembers(pool, opts);
+}
+
+/** Lee un CSV (comas o punto y coma, con comillas) y devuelve las filas como arrays de texto. */
+export function parseCsv(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const firstLine = src.split(/\r?\n/, 1)[0] || '';
+  const sep = (firstLine.match(/;/g) || []).length > (firstLine.match(/,/g) || []).length ? ';' : (firstLine.includes('\t') && !firstLine.includes(',') ? '\t' : ',');
+  const rows = []; let row = []; let cell = ''; let q = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (q) {
+      if (ch === '"') { if (src[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === sep) { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && src[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.map(r => r.map(c => c.trim())).filter(r => r.some(Boolean));
+}
+
+const CHANNEL_RE = /UC[A-Za-z0-9_-]{22}/;
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+/**
+ * Convierte el CSV de «Miembros de tu canal» que descarga YouTube Studio en miembros.
+ * Busca el ID de canal (UC…) en cada fila, el nombre en la primera columna y el nivel en la columna «Nivel actual»/«Current level».
+ * levels = [{ level_id, name }] (los sincronizados desde YouTube). Devuelve { members, unknownLevels, skipped }.
+ */
+export function membersFromCsv(text, levels = []) {
+  const rows = parseCsv(text);
+  if (!rows.length) return { members: [], unknownLevels: [], skipped: 0 };
+  const header = rows[0].map(norm);
+  const hasHeader = !rows[0].some(c => CHANNEL_RE.test(c));
+  const levelCol = header.findIndex(h => /nivel actual|current level|^nivel$|^level$|^tier$/.test(h));
+  const lvlCol = levelCol >= 0 ? levelCol : header.findIndex(h => /nivel|level|tier/.test(h) && !/tiempo|time|mes|month|dia|day/.test(h));
+  const byName = new Map(levels.filter(l => l.level_id !== '*').map(l => [norm(l.name), l]));
+  const out = new Map(); const unknown = new Set(); let skipped = 0;
+  for (const r of rows.slice(hasHeader ? 1 : 0)) {
+    const id = r.map(c => (c.match(CHANNEL_RE) || [])[0]).find(Boolean);
+    if (!id) { skipped++; continue; }
+    const lvlName = lvlCol >= 0 ? r[lvlCol] || '' : '';
+    const lvl = byName.get(norm(lvlName));
+    if (lvlName && !lvl) unknown.add(lvlName);
+    out.set(id, {
+      channel_id: id,
+      display_name: (r[0] && !CHANNEL_RE.test(r[0]) ? r[0] : null),
+      level_ids: lvl ? [lvl.level_id] : [],
+      highest_level_id: lvl?.level_id || null,
+      highest_level_name: lvl?.name || lvlName || null,
+      member_since: null
+    });
+  }
+  return { members: [...out.values()], unknownLevels: [...unknown], skipped };
+}
+
+/** Sustituye la lista de miembros por la del CSV de Studio y retira el acceso a quien ya no esté. */
+export async function importMembersCsv(pool, text) {
+  const { rows: levels } = await pool.query('SELECT level_id, name FROM access_levels WHERE active');
+  const parsed = membersFromCsv(text, levels);
+  if (!parsed.members.length) return { error: 'No he encontrado ningún miembro en el archivo. Sube el CSV que descarga Studio en «Miembros de tu canal».' };
+  const { rows: prev } = await pool.query(`SELECT count(*)::int n FROM yt_members WHERE status = 'active'`);
+  const { gone } = await applyMembers(pool, parsed.members, []);
+  const revoked = await revokeLostAccess(pool);
+  const counts = { members: parsed.members.length, gone, revoked, source: 'csv' };
+  await pool.query(`UPDATE access_oauth SET last_import_at = now(), last_counts = $1::jsonb WHERE id = 1`, [JSON.stringify(counts)]).catch(() => {});
+  return { ok: true, ...counts, before: prev[0].n, unknownLevels: parsed.unknownLevels, skipped: parsed.skipped };
 }

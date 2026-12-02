@@ -44,3 +44,10 @@ Marca bajas, cierra sesiones y elimina vínculos de Llamadas rápidas de quien s
 2. *Credenciales* → ID de cliente OAuth → *Aplicación web*, URI de redirección: `https://www.capacero3d.com/api/auth/callback`.
 3. En Vercel: `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` (sensibles) y redeploy.
 4. `/admin` → Miembros → «Conectar canal de YouTube» con la cuenta propietaria del canal.
+
+## Lista de miembros por CSV (cuando YouTube no da `members.list`)
+
+Google solo permite `members.list` a canales a los que un representante de YouTube ha dado acceso; al resto les responde 403 aunque el permiso esté concedido (los niveles, `membershipsLevels.list`, sí funcionan). En ese caso:
+
+- La sincronización diaria actualiza solo los **niveles** y no lo marca como error (`access_oauth.members_api = 'forbidden'`).
+- La lista de miembros se sube en `/admin/members` → «Subir lista de miembros», con el CSV de YouTube Studio (Ingresos → Miembros del canal → Ver los miembros de tu canal → descargar). Sustituye a la lista anterior: quien no aparezca pasa a baja y pierde sesiones y vínculos. Se identifica a cada miembro por el ID de canal (`UC…`) del enlace al perfil y el nivel por su nombre.
