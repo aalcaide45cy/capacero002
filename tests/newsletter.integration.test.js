@@ -32,7 +32,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes']) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas']) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -132,7 +132,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match(await post('emails/auto-switch', { on: '1' }), /activado/);
     await pool.query(`UPDATE settings SET value = value || '{"since":"2027-01-09T00:00:00Z"}' WHERE key = 'newsletter_auto'`);
     assert.equal((await go('2027-01-10', 18)).skipped, 'nada pendiente', 'sin aprobar no sale nada');
-    for (const { id: tid } of (await pool.query('SELECT id FROM email_templates')).rows) await post('emails/template-approve', { id: tid, on: '1' });
+    for (const { id: tid } of (await pool.query('SELECT id FROM email_templates WHERE position <= 4')).rows) await post('emails/template-approve', { id: tid, on: '1' });
     assert.equal((await go('2027-01-10', 17)).skipped, 'hora');
     assert.equal((await runAuto(pool, new Date('2027-01-10T17:29:00Z'))).skipped, 'hora');
     assert.equal((await go('2027-01-10', 23)).skipped, 'hora');
@@ -172,6 +172,10 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match(await post('emails/auto', { every: '3', time: '19:15', max: '2', track: 'on', replace: 'on' }), /guardados/);
     assert.equal((await go('2027-02-08', 18)).skipped, 'hora');
 
+    // Nadie invita a responder al email, y ningún marcador se queda sin rellenar
+    const { rows: tpls } = await pool.query('SELECT * FROM email_templates');
+    for (const t of tpls) { assert.doesNotMatch(t.body, /responde (a este|y)|escríbeme|déjala en los comentarios/i, t.subject); assert.doesNotMatch(t.body, /\{\{|\}\}/); assert.match(t.body, /CapaCero0\?sub_confirmation|\/join\)/, t.subject); }
+
     // Medición: abrir, pulsar y baja; un destino cambiado no redirige
     const q = (u) => { const url = new globalThis.URL(u.replaceAll('&amp;', '&')); return Object.fromEntries(url.searchParams); };
     const px = q(/src="([^"]*newsletter\/a[^"]*)"/.exec(mail.html)[1]), ck = q(/href="([^"]*newsletter\/c[^"]*)"/.exec(mail.html)[1]);
@@ -183,7 +187,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     await call('POST', 'newsletter/baja', { query: { t: /baja\?t=([\w.-]+)/.exec(mail.text)[1] } });
     assert.deepEqual((await pool.query('SELECT type, count(*)::int n FROM email_events GROUP BY type ORDER BY type')).rows, [{ type: 'click', n: 1 }, { type: 'open', n: 1 }, { type: 'unsub', n: 1 }]);
     const camp = (await pool.query(`SELECT id FROM email_campaigns WHERE subject LIKE 'El curso%'`)).rows[0].id;
-    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /6 plantillas, 6 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 abiertos \(50 %\)/], ['emails/export', {}, /email_id,subject/]]) {
+    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /23 plantillas, 6 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 abiertos \(50 %\)/], ['emails/export', {}, /email_id,subject/]]) {
       const v = await call('GET', p, { cookie, query }); assert.equal(v.status, 200, p); assert.match(v.body, re);
     }
     for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, kind === 'cola' ? /Hola, Alfonso/ : /Vídeo|vídeo/);

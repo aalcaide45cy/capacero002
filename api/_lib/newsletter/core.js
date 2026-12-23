@@ -101,7 +101,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
     content = content.replace(/href="(https:[^"]+)"/g, (_, u) => `href="${esc(clickUrl(delivery, unesc(u)))}"`);
     content += `<img src="${esc(openUrl(delivery))}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">`;
   }
-  const why = 'Emails de Capa Cero 3D (capacero3d.com). Los recibes porque te apuntaste en la web.';
+  const why = 'Emails de Capa Cero 3D (capacero3d.com). Los recibes porque te apuntaste en la web. Este buzón solo envía: las respuestas no se leen.';
   return {
     subject: oneLine(fill(campaign.subject), 200),
     html: layout({
