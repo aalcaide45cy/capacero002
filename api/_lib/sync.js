@@ -1,18 +1,20 @@
 // api/_lib/sync.js - Sincronización de vídeos del canal con Neon (la usan el cron y el panel /admin).
 import { getDelayDays, queueNewVideoNotifications, releaseDueVideos } from './delay.js';
-import { fetchCandidatesApi, fetchCandidatesRss, fetchPublicVideos, generateSlug, triggerDeploy } from './youtube.js';
+import { fetchCandidatesApi, fetchCandidatesRss, fetchMembersOnlyIds, fetchPublicVideos, generateSlug, triggerDeploy } from './youtube.js';
 
 /**
  * Pone al día los vídeos guardados con lo que hay ahora en YouTube. Los que ya no son públicos (ocultos, privados
  * o eliminados) se marcan con yt_public = false y salen de la web; si vuelven a ser públicos, reaparecen solos.
  * `hidden` es la decisión manual del panel y aquí no se toca.
  */
-export async function refreshKnownVideos(pool, ids, apiKey) {
+export async function refreshKnownVideos(pool, ids, apiKey, membersOnly = new Set()) {
   const result = { updated: 0, unpublished: [], republished: [], needsDeploy: false };
   if (!ids.length) return result;
   const live = await fetchPublicVideos(ids, apiKey);
   // Que no quede ni uno público apunta a un fallo de YouTube o del canal: mejor no vaciar la web.
   if (!live.size) throw new Error('YouTube no devuelve ningún vídeo público');
+
+  for (const id of membersOnly) live.delete(id); // para el público general no están disponibles
 
   const { rows } = await pool.query('SELECT youtube_id, description, yt_public, hidden, delay_hold FROM videos');
   for (const row of rows) {
@@ -44,11 +46,23 @@ export async function runSync(pool, source = 'cron') {
   const runId = runRows[0].id;
   try {
     const apiKey = process.env.YOUTUBE_API_KEY;
-    const candidates = apiKey ? await fetchCandidatesApi(apiKey) : await fetchCandidatesRss();
-
     const { rows: known } = await pool.query('SELECT youtube_id, slug FROM videos');
     const knownIds = new Set(known.map(r => r.youtube_id));
     const usedSlugs = new Set(known.map(r => r.slug));
+
+    // «Primero para miembros»: mientras solo lo vean ellos no entra. Se recuerda para tratarlo como nuevo el día que pase a público.
+    const { rows: memRows } = await pool.query(`SELECT value FROM settings WHERE key = 'members_only_ids'`);
+    const remembered = new Set(Array.isArray(memRows[0]?.value) ? memRows[0].value : []);
+    const membersNow = apiKey ? await fetchMembersOnlyIds(apiKey) : new Set();
+    const membersOnly = membersNow || remembered;
+    const opened = membersNow ? [...remembered].filter(id => !membersNow.has(id) && !knownIds.has(id)) : [];
+    const found = apiKey ? await fetchCandidatesApi(apiKey, opened) : await fetchCandidatesRss();
+    // Si no se sabe cuáles son solo para miembros, no se da de alta ninguno: se reintenta en la próxima sincronización.
+    const candidates = membersNow ? found.filter(v => !membersOnly.has(v.id)) : [];
+    const toRemember = [...new Set([...(membersNow || []), ...remembered])].filter(id => !knownIds.has(id)).slice(0, 100);
+    if (membersNow && (toRemember.length !== remembered.size || toRemember.some(id => !remembered.has(id)))) {
+      await pool.query(`INSERT INTO settings (key, value, updated_at) VALUES ('members_only_ids', $1, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(toRemember)]);
+    }
 
     // Solo se consideran vídeos posteriores al más reciente conocido menos 1 día, para no reabrir Shorts antiguos descartados.
     const { rows: lastRows } = await pool.query('SELECT max(published_at) AS last FROM videos');
@@ -60,7 +74,8 @@ export async function runSync(pool, source = 'cron') {
     const newVideos = [];
     for (const v of candidates) {
       if (knownIds.has(v.id) || v.isShort) continue;
-      if (v.publishedAt && new Date(v.publishedAt) < cutoff) continue;
+      if (remembered.has(v.id)) v.publishedAt = new Date().toISOString();
+      else if (v.publishedAt && new Date(v.publishedAt) < cutoff) continue;
       let slug = generateSlug(v.title);
       const base = slug;
       for (let n = 2; usedSlugs.has(slug); n++) slug = `${base}-${n}`;
@@ -77,7 +92,7 @@ export async function runSync(pool, source = 'cron') {
     // Si falla, no se pierde el alta de los nuevos: se reintenta en la próxima sincronización.
     let refresh = { updated: 0, unpublished: [], republished: [], needsDeploy: false };
     if (apiKey) {
-      try { refresh = await refreshKnownVideos(pool, [...knownIds], apiKey); }
+      try { refresh = await refreshKnownVideos(pool, [...knownIds], apiKey, membersOnly); }
       catch (err) { console.error('refresh error:', err); refresh.error = 'fallo'; }
     }
     const updated = refresh.updated;

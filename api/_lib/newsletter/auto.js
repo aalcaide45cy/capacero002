@@ -2,7 +2,7 @@
 import { mailConfigured } from '../mail.js';
 import { campaignVideo, startCampaign } from './campaigns.js';
 import { getConfig } from './config.js';
-import { oneLine, youtubeUrl } from './core.js';
+import { MEMBERS_VIDEO, oneLine, youtubeUrl } from './core.js';
 import { fillVideo, isSponsored, videoFields } from './videoText.js';
 
 const TZ = 'Europe/Madrid';
@@ -29,9 +29,9 @@ export async function nextTemplate(pool) {
   const { rows } = await pool.query(
     `SELECT t.* FROM email_templates t WHERE t.kind = 'cola' AND t.approved
        AND NOT EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola')
-       AND (t.youtube_id IS NULL OR EXISTS (SELECT 1 FROM videos v WHERE v.youtube_id = t.youtube_id AND NOT v.hidden AND v.yt_public AND NOT v.is_scheduled))
+       AND (t.youtube_id IS NULL OR t.youtube_id = $1 OR EXISTS (SELECT 1 FROM videos v WHERE v.youtube_id = t.youtube_id AND NOT v.hidden AND v.yt_public AND NOT v.is_scheduled))
        AND EXISTS (SELECT 1 FROM subscribers s WHERE s.status = 'active' AND s.consent_marketing AND (t.audience = 'all' OR t.audience = ANY(s.interests)))
-     ORDER BY t.position LIMIT 1`);
+     ORDER BY t.position LIMIT 1`, [MEMBERS_VIDEO.youtube_id]);
   return rows[0];
 }
 

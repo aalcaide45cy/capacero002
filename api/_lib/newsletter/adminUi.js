@@ -38,6 +38,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       <div><label for="am">Máximo de emails en 7 días</label><input id="am" name="max" type="number" min="1" max="7" value="${cfg.max}"></div></div>
       <div class="chk"><input type="checkbox" name="replace" id="ar"${cfg.replace ? ' checked' : ''}><label for="ar" style="margin:0;color:inherit">Los emails de un vídeo nuevo ocupan el turno de la cola</label></div>
       <div class="chk"><input type="checkbox" name="track" id="at"${cfg.track ? ' checked' : ''}><label for="at" style="margin:0;color:inherit">Medir quién abre y quién pulsa</label></div>
+      <div class="chk"><input type="checkbox" name="members" id="ab"${cfg.members ? ' checked' : ''}><label for="ab" style="margin:0;color:inherit">Añadir al final una línea con el vídeo de miembros</label></div>
       <p><button class="sec">Guardar ajustes</button></p></form>
     <p class="mut">Si salen varios vídeos seguidos, los que no quepan en el tope van juntos en el siguiente email. El segundo aviso de un vídeo es el primero que se descarta.</p>
     <form method="post" action="/admin/emails/auto-switch">${field(ctx)}<input type="hidden" name="on" value="${cfg.on ? '' : '1'}">${cfg.on ? '<button class="danger">Apagar el envío automático</button>'
@@ -166,7 +167,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (t.kind !== 'cola') id = (await pool.query(`SELECT youtube_id FROM videos WHERE NOT hidden AND yt_public AND NOT is_short AND NOT is_scheduled ORDER BY published_at DESC NULLS LAST LIMIT 1`)).rows[0]?.youtube_id;
     const video = await campaignVideo(pool, id);
     const fill = (s) => t.kind !== 'cola' && video ? fillVideo(s, videoFields(video)) : s;
-    return campaignEmail({ subject: oneLine(fill(t.subject), 150), preheader: fill(t.preheader), body: fill(t.body) }, video, `${SITE}/newsletter/baja`, { name: 'Alfonso' });
+    return campaignEmail({ subject: oneLine(fill(t.subject), 150), preheader: fill(t.preheader), body: fill(t.body) }, video, `${SITE}/newsletter/baja`, { name: 'Alfonso', members: (await getConfig(pool)).members });
   }
 
   const result = (r) => r.skipped ? ['e', 'El correo no está configurado.']
@@ -176,7 +177,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const actions = {
     async 'emails/auto'(pool, ctx) {
       const n = (v, min, max, d) => Math.min(max, Math.max(min, parseInt(v, 10) || d));
-      const cfg = await saveConfig(pool, { every: n(ctx.body.every, 1, 60, 3), time: /^(09|1\d|2[01]):[0-5]\d$/.test(String(ctx.body.time)) ? ctx.body.time : '18:30', max: n(ctx.body.max, 1, 7, 3), replace: ctx.body.replace === 'on', track: ctx.body.track === 'on' });
+      const cfg = await saveConfig(pool, { every: n(ctx.body.every, 1, 60, 3), time: /^(09|1\d|2[01]):[0-5]\d$/.test(String(ctx.body.time)) ? ctx.body.time : '18:30', max: n(ctx.body.max, 1, 7, 3), replace: ctx.body.replace === 'on', track: ctx.body.track === 'on', members: ctx.body.members === 'on' });
       await audit(pool, ctx.session, 'email_auto_settings', cfg, ctx.ip);
       return [BACK, 'm', 'Ajustes guardados.'];
     },

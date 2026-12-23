@@ -1,6 +1,6 @@
 // api/_lib/newsletter/campaigns.js - Envío de campañas por tandas. Lo llaman el panel (/admin/emails) y el cron.
 import { mailConfigured, sendMail } from '../mail.js';
-import { campaignEmail, unsubUrl } from './core.js';
+import { MEMBERS_VIDEO, campaignEmail, unsubUrl } from './core.js';
 import { getConfig } from './config.js';
 import { isSponsored } from './videoText.js';
 
@@ -11,6 +11,7 @@ export const audienceSql = `s.status = 'active' AND s.consent_marketing AND (c.a
 
 export async function campaignVideo(pool, youtubeId) {
   if (!youtubeId) return null;
+  if (youtubeId === MEMBERS_VIDEO.youtube_id) return MEMBERS_VIDEO;
   // El email enlaza a YouTube, así que no importa que la web todavía lo tenga retenido.
   const { rows } = await pool.query('SELECT youtube_id, title, description FROM videos WHERE youtube_id = $1 AND NOT hidden AND yt_public AND NOT is_scheduled', [youtubeId]);
   return rows[0] ? { ...rows[0], sponsored: isSponsored(rows[0].description) } : null;
@@ -37,7 +38,7 @@ export async function processCampaigns(pool, budgetMs = 20000) {
   // Si el servidor se cortó a mitad de un envío no se sabe si llegó: no se repite, para no mandar duplicados.
   await pool.query(`UPDATE email_deliveries SET status = 'failed', error = 'Envío interrumpido' WHERE status = 'sending' AND attempted_at < now() - interval '10 minutes'`);
   const { rows: campaigns } = await pool.query(`SELECT * FROM email_campaigns WHERE status = 'sending' ORDER BY started_at, id`);
-  const { track } = await getConfig(pool);
+  const { track, members } = await getConfig(pool);
   let sent = 0, failed = 0, stopped = null;
   for (const c of campaigns) {
     const video = await campaignVideo(pool, c.youtube_id);
@@ -55,7 +56,7 @@ export async function processCampaigns(pool, budgetMs = 20000) {
       if (!d.ok) { await mark('skipped'); continue; } // se dio de baja mientras se enviaba
       const url = unsubUrl(d.subscriber_id);
       try {
-        await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: track ? d.id : null }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+        await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: track ? d.id : null, members: members && c.kind !== 'manual' }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
       } catch (err) {
         const msg = String(err.message || err).slice(0, 300);
         if (retryable(err)) {

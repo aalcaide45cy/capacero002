@@ -82,11 +82,17 @@ function layout({ preheader = '', content, footer }) {
 const PRIVACY = `${SITE}/politica-privacidad#newsletter`;
 export const youtubeUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 
+// Vídeo que explica la membresía. En YouTube está «oculto» (solo con enlace), así que no figura entre los vídeos de la web.
+export const MEMBERS_VIDEO = { youtube_id: 'skuAHe8m0oQ', title: 'Qué tienes si te haces miembro del canal', sponsored: false };
+const MEMBERS_LINE = `¿Se te resiste una pieza? [Te cuento en 51 segundos cómo te ayudo si eres miembro](${youtubeUrl(MEMBERS_VIDEO.youtube_id)}).`;
+
 /**
  * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
  * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics.
+ * `members` añade al final una línea sobre la membresía, salvo que el email ya trate de eso.
  */
-export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null } = {}) {
+export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
+  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) ? MEMBERS_LINE : '';
   const fill = (t) => fillName(t, name);
   const url = video && youtubeUrl(video.youtube_id);
   const ad = 'Publicidad: este vídeo incluye una colaboración pagada.';
@@ -95,7 +101,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const cardText = video ? `${video.title}\n${url}${video.sponsored ? `\n${ad}` : ''}` : '';
   const [before, ...rest] = fill(campaign.body).replace(/\r\n?/g, '\n').split(/^\s*\{video\}\s*$/m);
   const after = rest.join('\n\n');
-  let content = bodyToHtml(before) + card + bodyToHtml(after);
+  let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention && `<div style="margin:26px 0 0;padding:16px 0 0;border-top:1px solid #e5e7eb;font-size:15px">${bodyToHtml(mention)}</div>`);
   if (delivery) {
     const unesc = (u) => u.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     content = content.replace(/href="(https:[^"]+)"/g, (_, u) => `href="${esc(clickUrl(delivery, unesc(u)))}"`);
@@ -108,7 +114,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
       preheader: fill(campaign.preheader), content,
       footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad${delivery ? ' y medición de aperturas' : ''}</a>`
     }),
-    text: `${[bodyToText(before), cardText, bodyToText(after)].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
+    text: `${[bodyToText(before), cardText, bodyToText(after), bodyToText(mention)].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
   };
 }
 

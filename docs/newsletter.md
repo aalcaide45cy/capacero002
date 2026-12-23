@@ -21,3 +21,8 @@
 - **Importar contactos**: se pegan desde Excel en `/admin/emails`. Las listas de personas nunca se guardan en el repositorio.
 - **Colaboraciones**: el formulario manda copia a `colaboraciones@`; si el SMTP falla se usa `COLLAB_LEGACY_WEBHOOK`.
 - **Pruebas**: `npm test` y `TEST_DATABASE_URL=<postgres de PRUEBA> npm run test:integration` (borra esa base).
+
+## Membresía y vídeos «primero para miembros»
+
+- El vídeo que explica la membresía está en `MEMBERS_VIDEO` (`core.js`). Dos plantillas tratan de él y los demás emails automáticos llevan una línea final, que se quita en Envíos.
+- Los vídeos que solo ven los miembros (lista `UUMO…` de YouTube) no entran en la web ni en los emails. Se recuerdan en `settings.members_only_ids`; cuando pasan a público entran como nuevos, con esa fecha.
