@@ -6,7 +6,7 @@ Se ejecuta desde GitHub Actions cada 10 min. Si algo falla dos veces seguidas
 cierra el issue y avisa de nuevo. Sin avisos repetidos mientras dura la caída.
 El correo se envía desde y hacia la cuenta de Gmail del secreto GMAIL_USER.
 """
-import json, os, smtplib, ssl, sys, time, urllib.parse, urllib.request
+import ipaddress, json, os, smtplib, ssl, sys, time, urllib.parse, urllib.request
 from email.message import EmailMessage
 
 DOMINIO = "capacero3d.com"
@@ -16,9 +16,12 @@ DOH = ["https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"]
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
 ETIQUETA = "caida-monitor"
-# Valores esperados. Durante la migración de DNS se aceptan los NS de sered y los de IONOS.
-NS_VALIDOS = ("sered.net", "ui-dns.com", "ui-dns.de", "ui-dns.org", "ui-dns.biz")
-IP_RAIZ = "216.198.79.1"
+# Valores esperados. Durante el paso de Vercel a Cloudflare se aceptan los de antes y los de después.
+NS_VALIDOS = ("ns.cloudflare.com", "ui-dns.com", "ui-dns.de", "ui-dns.org", "ui-dns.biz")
+IP_VERCEL = "216.198.79.1"
+REDES_CLOUDFLARE = [ipaddress.ip_network(r) for r in (  # https://www.cloudflare.com/ips-v4
+    "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "188.114.96.0/20", "162.158.0.0/15", "141.101.64.0/18",
+    "190.93.240.0/20", "197.234.240.0/22", "198.41.128.0/17", "108.162.192.0/18", "173.245.48.0/20")]
 DKIM = [("s1-ionos._domainkey", "s1.dkim.ionos.com"),
         ("s2-ionos._domainkey", "s2.dkim.ionos.com"),
         ("s42582890._domainkey", "s42582890.dkim.ionos.com")]
@@ -43,6 +46,13 @@ def doh(nombre, tipo):
         except Exception:
             continue
     return None, []
+
+
+def en_cloudflare(ip):
+    try:
+        return any(ipaddress.ip_address(ip) in red for red in REDES_CLOUDFLARE)
+    except ValueError:  # un CNAME en la respuesta, no una IP
+        return False
 
 
 def comprobar():
@@ -70,11 +80,11 @@ def comprobar():
     st, a = doh(DOMINIO, "A")
     if st != 0 or not a:
         fallos.append(f"DNS: {DOMINIO} no devuelve IP (estado {st})")
-    elif IP_RAIZ not in a:
-        fallos.append(f"DNS: la IP de {DOMINIO} no es {IP_RAIZ}: {a}")
-    st, w = doh(f"www.{DOMINIO}", "CNAME")
-    if st != 0 or not any("vercel" in x.lower() for x in w):
-        fallos.append(f"DNS: www.{DOMINIO} no apunta a Vercel (estado {st}): {w}")
+    elif not any(ip == IP_VERCEL or en_cloudflare(ip) for ip in a):
+        fallos.append(f"DNS: la IP de {DOMINIO} no es de Cloudflare ni de Vercel: {a}")
+    st, w = doh(f"www.{DOMINIO}", "A")
+    if st != 0 or not any("vercel" in x.lower() or en_cloudflare(x) for x in w):
+        fallos.append(f"DNS: www.{DOMINIO} no apunta a Cloudflare ni a Vercel (estado {st}): {w}")
     for host, destino in DKIM:
         st, d = doh(f"{host}.{DOMINIO}", "CNAME")
         if st != 0 or not any(destino in x.lower() for x in d):
