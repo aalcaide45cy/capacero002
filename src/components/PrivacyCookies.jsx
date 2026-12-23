@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { openCookieSettings } from '../utils/cookieConsent';
 
 export default function PrivacyCookies() {
+    // La página se pinta después de cargar, así que el navegador no encuentra solo el apartado enlazado (#newsletter, #cookies).
+    useEffect(() => { document.getElementById(window.location.hash.slice(1))?.scrollIntoView(); }, []);
+
     return (
         <div className="max-w-4xl mx-auto px-6 py-16 text-gray-300">
             <h1 className="text-4xl md:text-5xl font-extrabold text-white mb-10 tracking-tight">Política de Privacidad y Cookies</h1>
