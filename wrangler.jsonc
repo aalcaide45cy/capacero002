@@ -1,0 +1,27 @@
+{
+  // Web en Cloudflare Workers. Se compila con "npm run build" y se publica con "npx wrangler deploy". Detalle en docs/cloudflare.md.
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "capacero3d",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // /video/<slug> sirve <slug>/index.html sin barra final, igual que las direcciones canónicas.
+    "html_handling": "drop-trailing-slash",
+    // Lo que no existe como fichero lo decide cloudflare/worker.js.
+    "not_found_handling": "none",
+    // Rutas con redirecciones propias: tienen que mandar sobre el fichero que exista con ese nombre.
+    "run_worker_first": ["/video/*", "/politica-privacidad/"]
+  },
+  "durable_objects": { "bindings": [{ "name": "API", "class_name": "ApiServer" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ApiServer"] }],
+  // Sin horarios hasta cambiar el dominio: con los de Vercel activos se harían dos veces las mismas tareas (docs/cloudflare.md).
+  "triggers": { "crons": [] },
+  "observability": { "enabled": true },
+  "workers_dev": true,
+  "preview_urls": false,
+  // Las variables puestas en el panel de Cloudflare no se borran al publicar.
+  "keep_vars": true
+}

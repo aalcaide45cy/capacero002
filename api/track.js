@@ -1,8 +1,8 @@
 // api/track.js - Registra en Neon las visitas (una por sesión, tabla visits) y el detalle de cada sesión
 // (tabla analytics_sessions) que alimenta el panel /estadisticas.
 import { getPool } from './_lib/db.js';
+import { ORIGINS } from './_lib/origins.js';
 
-const ORIGINS = /^https:\/\/((www\.)?capacero3d\.com|capacero002b[a-z0-9-]*\.vercel\.app)$/;
 const clip = (v, n) => (v == null || v === '' ? null : String(v).slice(0, n));
 const text = (v, n) => (v == null ? '' : String(v).slice(0, n));
 // Lista de textos sin repetidos (admite también el formato antiguo «a | b | c»)

@@ -3,8 +3,8 @@
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
 import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, readTrack, readUnsubToken } from './core.js';
+import { ORIGINS } from '../origins.js';
 
-const ORIGINS = /^https:\/\/((www\.)?capacero3d\.com|capacero002b[a-z0-9-]*\.vercel\.app)$/;
 const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
 
 function html(res, title, body, status = 200) {
