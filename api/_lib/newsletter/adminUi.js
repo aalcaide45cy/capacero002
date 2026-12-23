@@ -13,6 +13,15 @@ const KINDS = { cola: 'Emails de cada pocos días', video1: 'Vídeo nuevo: el d�
 const ORIGIN = { cola: 'automático', video1: 'vídeo nuevo', video2: 'vídeo, 2.º aviso' };
 const STATUS = { draft: 'borrador', sending: 'enviando', sent: 'enviado' };
 
+/** Marcar todas, contar las marcadas y pedir confirmación si se actúa sobre toda la búsqueda. */
+export const TEMPLATES_JS = `(function(){var f=document.getElementById('bulk');if(!f)return;var all=document.getElementById('all'),box=[].slice.call(document.querySelectorAll('input[name=ids]')),sel=f.elements.scope,o=sel.options[0];
+function up(){var n=box.filter(function(b){return b.checked}).length;o.textContent='Marcadas ('+n+')';if(all){all.checked=n>0&&n===box.length;all.indeterminate=n>0&&n<box.length}}
+if(all)all.addEventListener('change',function(){box.forEach(function(b){b.checked=all.checked});up()});box.forEach(function(b){b.addEventListener('change',function(){sel.value='sel';up()})});
+var btn=[].slice.call(f.querySelectorAll('button'));btn.forEach(function(x){x.dataset.t=x.textContent});
+function reset(){delete f.dataset.ok;btn.forEach(function(x){x.style.display='';x.textContent=x.dataset.t})}
+sel.addEventListener('change',reset);box.forEach(function(b){b.addEventListener('change',reset)});if(all)all.addEventListener('change',function(){sel.value='sel';reset()});
+f.addEventListener('submit',function(e){var b=e.submitter;if(sel.value==='all'&&b&&!f.dataset.ok){e.preventDefault();btn.forEach(function(x){if(x!==b)x.style.display='none'});b.textContent='Confirmar: '+b.dataset.t.toLowerCase()+' '+sel.options[1].textContent.toLowerCase();f.dataset.ok='1'}});up()})();`;
+
 export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const field = (ctx, id) => `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">${id ? `<input type="hidden" name="id" value="${id}">` : ''}`;
   const getCampaign = async (pool, id) => (await pool.query('SELECT * FROM email_campaigns WHERE id = $1', [parseInt(id, 10) || 0])).rows[0];
@@ -86,29 +95,56 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <div class="chk"><input type="checkbox" name="ok" id="io" required><label for="io" style="margin:0;color:inherit">Quiero enviarles la newsletter</label></div><button>Importar</button></form></div>`;
   }
 
+  // ---------- Filtros de plantillas: los usan la lista y las acciones en lote ----------
+  const STATES = { '': 'Todas', no: 'Sin aprobar', si: 'Aprobadas', enviada: 'Ya enviadas', fuera: 'Descartadas' };
+  function readFilter(src = {}) {
+    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', topic: oneLine(src.topic, 40) };
+    const params = [], where = [f.st === 'fuera' ? 't.discarded' : 'NOT t.discarded'];
+    if (f.q) { params.push(`%${f.q.replace(/[\\%_]/g, '\\$&')}%`); where.push(`(t.subject ILIKE $${params.length} OR t.preheader ILIKE $${params.length} OR t.body ILIKE $${params.length})`); }
+    if (f.topic) { params.push(f.topic); where.push(`t.topic = $${params.length}`); }
+    if (f.st === 'no') where.push('NOT t.approved');
+    if (f.st === 'si') where.push('t.approved');
+    if (f.st === 'enviada') where.push('EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id)');
+    return { ...f, params, where: where.join(' AND ') };
+  }
+  const tplUrl = (f, extra = {}) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, topic: f.topic, ...extra }).filter(([, v]) => v && v !== 1)); return `${TPL}${u.size ? `?${u}` : ''}`; };
+  const filterFields = (f, pg) => Object.entries({ q: f.q, st: f.st, topic: f.topic, pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
+
   async function pageTemplates(pool, ctx) {
-    const pg = Math.max(1, parseInt(ctx.query.pg, 10) || 1);
-    const [{ rows }, { rows: [tot] }, edit] = await Promise.all([
-      pool.query(`SELECT t.*, (SELECT to_char(max(auto_day), 'DD/MM/YYYY') FROM email_campaigns c WHERE c.template_id = t.id) used FROM email_templates t ORDER BY (t.kind = 'cola'), t.kind, t.position LIMIT $1 OFFSET $2`, [PAGE, (pg - 1) * PAGE]),
-      pool.query('SELECT count(*)::int n, count(*) FILTER (WHERE approved)::int ok FROM email_templates'),
+    const f = readFilter(ctx.query);
+    const [{ rows: [tot] }, { rows: [{ n: found }] }, { rows: topics }, edit] = await Promise.all([
+      pool.query('SELECT count(*) FILTER (WHERE NOT discarded)::int n, count(*) FILTER (WHERE approved)::int ok, count(*) FILTER (WHERE discarded)::int out FROM email_templates'),
+      pool.query(`SELECT count(*)::int n FROM email_templates t WHERE ${f.where}`, f.params),
+      pool.query(`SELECT topic, count(*)::int n FROM email_templates WHERE topic <> '' AND NOT discarded GROUP BY 1 ORDER BY 1`),
       ctx.query.edit ? getTemplate(pool, ctx.query.edit) : null
     ]);
-    const pages = Math.max(1, Math.ceil(tot.n / PAGE));
+    const pages = Math.max(1, Math.ceil(found / PAGE)), pg = Math.min(pages, Math.max(1, parseInt(ctx.query.pg, 10) || 1));
+    const { rows } = await pool.query(`SELECT t.*, (SELECT to_char(max(auto_day), 'DD/MM/YYYY') FROM email_campaigns c WHERE c.template_id = t.id) used FROM email_templates t WHERE ${f.where}
+      ORDER BY (t.kind = 'cola'), t.kind, t.position LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
+    const out = f.st === 'fuera';
+    const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
     return `<h1>Plantillas</h1>${tabs(TPL)}${flashBox(ctx.query)}
-  <p class="mut">${num(tot.n)} plantillas, ${num(tot.ok)} aprobadas. Una plantilla sin aprobar nunca se envía.</p>
-  ${edit ? `<div class="card"><h2>Editar plantilla</h2><form method="post" action="/admin/emails/template-save">${field(ctx, edit.id)}
+  <p class="mut">${num(tot.n)} plantillas, ${num(tot.ok)} aprobadas${tot.out ? `, ${num(tot.out)} descartadas` : ''}. Una plantilla sin aprobar nunca se envía.</p>
+  ${edit ? `<div class="card"><h2>Editar plantilla</h2><form method="post" action="/admin/emails/template-save">${field(ctx, edit.id)}${filterFields(f, pg)}
     <label for="ts">Asunto</label><input id="ts" name="subject" required maxlength="150" value="${esc(edit.subject)}">
     <label for="tp">Vista previa</label><input id="tp" name="preheader" maxlength="150" value="${esc(edit.preheader)}">
     <label for="tb">Mensaje</label><textarea id="tb" name="body" rows="18" required maxlength="20000">${esc(edit.body)}</textarea>
     <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.kind === 'cola' ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}</p>
-    <p><button>Guardar</button> <a href="${TPL}" style="color:var(--mut)">cancelar</a></p></form></div>` : ''}
-  <div class="card scroll"><table class="rows"><tr><th>Email</th><th>Estado</th><th></th></tr>
-  ${rows.map(t => `<tr><td><b>${esc(t.subject)}</b><div class="mut">${KINDS[t.kind]}${t.kind === 'cola' ? ` · n.º ${t.position}` : ''}${t.audience === 'curso' ? ' · solo lista del curso' : ''}</div></td>
-    <td>${t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}</div>` : ''}</td>
-    <td><div class="acts"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${TPL}?edit=${t.id}&amp;pg=${pg}">Editar</a>
-      <form method="post" action="/admin/emails/template-test">${field(ctx, t.id)}<button>Enviarme una prueba</button></form>
-      <form method="post" action="/admin/emails/template-approve">${field(ctx, t.id)}<input type="hidden" name="on" value="${t.approved ? '' : '1'}"><input type="hidden" name="pg" value="${pg}"><button${t.approved ? '' : ' class="go"'}>${t.approved ? 'Quitar aprobación' : 'Aprobar'}</button></form></div></td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay plantillas.</td></tr>'}
-  </table>${pages > 1 ? `<p>${pg > 1 ? `<a href="${TPL}?pg=${pg - 1}">Anterior</a> · ` : ''}Página ${pg} de ${pages}${pg < pages ? ` · <a href="${TPL}?pg=${pg + 1}">Siguiente</a>` : ''}</p>` : ''}</div>`;
+    <p><button>Guardar</button> <a href="${esc(tplUrl(f, { pg }))}" style="color:var(--mut)">cancelar</a></p></form></div>` : ''}
+  <form method="get" action="${TPL}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar en el asunto o el texto" aria-label="Buscar">
+    <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
+    <select name="topic" aria-label="Tema">${opt('', 'Todos los temas', !f.topic)}${topics.map(t => opt(t.topic, `${t.topic} (${t.n})`, t.topic === f.topic)).join('')}</select>
+    <button class="sec">Buscar</button>${f.q || f.st || f.topic ? `<a href="${TPL}">Quitar filtros</a>` : ''}</form>
+  <form method="post" action="/admin/emails/template-bulk" id="bulk" class="acts bulk">${field(ctx)}${filterFields(f, pg)}<input type="hidden" name="expect" value="${found}">
+    <select name="scope" aria-label="A cuáles"><option value="sel" data-label="Marcadas">Marcadas</option><option value="all">Las ${num(found)} de esta búsqueda</option></select>
+    ${out ? '<button name="act" value="back" class="go">Recuperar</button>' : '<button name="act" value="on" class="go">Aprobar</button><button name="act" value="off">Quitar aprobación</button><button name="act" value="out" class="del">Descartar</button>'}</form>
+  <div class="card scroll"><table class="rows"><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th><th>Email</th><th>Estado</th><th></th></tr>
+  ${rows.map(t => `<tr><td class="pick"><input type="checkbox" name="ids" value="${t.id}" form="bulk" aria-label="Marcar ${esc(t.subject)}"></td><td><b>${esc(t.subject)}</b><div class="mut">${t.kind === 'cola' ? `n.º ${t.position}${t.topic ? ` · ${esc(t.topic)}` : ''}` : KINDS[t.kind]}${t.audience === 'curso' ? ' · solo lista del curso' : ''}</div></td>
+    <td>${t.discarded ? '<span class="tag">Descartada</span>' : t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}</div>` : ''}</td>
+    <td><div class="acts"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${esc(tplUrl(f, { pg, edit: t.id }))}">Editar</a>
+      <form method="post" action="/admin/emails/template-test">${field(ctx, t.id)}${filterFields(f, pg)}<button>Enviarme una prueba</button></form>
+      ${t.discarded ? '' : `<form method="post" action="/admin/emails/template-approve">${field(ctx, t.id)}${filterFields(f, pg)}<input type="hidden" name="on" value="${t.approved ? '' : '1'}"><button${t.approved ? '' : ' class="go"'}>${t.approved ? 'Quitar aprobación' : 'Aprobar'}</button></form>`}</div></td></tr>`).join('') || '<tr><td colspan="4" class="mut">No hay plantillas con ese filtro.</td></tr>'}
+  </table>${pages > 1 ? `<div class="acts pager">${pg > 1 ? `<a href="${esc(tplUrl(f, { pg: pg - 1 }))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(tplUrl(f, { pg: pg + 1 }))}">Siguiente</a>` : ''}</div>` : ''}</div>`;
   }
 
   // Una fila por envío, con sus aperturas, clics y baja. Pulsar un enlace cuenta como abierto aunque el correo bloquee la imagen.
@@ -174,6 +210,8 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     : r.stopped === 'error' ? ['e', `Enviados ${r.sent}. El servidor de correo ha dado un error; el resto queda en cola y se reintentará solo.`]
       : ['m', `Enviados ${r.sent}${r.failed ? `, ${r.failed} fallidos` : ''}.${r.stopped ? ' El resto queda en cola y saldrá solo.' : ''}`];
 
+  const backTo = (b) => tplUrl(readFilter(b), { pg: Math.max(1, parseInt(b.pg, 10) || 1) });
+
   const actions = {
     async 'emails/auto'(pool, ctx) {
       const n = (v, min, max, d) => Math.min(max, Math.max(min, parseInt(v, 10) || d));
@@ -190,17 +228,17 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       return [BACK, 'm', on ? 'Envío automático activado.' : 'Envío automático apagado.'];
     },
     async 'emails/template-save'(pool, ctx) {
-      const b = ctx.body, subject = oneLine(b.subject, 150), body = String(b.body || '').trim().slice(0, 20000);
-      if (!subject || !body) return [TPL, 'e', 'Falta el asunto o el mensaje.'];
+      const b = ctx.body, back = backTo(b), subject = oneLine(b.subject, 150), body = String(b.body || '').trim().slice(0, 20000);
+      if (!subject || !body) return [back, 'e', 'Falta el asunto o el mensaje.'];
       await pool.query('UPDATE email_templates SET subject = $2, preheader = $3, body = $4, updated_at = now() WHERE id = $1', [parseInt(b.id, 10) || 0, subject, oneLine(b.preheader, 150), body]);
       await audit(pool, ctx.session, 'email_template_saved', { id: b.id }, ctx.ip);
-      return [TPL, 'm', 'Plantilla guardada.'];
+      return [back, 'm', 'Plantilla guardada.'];
     },
     async 'emails/template-approve'(pool, ctx) {
       const on = ctx.body.on === '1';
-      await pool.query('UPDATE email_templates SET approved = $2, updated_at = now() WHERE id = $1', [parseInt(ctx.body.id, 10) || 0, on]);
+      await pool.query('UPDATE email_templates SET approved = $2, updated_at = now() WHERE id = $1 AND NOT discarded', [parseInt(ctx.body.id, 10) || 0, on]);
       await audit(pool, ctx.session, 'email_template_approved', { id: ctx.body.id, on }, ctx.ip);
-      return [`${TPL}?pg=${parseInt(ctx.body.pg, 10) || 1}`, 'm', on ? 'Plantilla aprobada.' : 'Aprobación quitada.'];
+      return [backTo(ctx.body), 'm', on ? 'Plantilla aprobada.' : 'Aprobación quitada.'];
     },
     async 'emails/template-test'(pool, ctx) {
       const t = await getTemplate(pool, ctx.body.id);
@@ -208,8 +246,24 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       try {
         const mail = await renderTemplate(pool, t);
         await sendMail({ to: ctx.session.email, ...mail, subject: `[Prueba] ${mail.subject}` });
-      } catch (err) { return [TPL, 'e', `No se pudo enviar la prueba: ${err.message}`]; }
-      return [TPL, 'm', `Prueba enviada a ${ctx.session.email}.`];
+      } catch (err) { return [backTo(ctx.body), 'e', `No se pudo enviar la prueba: ${err.message}`]; }
+      return [backTo(ctx.body), 'm', `Prueba enviada a ${ctx.session.email}.`];
+    },
+    /** Aprobar, desaprobar, descartar o recuperar varias a la vez: las marcadas o todas las del filtro. */
+    async 'emails/template-bulk'(pool, ctx) {
+      const b = ctx.body, f = readFilter(b), back = backTo(b), all = b.scope === 'all';
+      const SET = { on: 'approved = true', off: 'approved = false', out: 'approved = false, discarded = true', back: 'discarded = false' }[b.act];
+      const ids = [].concat(b.ids || []).map(v => parseInt(v, 10)).filter(v => v > 0);
+      if (!SET) return [back, 'e', 'Elige qué hacer.'];
+      if (!all && !ids.length) return [back, 'e', 'Marca al menos una plantilla.'];
+      if (all) {
+        const { rows: [{ n }] } = await pool.query(`SELECT count(*)::int n FROM email_templates t WHERE ${f.where}`, f.params);
+        if (n !== Number(b.expect)) return [back, 'e', 'La lista ha cambiado desde que la abriste. Revísala y vuelve a pulsar.'];
+      }
+      const { rowCount } = await pool.query(`UPDATE email_templates t SET ${SET}, updated_at = now() WHERE ${all ? f.where : `t.id = ANY($1::bigint[])${b.act === 'on' ? ' AND NOT t.discarded' : ''}`}`, all ? f.params : [ids]);
+      await audit(pool, ctx.session, 'email_templates_bulk', { act: b.act, n: rowCount, ...(all ? { q: f.q, st: f.st, topic: f.topic } : { ids: ids.slice(0, 100) }) }, ctx.ip);
+      const one = rowCount === 1, word = { on: 'aprobada', off: 'sin aprobar', out: 'descartada', back: 'recuperada' }[b.act];
+      return [back, 'm', `${rowCount} plantilla${one ? '' : 's'} ${word}${one || b.act === 'off' ? '' : 's'}.`];
     },
     async 'emails/import'(pool, ctx) {
       if (ctx.body.ok !== 'on') return [BACK, 'e', 'Marca la casilla para importar.'];

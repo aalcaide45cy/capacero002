@@ -14,7 +14,7 @@
   1. `video1`: vídeos publicados después de activarlo. Si hay varios sin avisar van en un solo email, con el más reciente como principal; esperan hasta 8 días si el tope está lleno.
   2. `video2`: segundo aviso, solo al día siguiente. Se descarta si ese día hay otro vídeo o el tope está lleno.
   3. `cola`: siguiente plantilla aprobada, cada N días (3). Con «ocupan el turno», los días se cuentan también desde los emails de vídeo.
-- **Plantillas** (`email_templates`, `/admin/emails/templates`): sin aprobar no se envían. Nuevas tandas: una migración con más filas `cola`, siguiendo `position`.
+- **Plantillas** (`email_templates`, `/admin/emails/templates`): sin aprobar no se envían. Nuevas tandas: una migración con más filas `cola`, siguiendo `position`. El panel busca, filtra por estado y tema (`topic`) y aprueba o descarta en lote (`emails/template-bulk`); una descartada (`discarded`) se puede recuperar y no se envía nunca. Las filas nuevas deben llevar `topic`.
   Marcas: `{nombre}`, `{video}` y, en las de vídeo, `{titulo}`, `{resumen}` y `{puntos}`, que `videoText.js` saca de la descripción de YouTube.
   Si falta un dato se quita su párrafo. Los vídeos con colaboración pagada llevan el aviso de publicidad.
 - **Estadísticas** (`email_events`, `/admin/emails/stats`): píxel `/newsletter/a` y enlaces firmados `/newsletter/c`. No se guarda la IP. Se puede apagar en el panel.
