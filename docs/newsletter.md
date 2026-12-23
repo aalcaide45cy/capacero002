@@ -3,7 +3,7 @@
 - **Buzón**: SMTP de IONOS (`api/_lib/mail.js`). Secretos del Worker en Cloudflare: `SMTP_USER` (dirección del buzón) y `SMTP_PASS`. Opcionales:
   `SMTP_HOST` (por defecto `smtp.ionos.es`), `SMTP_PORT` (465), `SMTP_FROM_NAME` y `COLLAB_TO`. Al guardarlas se aplican solas.
   Sin ellas no se envía nada. El formulario se muestra con la variable de compilación `NEWSLETTER_FORM=1` (sin ella, no aparece). Cambiar de proveedor es cambiar estas variables.
-- **Alta**: formulario del pie (`NewsletterForm.jsx`, enlace directo `/#newsletter`) → `/newsletter/alta` → email de confirmación → `/newsletter/confirmar`.
+- **Alta**: línea bajo el buscador de la portada (`NewsletterLine.jsx`, enlace directo `/#newsletter`) o ventana (`NewsletterPopup.jsx`; cuándo sale, en `src/utils/newsletterPopup.js`; textos de los dos, en `src/utils/newsletterCopy.js`) → `/newsletter/alta` → email de confirmación → `/newsletter/confirmar`.
   Solo al confirmar se crea o actualiza la fila de `subscribers` con consentimiento.
 - **Baja**: enlace firmado en cada email (`/newsletter/baja`) y botón de baja de Gmail/Outlook (`List-Unsubscribe`). En las pruebas y vistas previas el enlace hace la baja sobre un suscriptor inventado y la deshace: sirve para comprobar que funciona sin dar de baja a nadie.
 - **Envío**: `/admin/emails` (borrador, vista previa, prueba y envío). Solo a suscriptores activos con consentimiento.

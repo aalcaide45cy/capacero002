@@ -2,6 +2,7 @@ import React from 'react';
 import { Search, X, Youtube, Instagram, Mail } from 'lucide-react';
 import Typewriter from 'typewriter-effect';
 import { trackSocialClick } from '../../utils/analytics';
+import NewsletterLine from './NewsletterLine';
 
 // TikTok icon SVG component
 const TikTokIcon = ({ color = "currentColor" }) => (
@@ -107,6 +108,8 @@ export default function V4SearchBar({
             </button>
           ))}
         </div>
+
+        {__NEWSLETTER__ && <NewsletterLine />}
       </div>
 
       {/* ================= 2. NAVBAR STICKY FLOTANTE (Desliza suavemente desde arriba sin mover el contenido) ================= */}

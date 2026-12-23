@@ -191,3 +191,31 @@ a, button {
   animation: horizontal-slide 1.2s infinite ease-in-out;
   will-change: transform;
 }
+
+/* Newsletter: borde con una luz que lo recorre despacio */
+@property --newsletter-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes newsletter-orbit {
+  to {
+    --newsletter-angle: 360deg;
+  }
+}
+
+.newsletter-glow {
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(#0b1220, #0b1220) padding-box,
+    conic-gradient(from var(--newsletter-angle), #2575c4, #22d3ee 12%, #e0fbff 18%, #22d3ee 24%, #2575c4 40%, #1e3a5f 70%, #2575c4) border-box;
+  box-shadow: 0 0 22px rgba(34, 211, 238, 0.35);
+  animation: newsletter-orbit 5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .newsletter-glow {
+    animation: none;
+  }
+}
