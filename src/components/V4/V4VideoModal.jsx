@@ -1,15 +1,12 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { 
-  X, Download, Lightbulb, ExternalLink, Check, Heart, Youtube, MessageCircle, 
-  Play, ChevronRight, Sparkles, BookOpen, FastForward, RotateCcw, 
-  Bookmark, FileText, Trash2, Clock, Plus, ShieldCheck, Upload, Calendar, Edit3, AlertCircle,
-  ChevronLeft, Share2, Layers, Zap, ThumbsUp
+import {
+  X, Download, Lightbulb, ExternalLink, Check, Heart, Youtube, Play, BookOpen,
+  FastForward, Bookmark, Trash2, Clock, Plus, Calendar, Edit3, AlertCircle, ChevronLeft, Share2, Layers, ThumbsUp
 } from 'lucide-react';
-import { trackVideoOpen, trackDownload, trackSubscribe, trackSocialClick, trackVideoStart, trackVideoProgress, trackVideoComplete } from '../../utils/analytics';
+import { trackVideoOpen, trackDownload, trackSubscribe, trackSocialClick } from '../../utils/analytics';
 import { 
   saveCourseProgress, 
   getVideoPlaybackTime, 
-  saveVideoPlaybackTime, 
   getVideoNotes, 
   addVideoNote, 
   deleteVideoNote, 
@@ -17,18 +14,9 @@ import {
   formatSecondsToTime,
   getVaultId
 } from '../../utils/courseProgress';
-
-// Función para normalizar la clave de curso
-function extractCourseKey(category) {
-  if (!category) return null;
-  const c = category.trim();
-  if (/^curso/i.test(c)) {
-    let name = c.replace(/^curso\s*:?\s*/i, '').trim().toLowerCase();
-    if (name === 'bambustudio') name = 'bambu studio';
-    return name;
-  }
-  return null;
-}
+import { extractCourseKey, getCourseVideos, getNextVideo, getYouTubeWatchUrl } from '../../utils/recommendVideo';
+import { useLessonPlayer } from './useLessonPlayer';
+import { NextVideoCard, ResumeNotice, VideoChannelButtons } from './V4VideoActions';
 
 // Formateador de fecha amigable en español (ej: 12 may 2024)
 function formatPublishedDate(dateStr) {
@@ -42,24 +30,12 @@ function formatPublishedDate(dateStr) {
   }
 }
 
-export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo: propNextVideo, allVideos = [] }) {
+export default function V4VideoModal({ video, onClose, onSelectVideo, allVideos = [] }) {
   if (!video) return null;
 
   const [activeTab, setActiveTab] = useState('lesson'); // 'lesson' | 'notes'
-  const [countdownSeconds, setCountdownSeconds] = useState(null); // 5, 4, 3, 2, 1, 0 o null
   const [showShareToast, setShowShareToast] = useState(false);
-  const [videoDuration, setVideoDuration] = useState(null);
-  
-  // Estados para reanudación de tiempo y notas
-  const [savedTimestamp, setSavedTimestamp] = useState(() => {
-    return video ? getVideoPlaybackTime(video.youtubeId, video.id) : 0;
-  });
-  const [showResumeBanner, setShowResumeBanner] = useState(() => {
-    const s = video ? getVideoPlaybackTime(video.youtubeId, video.id) : 0;
-    return s > 2;
-  });
-  const [resumeNotice, setResumeNotice] = useState(null);
-  const [currentLiveSeconds, setCurrentLiveSeconds] = useState(0);
+  const [isResumeNoticeClosed, setIsResumeNoticeClosed] = useState(false);
   const [noteInputText, setNoteInputText] = useState('');
   const [notesTick, setNotesTick] = useState(0);
   const [noteToEdit, setNoteToEdit] = useState(null);
@@ -86,44 +62,8 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
     return 0;
   }, [video?.youtubeId, video?.id, video?.startTimestamp]);
 
-  // Segundo activo para forzar salto en iframe de forma determinista
-  const [activeStartSecond, setActiveStartSecond] = useState(initialStartSecond);
-
-  const progressMilestonesRef = useRef(new Set());
-  const hasStartedRef = useRef(false);
-  const hasEndedRef = useRef(false);
-  const lastCurrentTimeRef = useRef(initialStartSecond);
-  const lastSavedTimeRef = useRef(initialStartSecond);
-  const playbackStartRef = useRef(Date.now() - (initialStartSecond * 1000));
-  const isPlayingRef = useRef(false);
-
+  const { containerRef, hasStarted, hasEnded, liveSeconds, duration, seekTo, saveNow } = useLessonPlayer(video, initialStartSecond);
   const scrollContainerRef = useRef(null);
-  const nextVideoRef = useRef(null);
-  const onSelectVideoRef = useRef(onSelectVideo);
-  const hasTriggeredRef = useRef(false);
-  const countdownTimerRef = useRef(null);
-  const playerContainerRef = useRef(null);
-  const ytPlayerRef = useRef(null);
-  const playbackTrackerRef = useRef(null);
-
-  useEffect(() => {
-    const s = video ? getVideoPlaybackTime(video.youtubeId, video.id) : 0;
-    setSavedTimestamp(s);
-    setShowResumeBanner(s > 2);
-    progressMilestonesRef.current.clear();
-    hasStartedRef.current = false;
-    hasEndedRef.current = false;
-    lastCurrentTimeRef.current = initialStartSecond;
-    lastSavedTimeRef.current = initialStartSecond;
-    playbackStartRef.current = Date.now() - (initialStartSecond * 1000);
-    isPlayingRef.current = false;
-    setActiveStartSecond(initialStartSecond);
-  }, [video?.youtubeId, video?.id, initialStartSecond]);
-
-  // Mantener las referencias actualizadas
-  useEffect(() => {
-    onSelectVideoRef.current = onSelectVideo;
-  }, [onSelectVideo]);
 
   // Escuchar actualizaciones de notas y sincronización en tiempo real
   useEffect(() => {
@@ -158,53 +98,10 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
 
     const courseKey = extractCourseKey(video.category);
     const otherVideos = allVideos.filter(v => v.id !== video.id && v.youtubeId !== video.youtubeId);
+    const courseVideos = courseKey ? getCourseVideos(courseKey, allVideos) : [];
+    const next = getNextVideo(video, allVideos);
 
-    let next = null;
-    let isCourse = false;
-    let lessonIdx = 0;
-    let totalLessons = 0;
-
-    // 1. SI ES UN CURSO: Obtener toda la secuencia del curso ordenada de forma ascendente
-    if (courseKey) {
-      isCourse = true;
-      const courseVideos = allVideos.filter(v => extractCourseKey(v.category) === courseKey);
-      
-      // Ordenar lecciones cronológicamente por capítulo (1 -> 2 -> ... -> 15)
-      courseVideos.sort((a, b) => {
-        if (a.chapterNumber !== null && b.chapterNumber !== null) {
-          return a.chapterNumber - b.chapterNumber;
-        }
-        if (a.chapterNumber !== null) return -1;
-        if (b.chapterNumber !== null) return 1;
-        return new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime();
-      });
-
-      totalLessons = courseVideos.length;
-      const foundIdx = courseVideos.findIndex(v => v.id === video.id || v.youtubeId === video.youtubeId);
-      
-      if (foundIdx !== -1) {
-        lessonIdx = foundIdx + 1;
-        if (foundIdx < courseVideos.length - 1) {
-          next = courseVideos[foundIdx + 1];
-        }
-      }
-    }
-
-    // 2. Si NO es curso (o si es el último del curso), buscar en la misma categoría
-    if (!next && !isCourse) {
-      const sameCat = otherVideos.filter(v => (v.category || '').toLowerCase().trim() === (video.category || '').toLowerCase().trim());
-      if (sameCat.length > 0) {
-        next = sameCat[0];
-      }
-    }
-
-    // 3. Fallback general para cualquier tutorial: pasar al siguiente más popular
-    if (!next && otherVideos.length > 0) {
-      const sortedByPopularity = [...otherVideos].sort((a, b) => ((b.views || 0) - (a.views || 0)) || ((b.likes || 0) - (a.likes || 0)));
-      next = sortedByPopularity[0];
-    }
-
-    // 4. Vídeos relacionados adicionales (ampliado a 6 lecciones relevantes)
+    // Vídeos relacionados adicionales (ampliado a 6 lecciones relevantes)
     const remaining = otherVideos.filter(v => !next || v.id !== next.id);
     const sameCatRemaining = remaining.filter(v => (v.category || '').toLowerCase().trim() === (video.category || '').toLowerCase().trim());
     const related = sameCatRemaining.length >= 6 
@@ -214,37 +111,17 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
     return {
       nextVideo: next,
       relatedVideos: related,
-      isCourseLesson: isCourse,
-      currentLessonIndex: lessonIdx,
-      totalCourseLessons: totalLessons
+      isCourseLesson: Boolean(courseKey),
+      currentLessonIndex: courseVideos.findIndex(v => v.youtubeId === video.youtubeId) + 1,
+      totalCourseLessons: courseVideos.length
     };
   }, [video, allVideos]);
 
-
-  // Actualizar ref del siguiente vídeo y resetear estados al cambiar de vídeo
+  // Al cambiar de vídeo, vaciar el apunte a medias y volver a mostrar el aviso de progreso
   useEffect(() => {
-    nextVideoRef.current = nextVideo;
-    hasTriggeredRef.current = false;
-    setCountdownSeconds(null);
     setNoteInputText('');
-    setVideoDuration(null);
-    
-    const saved = getVideoPlaybackTime(video?.youtubeId, video?.id);
-    setSavedTimestamp(saved);
-    setShowResumeBanner(saved > 2);
-
-    if (initialStartSecond > 2) {
-      setResumeNotice(`Reanudando desde el min ${formatSecondsToTime(initialStartSecond)} (-5s)`);
-      const timer = setTimeout(() => setResumeNotice(null), 5000);
-      return () => clearTimeout(timer);
-    } else {
-      setResumeNotice(null);
-    }
-
-    if (countdownTimerRef.current) {
-      clearInterval(countdownTimerRef.current);
-    }
-  }, [video?.youtubeId, video?.id, nextVideo, initialStartSecond]);
+    setIsResumeNoticeClosed(false);
+  }, [video?.youtubeId]);
 
   useEffect(() => {
     if (video) {
@@ -261,26 +138,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
 
   // Manejo de cierre seguro del modal (guarda tiempo exacto antes de desmontar)
   const handleCloseModal = () => {
-    try {
-      const p = ytPlayerRef.current;
-      if (p && typeof p.getCurrentTime === 'function') {
-        const t = p.getCurrentTime();
-        if (typeof t === 'number' && !isNaN(t) && t > 2) {
-          lastCurrentTimeRef.current = Math.floor(t);
-        }
-      }
-    } catch (e) {}
-
-    const cur = lastCurrentTimeRef.current;
-    if (cur > 2 && !hasEndedRef.current) {
-      const courseKey = extractCourseKey(video?.category);
-      if (video?.youtubeId) saveVideoPlaybackTime(video.youtubeId, cur, courseKey);
-      if (video?.id && video.id !== video.youtubeId) saveVideoPlaybackTime(video.id, cur, courseKey);
-      if (courseKey) {
-        saveCourseProgress(courseKey, video, cur);
-      }
-    }
-
+    saveNow();
     if (onClose) onClose();
   };
 
@@ -296,346 +154,9 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
     };
   }, [onClose]);
 
-  // ================= TEMPORIZADOR DE 5 SEGUNDOS =================
-  useEffect(() => {
-    if (countdownSeconds === null) return;
-
-    if (countdownSeconds === 0) {
-      const target = nextVideoRef.current;
-      const onSelect = onSelectVideoRef.current;
-      setCountdownSeconds(null);
-      if (target && onSelect) {
-        onSelect(target);
-      }
-      return;
-    }
-
-    countdownTimerRef.current = setTimeout(() => {
-      setCountdownSeconds((prev) => (prev !== null && prev > 0 ? prev - 1 : 0));
-    }, 1000);
-
-    return () => {
-      if (countdownTimerRef.current) {
-        clearTimeout(countdownTimerRef.current);
-      }
-    };
-  }, [countdownSeconds]);
-
-  const handleCancelCountdown = () => {
-    setCountdownSeconds(null);
-    if (countdownTimerRef.current) {
-      clearTimeout(countdownTimerRef.current);
-    }
-  };
-
-  const handleImmediateSkip = () => {
-    setCountdownSeconds(null);
-    if (countdownTimerRef.current) {
-      clearTimeout(countdownTimerRef.current);
-    }
-    const target = nextVideoRef.current;
-    const onSelect = onSelectVideoRef.current;
-    if (target && onSelect) {
-      onSelect(target);
-    }
-  };
-
-  // ================= SEGUIMIENTO DE REPRODUCCIÓN EN TIEMPO REAL & YOUTUBE API =================
-  useEffect(() => {
-    if (!video?.youtubeId) return;
-
-    let isMounted = true;
-    let fallbackTimer = null;
-
-    hasStartedRef.current = false;
-    hasEndedRef.current = false;
-    isPlayingRef.current = false;
-    lastCurrentTimeRef.current = initialStartSecond;
-    lastSavedTimeRef.current = initialStartSecond;
-
-    const startCountdown = () => {
-      if (hasTriggeredRef.current) return;
-      if (!nextVideoRef.current) return;
-      hasTriggeredRef.current = true;
-      setCountdownSeconds(8);
-    };
-
-    const handleVideoEnded = () => {
-      hasEndedRef.current = true;
-      trackVideoComplete(video);
-      const courseKey = extractCourseKey(video?.category);
-      if (video?.youtubeId) saveVideoPlaybackTime(video.youtubeId, 0, courseKey);
-      if (video?.id && video.id !== video.youtubeId) saveVideoPlaybackTime(video.id, 0, courseKey);
-      if (courseKey) {
-        saveCourseProgress(courseKey, video, 0);
-      }
-      setSavedTimestamp(0);
-      setShowResumeBanner(false);
-      startCountdown();
-    };
-
-    const flushCurrentProgress = () => {
-      try {
-        const p = ytPlayerRef.current;
-        if (p && typeof p.getCurrentTime === 'function') {
-          const cur = p.getCurrentTime();
-          if (typeof cur === 'number' && !isNaN(cur) && cur > 2) {
-            lastCurrentTimeRef.current = Math.floor(cur);
-          }
-        }
-      } catch (e) {}
-
-      const cur = lastCurrentTimeRef.current;
-      if (cur > 2 && !hasEndedRef.current) {
-        const courseKey = extractCourseKey(video?.category);
-        if (video?.youtubeId) saveVideoPlaybackTime(video.youtubeId, cur, courseKey);
-        if (video?.id && video.id !== video.youtubeId) saveVideoPlaybackTime(video.id, cur, courseKey);
-        if (courseKey) {
-          saveCourseProgress(courseKey, video, cur);
-        }
-      }
-    };
-
-    const savePlayback = (seconds, force = false) => {
-      if (typeof seconds !== 'number' || isNaN(seconds) || seconds < 0) return;
-      const sec = Math.floor(seconds);
-
-      // Prevenir guardar 1-2s de buffering inicial como progreso
-      if (sec <= 2 && !hasEndedRef.current) {
-        lastCurrentTimeRef.current = sec;
-        setCurrentLiveSeconds(sec);
-        return;
-      }
-
-      lastCurrentTimeRef.current = sec;
-      setCurrentLiveSeconds(sec);
-
-      const courseKey = extractCourseKey(video?.category);
-      if (Math.abs(sec - lastSavedTimeRef.current) >= 2 || force) {
-        lastSavedTimeRef.current = sec;
-        setSavedTimestamp(sec);
-        if (video?.youtubeId) saveVideoPlaybackTime(video.youtubeId, sec, courseKey);
-        if (video?.id && video.id !== video.youtubeId) saveVideoPlaybackTime(video.id, sec, courseKey);
-        if (courseKey) {
-          saveCourseProgress(courseKey, video, sec);
-        }
-      }
-    };
-
-    const initPlayer = () => {
-      if (!isMounted || !playerContainerRef.current) return;
-
-      if (ytPlayerRef.current) {
-        try {
-          ytPlayerRef.current.destroy();
-        } catch (e) {}
-        ytPlayerRef.current = null;
-      }
-
-      playerContainerRef.current.innerHTML = '';
-      const targetDiv = document.createElement('div');
-      targetDiv.id = `yt-player-target-${video.youtubeId}`;
-      targetDiv.className = 'w-full h-full';
-      playerContainerRef.current.appendChild(targetDiv);
-
-      try {
-        ytPlayerRef.current = new window.YT.Player(targetDiv.id, {
-          videoId: video.youtubeId,
-          width: '100%',
-          height: '100%',
-          playerVars: {
-            autoplay: 1,
-            playsinline: 1,
-            rel: 0,
-            enablejsapi: 1,
-            origin: window.location.origin,
-            start: initialStartSecond > 2 ? initialStartSecond : undefined
-          },
-          events: {
-            onReady: (e) => {
-              if (!isMounted) return;
-              try {
-                const dur = e.target.getDuration();
-                if (dur && !isNaN(dur) && dur > 0) {
-                  setVideoDuration(Math.floor(dur));
-                }
-                if (initialStartSecond > 2 && typeof e.target.seekTo === 'function') {
-                  e.target.seekTo(initialStartSecond, true);
-                }
-              } catch (err) {}
-            },
-            onStateChange: (e) => {
-              if (!isMounted || !e) return;
-              if (e.data === 1) { // PLAYING
-                isPlayingRef.current = true;
-                if (!hasStartedRef.current) {
-                  hasStartedRef.current = true;
-                  trackVideoStart(video);
-                }
-              } else if (e.data === 2) { // PAUSED
-                isPlayingRef.current = false;
-                try {
-                  const cur = e.target.getCurrentTime();
-                  if (typeof cur === 'number' && !isNaN(cur)) {
-                    savePlayback(cur, true);
-                  }
-                } catch (err) {}
-              } else if (e.data === 0) { // ENDED
-                isPlayingRef.current = false;
-                handleVideoEnded();
-              }
-            }
-          }
-        });
-      } catch (err) {
-        console.warn('Error launching YT.Player:', err);
-      }
-    };
-
-    const loadAndInit = () => {
-      if (window.YT && window.YT.Player) {
-        initPlayer();
-      } else {
-        window.__capacero_yt_cbs = window.__capacero_yt_cbs || [];
-        window.__capacero_yt_cbs.push(() => {
-          if (isMounted) initPlayer();
-        });
-
-        if (!window.__capacero_yt_loading) {
-          window.__capacero_yt_loading = true;
-          const prevReady = window.onYouTubeIframeAPIReady;
-          window.onYouTubeIframeAPIReady = () => {
-            if (typeof prevReady === 'function') prevReady();
-            if (Array.isArray(window.__capacero_yt_cbs)) {
-              const cbs = [...window.__capacero_yt_cbs];
-              window.__capacero_yt_cbs = [];
-              cbs.forEach(cb => {
-                try { cb(); } catch (e) {}
-              });
-            }
-          };
-
-          if (!document.getElementById('youtube-iframe-api-script')) {
-            const tag = document.createElement('script');
-            tag.id = 'youtube-iframe-api-script';
-            tag.src = 'https://www.youtube.com/iframe_api';
-            const firstScriptTag = document.getElementsByTagName('script')[0];
-            if (firstScriptTag && firstScriptTag.parentNode) {
-              firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
-            } else {
-              document.head.appendChild(tag);
-            }
-          }
-        }
-      }
-    };
-
-    loadAndInit();
-
-    // Fallback if YT.Player fails to load within 3s (e.g. adblocker)
-    fallbackTimer = setTimeout(() => {
-      if (isMounted && !ytPlayerRef.current && playerContainerRef.current) {
-        const fallbackSrc = `https://www.youtube.com/embed/${video.youtubeId}?autoplay=1&enablejsapi=1&rel=0&playsinline=1&origin=${encodeURIComponent(window.location.origin)}${initialStartSecond > 2 ? `&start=${initialStartSecond}` : ''}`;
-        playerContainerRef.current.innerHTML = `
-          <iframe
-            id="yt-iframe-${video.youtubeId}"
-            src="${fallbackSrc}"
-            title="${(video.title || '').replace(/"/g, '&quot;')}"
-            class="w-full h-full border-0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowfullscreen
-          ></iframe>
-        `;
-      }
-    }, 3000);
-
-    // Heartbeat tracker: reads getCurrentTime every second while playing
-    if (playbackTrackerRef.current) clearInterval(playbackTrackerRef.current);
-    playbackTrackerRef.current = setInterval(() => {
-      const p = ytPlayerRef.current;
-      if (p && typeof p.getCurrentTime === 'function') {
-        try {
-          const state = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
-          if (state === 1) { // PLAYING
-            isPlayingRef.current = true;
-            const cur = p.getCurrentTime();
-            if (typeof cur === 'number' && !isNaN(cur) && cur > 0) {
-              savePlayback(cur, false);
-            }
-            const dur = typeof p.getDuration === 'function' ? p.getDuration() : 0;
-            if (dur && cur && dur > 0) {
-              const percent = Math.floor((cur / dur) * 100);
-              [25, 50, 75].forEach(milestone => {
-                if (percent >= milestone && !progressMilestonesRef.current.has(milestone)) {
-                  progressMilestonesRef.current.add(milestone);
-                  trackVideoProgress(video, milestone);
-                }
-              });
-            }
-          } else if (state === 2 || state === 0) {
-            isPlayingRef.current = false;
-          }
-        } catch (e) {}
-      }
-    }, 1000);
-
-    // Fallback window message listener
-    const handleWindowMessage = (event) => {
-      try {
-        let payload = event.data;
-        if (typeof payload === 'string') payload = JSON.parse(payload);
-        if (!payload || typeof payload !== 'object') return;
-        const info = payload.info !== undefined ? payload.info : payload.data;
-        if (info && typeof info === 'object') {
-          if (typeof info.currentTime === 'number' && info.currentTime > 2) {
-            savePlayback(info.currentTime);
-          }
-          if (info.playerState === 2) flushCurrentProgress();
-          else if (info.playerState === 0) handleVideoEnded();
-        }
-      } catch (e) {}
-    };
-
-    window.addEventListener('message', handleWindowMessage);
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        flushCurrentProgress();
-      }
-    };
-
-    window.addEventListener('beforeunload', flushCurrentProgress);
-    window.addEventListener('pagehide', flushCurrentProgress);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      isMounted = false;
-      if (fallbackTimer) clearTimeout(fallbackTimer);
-      if (playbackTrackerRef.current) clearInterval(playbackTrackerRef.current);
-      window.removeEventListener('message', handleWindowMessage);
-      window.removeEventListener('beforeunload', flushCurrentProgress);
-      window.removeEventListener('pagehide', flushCurrentProgress);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-
-      flushCurrentProgress();
-
-      if (ytPlayerRef.current) {
-        try {
-          ytPlayerRef.current.destroy();
-        } catch (e) {}
-        ytPlayerRef.current = null;
-      }
-    };
-  }, [video?.youtubeId, initialStartSecond]);
-
   if (!video) return null;
 
   const subscribeUrl = "https://www.youtube.com/@CapaCero0?sub_confirmation=1";
-  
-  // URL con autoplay=1 y soporte de inicio en el segundo guardado para reanudación instantánea
-  const embedUrl = video?.youtubeId
-    ? `https://www.youtube.com/embed/${video.youtubeId}?autoplay=1&enablejsapi=1&rel=0&playsinline=1&origin=${encodeURIComponent(typeof window !== 'undefined' ? window.location.origin : 'https://www.capacero3d.com')}&widget_referrer=${encodeURIComponent(typeof window !== 'undefined' ? window.location.href : '')}${activeStartSecond > 0 ? `&start=${activeStartSecond}` : ''}`
-    : null;
 
   const handleDownloadClick = (dl) => {
     trackDownload(dl, video);
@@ -643,59 +164,9 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
   };
 
   const handleSelectSuggestedVideo = (targetVideo) => {
-    handleCancelCountdown();
     if (onSelectVideo) {
       onSelectVideo(targetVideo);
     }
-  };
-
-  // Salto a timestamp específico y persistencia inmediata
-  const handleSeekToTimestamp = (sec) => {
-    const targetSec = Math.max(0, Math.floor(sec || 0));
-    lastCurrentTimeRef.current = targetSec;
-    setCurrentLiveSeconds(targetSec);
-    playbackStartRef.current = Date.now() - (targetSec * 1000);
-    isPlayingRef.current = true;
-
-    const courseKey = extractCourseKey(video?.category);
-    if (targetSec > 2) {
-      if (video?.youtubeId) saveVideoPlaybackTime(video.youtubeId, targetSec, courseKey);
-      if (video?.id && video.id !== video.youtubeId) saveVideoPlaybackTime(video.id, targetSec, courseKey);
-      if (courseKey) saveCourseProgress(courseKey, video, targetSec);
-    } else if (targetSec === 0) {
-      if (video?.youtubeId) saveVideoPlaybackTime(video.youtubeId, 0, courseKey);
-      if (video?.id && video.id !== video.youtubeId) saveVideoPlaybackTime(video.id, 0, courseKey);
-      if (courseKey) saveCourseProgress(courseKey, video, 0);
-    }
-
-    const p = ytPlayerRef.current;
-    if (p && typeof p.seekTo === 'function') {
-      try {
-        p.seekTo(targetSec, true);
-        if (typeof p.playVideo === 'function') {
-          p.playVideo();
-        }
-      } catch (e) {}
-    }
-    const playerId = `yt-iframe-${video?.youtubeId}`;
-    const iframe = document.getElementById(playerId);
-    if (iframe && iframe.contentWindow) {
-      try {
-        iframe.contentWindow.postMessage(JSON.stringify({
-          event: 'command',
-          func: 'seekTo',
-          args: [targetSec, true]
-        }), '*');
-        iframe.contentWindow.postMessage(JSON.stringify({
-          event: 'command',
-          func: 'playVideo',
-          args: []
-        }), '*');
-      } catch (e) {}
-    }
-
-    // Forzar actualización del segundo activo si la API no está disponible
-    setActiveStartSecond(targetSec);
   };
 
   // Guardar nuevo apunte con el segundo actual
@@ -704,7 +175,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
     if (!noteInputText.trim()) return;
 
     const courseKey = extractCourseKey(video.category) || '';
-    addVideoNote(video.youtubeId || video.id, currentLiveSeconds, noteInputText, courseKey, video.title);
+    addVideoNote(video.youtubeId || video.id, liveSeconds, noteInputText, courseKey, video.title);
     setNoteInputText('');
     setNotesTick((prev) => prev + 1);
   };
@@ -751,35 +222,18 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
       navigator.share({
         title: video.title,
         text: `Aprende con Capa Cero 3D: ${video.title}`,
-        url: video.youtubeUrl || window.location.href
+        url: getYouTubeWatchUrl(video)
       }).catch(() => {});
     } else {
-      navigator.clipboard?.writeText(video.youtubeUrl || window.location.href);
+      navigator.clipboard?.writeText(getYouTubeWatchUrl(video));
       setShowShareToast(true);
       setTimeout(() => setShowShareToast(false), 2500);
     }
   };
 
-  const handleToggleSave = () => {
-    setIsSaved(prev => !prev);
-    if (!isSaved) {
-      setActiveTab('notes');
-    }
-  };
-
-  // SVG Ring calculation: Radius 32, Circumference = 2 * PI * 32 = 201.06
-  const circleRadius = 32;
-  const circleCircumference = 2 * Math.PI * circleRadius;
-  const circleOffset = countdownSeconds !== null 
-    ? circleCircumference - ((8 - countdownSeconds) / 8) * circleCircumference
-    : circleCircumference;
-
-  const durationDisplay = videoDuration ? formatSecondsToTime(videoDuration) : '3:41';
+  const durationDisplay = duration ? formatSecondsToTime(duration) : null;
   const softwareDisplay = video.category ? video.category.replace(/^curso\s*:?\s*/i, '') : 'Bambu Studio';
   const publishedDisplay = formatPublishedDate(video.publishedAt);
-  const likesDisplay = video.likes || 812;
-  const resumeSec = savedTimestamp > 10 ? Math.floor(savedTimestamp - 5) : Math.floor(savedTimestamp);
-
   return (
     <>
       <div className="fixed inset-0 z-50 flex items-center justify-center p-0 md:p-3 lg:p-4 overflow-y-auto">
@@ -836,28 +290,11 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
             {/* Right: Direct Action Buttons (ALL ACCESSIBLE AT A GLANCE) */}
             <div className="flex items-center gap-1.5 sm:gap-2">
               
-              {/* Botón Reanudar en el Header (Siempre visible de inmediato sin scroll) */}
-              {savedTimestamp > 2 && (
-                <button
-                  onClick={() => {
-                    handleSeekToTimestamp(resumeSec);
-                    setResumeNotice(`Reanudando desde ${formatSecondsToTime(resumeSec)}`);
-                    setShowResumeBanner(false);
-                    setTimeout(() => setResumeNotice(null), 3500);
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white text-xs font-black transition-all active:scale-95 cursor-pointer shadow-lg shadow-cyan-500/25 border border-cyan-300/40 shrink-0 animate-fade-in"
-                  title={`Reanudar desde ${formatSecondsToTime(resumeSec)}`}
-                >
-                  <Play className="w-3.5 h-3.5 fill-white text-white shrink-0" />
-                  <span>Reanudar ({formatSecondsToTime(resumeSec)})</span>
-                </button>
-              )}
-
               {/* Botón Ver en YouTube */}
               <a
-                href={video.youtubeUrl}
+                href={getYouTubeWatchUrl(video)}
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener"
                 onClick={() => trackSocialClick && trackSocialClick('YouTube Video Modal Button', video.title)}
                 className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-red-500/50 text-zinc-200 hover:text-white text-xs font-bold transition-all active:scale-95 cursor-pointer shadow-sm"
                 title="Abrir y ver lección en YouTube"
@@ -880,7 +317,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
               <a
                 href={subscribeUrl}
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener"
                 onClick={() => trackSubscribe(`Modal Direct Button: ${video.title}`, video)}
                 className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-pink-950/80 to-purple-950/80 hover:from-pink-900/90 hover:to-purple-900/90 border border-pink-500/40 text-pink-200 hover:text-white text-xs font-bold transition-all active:scale-95 cursor-pointer shadow-sm"
                 title="Suscribirse al canal oficial de Capa Cero 3D"
@@ -920,188 +357,34 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
               {/* LEFT COLUMN: Player, Metadata Bar & Lesson Core Info */}
               <div className="md:col-span-7 lg:col-span-7 xl:col-span-7 flex flex-col gap-4">
                 
-                {/* ================= BARRA INTERACTIVA DE REANUDACIÓN DE VÍDEO (ALTA VISIBILIDAD) ================= */}
-                {savedTimestamp > 2 && showResumeBanner && (
-                  <div className="mx-3 sm:mx-4 md:mx-0 bg-gradient-to-r from-blue-950/95 via-zinc-900/90 to-cyan-950/90 border border-cyan-500/50 rounded-2xl p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xl shadow-cyan-950/40 animate-fade-in">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
-                        <Clock className="w-4 h-4 text-cyan-300" />
-                      </div>
-                      <div className="text-left">
-                        <p className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5 flex-wrap">
-                          <span>Progreso guardado:</span>
-                          <span className="text-cyan-300 font-mono font-black">{formatSecondsToTime(savedTimestamp)}</span>
-                          <span className="text-[11px] text-zinc-400 font-normal">(-5s de cortesía)</span>
-                        </p>
-                        <p className="text-[11px] text-zinc-400 hidden sm:block">
-                          ¿Deseas continuar donde lo dejaste o empezar la lección desde el principio?
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {/* Botón Reanudar */}
-                      <button
-                        onClick={() => {
-                          handleSeekToTimestamp(resumeSec);
-                          setResumeNotice(`Reanudando en ${formatSecondsToTime(resumeSec)}`);
-                          setShowResumeBanner(false);
-                          setTimeout(() => setResumeNotice(null), 3500);
-                        }}
-                        className="flex items-center gap-1.5 bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white text-xs sm:text-sm font-extrabold px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-xl shadow-md shadow-blue-500/30 transition-all active:scale-95 cursor-pointer border border-cyan-300/40"
-                        title={`Reanudar desde ${formatSecondsToTime(resumeSec)}`}
-                      >
-                        <Play className="w-3.5 h-3.5 fill-white" />
-                        <span>Reanudar ({formatSecondsToTime(resumeSec)})</span>
-                      </button>
-
-                      {/* Botón Desde el inicio */}
-                      <button
-                        onClick={() => {
-                          handleSeekToTimestamp(0);
-                          if (video?.youtubeId) saveVideoPlaybackTime(video.youtubeId, 0);
-                          if (video?.id && video.id !== video.youtubeId) saveVideoPlaybackTime(video.id, 0);
-                          setSavedTimestamp(0);
-                          setShowResumeBanner(false);
-                          setResumeNotice("Reproduciendo desde el inicio (00:00)");
-                          setTimeout(() => setResumeNotice(null), 3000);
-                        }}
-                        className="flex items-center gap-1.5 bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-700/80 px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer"
-                        title="Empezar desde el segundo 00:00"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Desde el inicio</span>
-                        <span className="sm:hidden">00:00</span>
-                      </button>
-
-                      {/* Botón Cerrar Banner */}
-                      <button
-                        onClick={() => setShowResumeBanner(false)}
-                        className="p-1.5 text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
-                        aria-label="Cerrar aviso de reanudación"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {/* Video Player Box (Mínimo 480x270 en escritorio, ancho completo en móvil) */}
                 <div className="relative aspect-video w-full md:min-w-[480px] md:min-h-[270px] bg-black md:rounded-2xl overflow-hidden border-b md:border border-zinc-800 shadow-2xl">
-                  {embedUrl ? (
-                    <>
-                      <div
-                        ref={playerContainerRef}
-                        className="w-full h-full bg-black"
-                      />
+                  <div ref={containerRef} className="w-full h-full bg-black" />
+                </div>
 
-                      {/* Floating Resume Quick-Action on Player */}
-                      {savedTimestamp > 2 && (
-                        <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
-                          <button
-                            onClick={() => {
-                              handleSeekToTimestamp(resumeSec);
-                              setResumeNotice(`Reanudando en ${formatSecondsToTime(resumeSec)}`);
-                              setShowResumeBanner(false);
-                              setTimeout(() => setResumeNotice(null), 3500);
-                            }}
-                            className="bg-blue-950/90 hover:bg-blue-900 text-cyan-200 hover:text-white border border-cyan-400/60 text-[11px] sm:text-xs font-black px-3 py-1.5 rounded-xl shadow-2xl flex items-center gap-1.5 backdrop-blur-md transition-all active:scale-95 cursor-pointer animate-fade-in"
-                            title={`Reanudar desde ${formatSecondsToTime(resumeSec)}`}
-                          >
-                            <Play className="w-3 h-3 fill-cyan-400 text-cyan-400" />
-                            <span>Reanudar ({formatSecondsToTime(resumeSec)})</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Floating Resume Notification */}
-                      {resumeNotice && (
-                        <div className="absolute top-3 left-3 z-20 bg-blue-950/90 text-cyan-200 border border-cyan-400/60 text-[11px] sm:text-xs font-bold px-3 py-1.5 rounded-xl shadow-xl flex items-center gap-1.5 animate-fade-in backdrop-blur-sm">
-                          <Clock className="w-3.5 h-3.5 text-cyan-400" />
-                          <span>{resumeNotice}</span>
-                        </div>
-                      )}
-
-                      {/* 5s Countdown Ring Overlay */}
-                      {countdownSeconds !== null && nextVideo && (
-                        <div className="absolute inset-0 bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center z-30 animate-fade-in">
-                          <div className="relative w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center mb-3 sm:mb-4">
-                            <svg className="w-full h-full -rotate-90" viewBox="0 0 80 80">
-                              <circle
-                                cx="40"
-                                cy="40"
-                                r={circleRadius}
-                                className="stroke-zinc-800"
-                                strokeWidth="6"
-                                fill="transparent"
-                              />
-                              <circle
-                                cx="40"
-                                cy="40"
-                                r={circleRadius}
-                                className="stroke-cyan-400 transition-all duration-1000 ease-linear"
-                                strokeWidth="6"
-                                strokeDasharray={circleCircumference}
-                                strokeDashoffset={circleOffset}
-                                strokeLinecap="round"
-                                fill="transparent"
-                              />
-                            </svg>
-                            
-                            <div className="absolute inset-0 flex flex-col items-center justify-center">
-                              <span className="text-xl sm:text-2xl font-black text-white leading-none">
-                                {countdownSeconds}
-                              </span>
-                              <span className="text-[8px] sm:text-[9px] font-bold text-cyan-300 uppercase tracking-wider mt-0.5">
-                                seg
-                              </span>
-                            </div>
-                          </div>
-
-                          <h4 className="text-sm sm:text-base font-black text-white mb-1 flex items-center gap-1.5">
-                            <Sparkles className="w-4 h-4 text-cyan-400" />
-                            <span>{isCourseLesson ? '¡Lección Completada!' : '¡Tutorial Completado!'}</span>
-                          </h4>
-                          
-                          <p className="text-xs text-zinc-300 font-medium max-w-md line-clamp-1 mb-4">
-                            Siguiente: <strong className="text-cyan-300">{nextVideo.title}</strong>
-                          </p>
-
-                          <div className="flex items-center gap-2.5">
-                            <button
-                              onClick={handleImmediateSkip}
-                              className="flex items-center gap-1.5 bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white text-xs sm:text-sm font-extrabold px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl shadow-lg shadow-blue-500/30 transition-all active:scale-95 cursor-pointer border border-cyan-300/40"
-                            >
-                              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
-                              <span>Saltar Ahora</span>
-                            </button>
-
-                            <button
-                              onClick={handleCancelCountdown}
-                              className="flex items-center gap-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-700 px-3.5 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                              <span>Cancelar</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center">
-                      <Youtube className="w-14 h-14 text-cyan-500 mb-2" />
-                      <h3 className="text-sm font-bold text-white mb-2">{video.title}</h3>
-                      <a
-                        href={video.youtubeUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="bg-gradient-to-r from-blue-600 to-cyan-500 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-lg"
-                      >
-                        <span>Ver en YouTube</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    </div>
+                {/* Todo lo que acompaña al vídeo va DEBAJO del reproductor, nunca encima (normas de YouTube) */}
+                <div className="mx-3 sm:mx-4 md:mx-0 flex flex-col gap-3">
+                  {liveSeconds > 0 && !hasStarted && !isResumeNoticeClosed && (
+                    <ResumeNotice
+                      seconds={liveSeconds}
+                      onRestart={() => seekTo(0)}
+                      onClose={() => setIsResumeNoticeClosed(true)}
+                    />
                   )}
+                  {hasEnded && nextVideo && (
+                    <NextVideoCard
+                      nextVideo={nextVideo}
+                      isCourseLesson={isCourseLesson && extractCourseKey(nextVideo.category) === extractCourseKey(video.category)}
+                      source="ventana"
+                      watchHereHref={`/video/${nextVideo.slug || nextVideo.youtubeId}`}
+                      onWatchHere={(e) => {
+                        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+                        e.preventDefault();
+                        handleSelectSuggestedVideo(nextVideo);
+                      }}
+                    />
+                  )}
+                  <VideoChannelButtons video={video} source="ventana" subscribeOnly={hasEnded && Boolean(nextVideo)} />
                 </div>
 
                 {/* ================= METADATA BAR (LIMPIA, SIN SCROLLBAR HORIZONTAL Y SIN BOTÓN GUARDAR NI NIVEL) ================= */}
@@ -1110,21 +393,25 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
                   {/* Left Metadata: Duración | Software | Publicado */}
                   <div className="flex flex-wrap items-center gap-3 sm:gap-4 md:gap-5">
                     
-                    {/* Duración */}
-                    <div className="flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-zinc-400 shrink-0" />
-                      <div className="flex flex-col">
-                        <span className="text-xs font-black text-white leading-none">
-                          {durationDisplay}
-                        </span>
-                        <span className="text-[10px] text-zinc-400 font-medium mt-0.5">
-                          Duración
-                        </span>
-                      </div>
-                    </div>
+                    {/* Duración (la da el reproductor de YouTube) */}
+                    {durationDisplay && (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <Clock className="w-4 h-4 text-zinc-400 shrink-0" />
+                          <div className="flex flex-col">
+                            <span className="text-xs font-black text-white leading-none">
+                              {durationDisplay}
+                            </span>
+                            <span className="text-[10px] text-zinc-400 font-medium mt-0.5">
+                              Duración
+                            </span>
+                          </div>
+                        </div>
 
-                    {/* Separador */}
-                    <div className="hidden sm:block h-6 w-px bg-zinc-800" />
+                        {/* Separador */}
+                        <div className="hidden sm:block h-6 w-px bg-zinc-800" />
+                      </>
+                    )}
 
                     {/* Software */}
                     <div className="flex items-center gap-2">
@@ -1157,33 +444,21 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
 
                   </div>
 
-                  {/* Right: Likes & Ver en YouTube Button */}
+                  {/* Right: Likes y lista de reproducción */}
                   <div className="flex items-center gap-2.5 sm:gap-3 ml-auto sm:ml-0 pl-2 sm:pl-3 sm:border-l border-zinc-800">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-300">
-                      <ThumbsUp className="w-4 h-4 text-zinc-400 shrink-0" />
-                      <span>{likesDisplay}</span>
-                    </div>
-
-                    {/* Botón Ver en YouTube en barra de metadatos (visible en PC y tablets) */}
-                    <a
-                      href={video.youtubeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => trackSocialClick && trackSocialClick('YouTube Metadata Bar Button', video.title)}
-                      className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-950/80 hover:bg-red-900 border border-red-500/50 hover:border-red-400 text-red-200 hover:text-white text-xs font-bold transition-all active:scale-95 cursor-pointer shadow-md shadow-red-950/30 shrink-0"
-                      title="Abrir este vídeo directamente en YouTube"
-                    >
-                      <Youtube className="w-4 h-4 text-red-400 shrink-0" />
-                      <span>Ver en YouTube</span>
-                      <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
-                    </a>
+                    {video.likes > 0 && (
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-300">
+                        <ThumbsUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                        <span>{video.likes}</span>
+                      </div>
+                    )}
 
                     {/* Botón Ver Lista Completa en YouTube si tiene playlistId */}
                     {video.playlistId && (
                       <a
-                        href={`https://www.youtube.com/watch?v=${video.youtubeId}&list=${video.playlistId}`}
+                        href={getYouTubeWatchUrl(video)}
                         target="_blank"
-                        rel="noopener noreferrer"
+                        rel="noopener"
                         onClick={() => trackSocialClick && trackSocialClick('YouTube Playlist Button', video.title)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/50 hover:border-cyan-400 text-cyan-200 hover:text-white text-xs font-bold transition-all active:scale-95 cursor-pointer shadow-md shrink-0"
                         title="Ver la lista de reproducción completa en YouTube"
@@ -1263,9 +538,9 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
 
                   {/* Community & YouTube comments */}
                   <a
-                    href={video.youtubeUrl}
+                    href={getYouTubeWatchUrl(video)}
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel="noopener"
                     onClick={() => trackSocialClick && trackSocialClick('YouTube Video Direct Comment Link', video.title)}
                     className="flex items-center justify-between p-3.5 rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800/80 hover:border-cyan-500/40 transition-all text-xs font-bold text-zinc-300 hover:text-white group cursor-pointer"
                   >
@@ -1540,7 +815,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
                           type="text"
                           value={noteInputText}
                           onChange={(e) => setNoteInputText(e.target.value)}
-                          placeholder={`Escribe apunte en min ${formatSecondsToTime(currentLiveSeconds)}...`}
+                          placeholder={`Escribe apunte en min ${formatSecondsToTime(liveSeconds)}...`}
                           className="flex-1 bg-zinc-950 border border-zinc-800 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none transition-colors"
                         />
                         <button
@@ -1549,7 +824,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
                           className="flex items-center justify-center gap-1.5 bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-md transition-all active:scale-95 cursor-pointer shrink-0"
                         >
                           <Plus className="w-4 h-4" />
-                          <span>Marcar [{formatSecondsToTime(currentLiveSeconds)}]</span>
+                          <span>Marcar [{formatSecondsToTime(liveSeconds)}]</span>
                         </button>
                       </form>
                     </div>
@@ -1565,7 +840,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
                             <div className="flex items-start gap-2.5 flex-1 min-w-0">
                               <button
                                 type="button"
-                                onClick={() => handleSeekToTimestamp(note.timestamp)}
+                                onClick={() => seekTo(note.timestamp)}
                                 className="inline-flex items-center gap-1 text-[11px] font-black text-cyan-300 bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/40 px-2.5 py-1 rounded-lg transition-all active:scale-95 cursor-pointer shrink-0 shadow-sm"
                                 title="Hacer clic para saltar a este momento del vídeo"
                               >
@@ -1678,11 +953,11 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, nextVideo:
 
               <button
                 type="button"
-                onClick={() => setNoteToEdit({ ...noteToEdit, timeFormatted: formatSecondsToTime(currentLiveSeconds) })}
+                onClick={() => setNoteToEdit({ ...noteToEdit, timeFormatted: formatSecondsToTime(liveSeconds) })}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/40 text-xs font-bold text-cyan-300 transition-all cursor-pointer active:scale-95 shadow-sm"
               >
                 <FastForward className="w-3.5 h-3.5" />
-                <span>Usar minuto actual ({formatSecondsToTime(currentLiveSeconds)})</span>
+                <span>Usar minuto actual ({formatSecondsToTime(liveSeconds)})</span>
               </button>
             </div>
 
