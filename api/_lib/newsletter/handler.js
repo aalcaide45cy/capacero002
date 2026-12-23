@@ -2,7 +2,7 @@
 // Se sirve desde api/admin.js (p=newsletter/...) para no añadir otra función de Vercel (límite de 12).
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
-import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, readTrack, readUnsubToken } from './core.js';
+import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, readTrack, readUnsubToken } from './core.js';
 import { ORIGINS } from '../origins.js';
 
 const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
@@ -72,15 +72,36 @@ async function confirm(pool, req, res) {
   return html(res, '¡Listo, ya estás dentro!', '<p>Te escribiremos cuando haya novedades. Puedes darte de baja desde cualquier email.</p>');
 }
 
+/** La baja se apunta al último email recibido, para saber cuál la provocó. */
+const unsubscribeById = (db, id) => db.query(
+  `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id)
+   INSERT INTO email_events (delivery_id, type) SELECT d.id, 'unsub' FROM u JOIN email_deliveries d ON d.subscriber_id = u.id AND d.status = 'sent' ORDER BY d.attempted_at DESC LIMIT 1`, [id]);
+
+/** Enlace de un email de prueba: da de baja a un suscriptor inventado y lo deshace todo. ¿Ha funcionado? */
+async function rehearseUnsubscribe(pool) {
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    const { rows: [s] } = await db.query(`INSERT INTO subscribers (email, status, consent_marketing) VALUES ('prueba-' || gen_random_uuid() || '@example.invalid', 'active', true) RETURNING id`);
+    await unsubscribeById(db, s.id);
+    const { rows } = await db.query(`SELECT 1 FROM subscribers WHERE id = $1 AND status = 'unsubscribed' AND NOT consent_marketing`, [s.id]);
+    return rows.length === 1;
+  } finally {
+    await db.query('ROLLBACK').catch(() => {});
+    db.release();
+  }
+}
+
 async function unsubscribe(pool, req, res) {
   const token = tokenOf(req);
   const id = readUnsubToken(token);
   if (!id) return html(res, 'Enlace no válido', '<p>Usa el enlace «Darme de baja» que aparece al final de cualquiera de nuestros emails.</p>', 404);
   if (req.method !== 'POST') return html(res, 'Darte de baja', `<p>Dejarás de recibir nuestros emails.</p>${tokenForm('baja', token, 'Darme de baja')}`);
-  // La baja se apunta al último email recibido, para saber cuál la provocó.
-  await pool.query(
-    `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id)
-     INSERT INTO email_events (delivery_id, type) SELECT d.id, 'unsub' FROM u JOIN email_deliveries d ON d.subscriber_id = u.id AND d.status = 'sent' ORDER BY d.attempted_at DESC LIMIT 1`, [id]);
+  if (id === TEST_ID) {
+    if (!await rehearseUnsubscribe(pool)) throw new Error('la baja de prueba no ha funcionado');
+    return html(res, 'La baja funciona', '<p>Este enlace venía en un email de prueba, así que no se ha dado de baja a nadie. En los emails de verdad, aquí termina la suscripción.</p>');
+  }
+  await unsubscribeById(pool, id);
   return html(res, 'Baja hecha', '<p>No recibirás más emails. Puedes volver a apuntarte cuando quieras.</p>');
 }
 
