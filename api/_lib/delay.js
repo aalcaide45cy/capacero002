@@ -44,3 +44,15 @@ export async function releaseDueVideos(pool) {
   const deployTriggered = await triggerDeploy();
   return { released: rows.length, deployTriggered, notificationsQueued };
 }
+
+/** Publica ya un único vídeo retenido, sin esperar al retraso ni tocar los demás. Devuelve null si no estaba retenido. */
+export async function releaseVideo(pool, youtubeId) {
+  const { rows } = await pool.query(
+    `UPDATE videos SET delay_hold = false, updated_at = now()
+     WHERE youtube_id = $1 AND delay_hold AND NOT hidden AND yt_public AND NOT is_scheduled
+     RETURNING youtube_id, slug, title`, [youtubeId]);
+  if (!rows.length) return null;
+  const notificationsQueued = await queueNewVideoNotifications(pool, rows);
+  const deployTriggered = await triggerDeploy();
+  return { ...rows[0], deployTriggered, notificationsQueued };
+}

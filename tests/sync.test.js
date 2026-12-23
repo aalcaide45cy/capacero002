@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixChannelHandle, fetchPublicVideos } from '../api/_lib/youtube.js';
+import { releaseVideo } from '../api/_lib/delay.js';
 import { refreshKnownVideos } from '../api/_lib/sync.js';
 
 const item = (id, privacyStatus = 'public', description = 'desc') => ({ id, snippet: { description }, statistics: { viewCount: '5' }, status: { privacyStatus } });
@@ -62,4 +63,17 @@ test('refreshKnownVideos: si YouTube no devuelve ningún público, no cambia nad
   const pool = fakePool([row('a')]);
   await assert.rejects(refreshKnownVideos(pool, ['a'], 'k'));
   assert.equal(pool.updates.length, 0);
+});
+
+test('releaseVideo: publica solo el vídeo pedido y no hace nada si no estaba retenido', async () => {
+  const calls = [];
+  const pool = (rows) => ({ query: async (sql, params) => { calls.push({ sql, params }); return { rows: sql.startsWith('UPDATE') ? rows : [] }; } });
+  const rel = await releaseVideo(pool([{ youtube_id: 'a', slug: 's', title: 't' }]), 'a');
+  assert.equal(rel.slug, 's');
+  assert.equal(rel.notificationsQueued, 0);
+  assert.match(calls[0].sql, /youtube_id = \$1 AND delay_hold/);
+  assert.deepEqual(calls[0].params, ['a']);
+  calls.length = 0;
+  assert.equal(await releaseVideo(pool([]), 'b'), null);
+  assert.equal(calls.length, 1);
 });

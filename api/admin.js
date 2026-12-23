@@ -11,7 +11,7 @@ import {
 } from './_lib/adminSecurity.js';
 import { extractYoutubeId, fetchVideoById, insertVideo, triggerDeploy } from './_lib/youtube.js';
 import { runSync } from './_lib/sync.js';
-import { getDelayDays, releaseDueVideos, MAX_DELAY_DAYS } from './_lib/delay.js';
+import { getDelayDays, releaseDueVideos, releaseVideo, MAX_DELAY_DAYS } from './_lib/delay.js';
 import { sendNotification, processDueNotifications } from './_lib/push.js';
 import { accessHandler } from './_lib/access/handler.js';
 import { makeAccessAdmin, MEMBERS_JS } from './_lib/access/adminUi.js';
@@ -324,7 +324,7 @@ async function pageVideos(pool, ctx) {
     <div class="chk"><input type="checkbox" name="notify" id="n" checked><label for="n" style="margin:0;color:inherit">Avisar a los suscriptores cuando la página esté publicada</label></div>
     <button>Añadir vídeo</button></form>
     <p class="mut">Se leen los datos del vídeo, se guarda en la base, se regenera la web y se programa el aviso.</p></div>
-  <p class="mut">Los vídeos marcados «no público en YouTube» no salen en la web; vuelven solos si los haces públicos. Los «retenidos» salen al cumplirse el retraso de <a href="/admin/settings" style="color:var(--acc)">Ajustes</a>. Sin categoría, la web los pone en «Bambu Studio».</p>
+  <p class="mut">Los vídeos marcados «no público en YouTube» no salen en la web; vuelven solos si los haces públicos. Los «retenidos» salen al cumplirse el retraso de <a href="/admin/settings" style="color:var(--acc)">Ajustes</a> o al pulsar «Publicar ya». Sin categoría, la web los pone en «Bambu Studio».</p>
   <div class="card scroll"><table><tr><th>Vídeo</th><th>Fecha</th><th>Vistas</th><th></th></tr>
   ${rows.map(v => `<tr><td style="min-width:240px"><a href="/video/${esc(v.slug)}" style="color:var(--acc)">${esc(v.title)}</a><div class="mut">${esc(v.category || 'sin categoría')}${v.hidden ? ' · <span class="bad">oculto</span>' : ''}${v.yt_public ? '' : ' · <span class="bad">no público en YouTube</span>'}${v.is_featured ? ' · ⭐ destacado' : ''}${v.is_scheduled ? ' · programado' : ''}${v.delay_hold ? ' · <span class="bad">retenido</span>' : ''}</div>
     <details style="margin-top:6px"><summary class="mut" style="cursor:pointer">Editar categoría y consejo</summary>
@@ -333,6 +333,7 @@ async function pageVideos(pool, ctx) {
     <label>Consejo clave</label><textarea name="tip" rows="3" maxlength="1000">${esc(v.key_tip || '')}</textarea>
     <p><button>Guardar</button></p></form></details></td>
     <td>${fmtDate(v.published_at)}</td><td>${num(v.views)}</td><td style="white-space:nowrap">
+    ${v.delay_hold && !v.hidden && v.yt_public && !v.is_scheduled ? `<form class="inline" method="post" action="/admin/videos/release"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}"><button>Publicar ya</button></form>` : ''}
     <form class="inline" method="post" action="/admin/videos/toggle"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}"><input type="hidden" name="field" value="hidden"><button class="sec">${v.hidden ? 'Mostrar' : 'Ocultar'}</button></form>
     <form class="inline" method="post" action="/admin/videos/toggle"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}"><input type="hidden" name="field" value="is_featured"><button class="sec">${v.is_featured ? 'Quitar ⭐' : '⭐'}</button></form></td></tr>`).join('')}
   </table></div>`;
@@ -540,6 +541,14 @@ const POST_ACTIONS = {
     await audit(pool, ctx.session, 'video_toggle', { id: ctx.body.id, field }, ctx.ip);
     const deployed = await triggerDeploy();
     return ['/admin/videos', 'm', deployed ? 'Guardado. La web se está regenerando.' : 'Guardado. Se verá en el próximo despliegue.'];
+  },
+  async 'videos/release'(pool, ctx) {
+    const id = String(ctx.body.id);
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return ['/admin/videos', 'e', 'Petición no válida.'];
+    const rel = await releaseVideo(pool, id);
+    if (!rel) return ['/admin/videos', 'e', 'Ese vídeo no está retenido o no es público.'];
+    await audit(pool, ctx.session, 'video_released', { id, slug: rel.slug, deployed: rel.deployTriggered, notificationsQueued: rel.notificationsQueued }, ctx.ip);
+    return ['/admin/videos', 'm', `Publicado «${rel.title}». ${rel.deployTriggered ? 'La web se está regenerando (1-2 minutos).' : 'Se verá en el próximo despliegue.'}${rel.notificationsQueued ? ' Aviso a los suscriptores programado para dentro de 5 minutos.' : ''}`];
   },
   async 'videos/edit'(pool, ctx) {
     const id = String(ctx.body.id), category = String(ctx.body.category || '').trim(), tip = String(ctx.body.tip || '').trim().slice(0, 1000);
