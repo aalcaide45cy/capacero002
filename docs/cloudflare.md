@@ -1,6 +1,6 @@
 # La web en Cloudflare Workers
 
-Estado: preparada, con el dominio todavía en Vercel. Las dos plataformas compilan el mismo repositorio, así que volver atrás es volver a apuntar el DNS.
+Estado: es la web publicada en www.capacero3d.com. Vercel sigue compilando el mismo repositorio como reserva.
 
 ## Cómo encaja
 
@@ -35,10 +35,10 @@ En el Worker, como secretos, las mismas de la tabla del README. Cambian o se añ
 
 En la compilación hacen falta `DATABASE_URL`, `DATABASE_URL_MIGRATIONS`, `YOUTUBE_API_KEY`, `SMTP_USER` y `SMTP_PASS`. `SKIP_MIGRATIONS=1` evita que las dos plataformas apliquen migraciones a la vez: se quita el día del cambio. La API de Workers Builds solo acepta tokens personales (My Profile > API Tokens): uno de la cuenta da 401.
 
-## Cambio de dominio
+## Dominio
 
-1. Crear la zona en Cloudflare y copiar todos los registros de IONOS. Los de correo (MX, SPF, DKIM, DMARC) y los de verificación van sin proxy.
-2. Comparar registro a registro antes de cambiar los servidores de nombres.
-3. Quitar los `crons` de `vercel.json` y poner los de `wrangler.jsonc`: `0 7-20 * * *` y `30,35,40,45,50,55 16-17 * * *` (UTC). Nunca los dos a la vez.
-4. Añadir `www.capacero3d.com` y `capacero3d.com` como dominios del Worker (la raíz redirige a www).
-5. Cambiar los servidores de nombres en IONOS y adaptar `scripts/vigilante.py` (NS, IP de la raíz y CNAME de www).
+- El dominio está registrado en Sered: los servidores de nombres se cambian allí. El DNS lo lleva Cloudflare y el correo sigue en IONOS.
+- Los registros de correo (MX, SPF, DKIM, DMARC, autodiscover) y los de verificación van sin proxy.
+- `www.capacero3d.com` y `capacero3d.com` son dominios del Worker; la raíz redirige a www.
+- Los horarios de `api/cron-sync` están en `wrangler.jsonc`. No ponerlos también en `vercel.json`: se harían dos veces las mismas tareas.
+- Para volver a Vercel: quitar esos dos dominios del Worker, crear `A @ 216.198.79.1` y el CNAME de www hacia Vercel sin proxy, y pasar los horarios a `vercel.json`.
