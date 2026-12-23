@@ -4,8 +4,8 @@ import { getPool } from './_lib/db.js';
 import { notifyAdmins } from './_lib/push.js';
 import { mailConfigured, sendMail } from './_lib/mail.js';
 import { esc, oneLine } from './_lib/newsletter/core.js';
+import { ORIGINS } from './_lib/origins.js';
 
-const ORIGINS = /^https:\/\/((www\.)?capacero3d\.com|capacero002b[a-z0-9-]*\.vercel\.app)$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ipOf = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim();
 

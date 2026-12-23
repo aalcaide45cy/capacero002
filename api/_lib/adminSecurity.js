@@ -10,12 +10,15 @@ export function hashPassword(password) {
   return `s1$${salt.toString('base64')}$${hash.toString('base64')}`;
 }
 
-const DUMMY_HASH = hashPassword('dummy-password-for-constant-time');
+// Se calcula al primer uso: Cloudflare no permite generar valores aleatorios al cargar el módulo.
+let dummy;
+const dummyHash = () => (dummy ||= hashPassword('dummy-password-for-constant-time'));
 
 export function verifyPassword(password, stored) {
-  const parts = String(stored || DUMMY_HASH).split('$');
+  const fallback = dummyHash();
+  const parts = String(stored || fallback).split('$');
   const valid = parts.length === 3 && parts[0] === 's1';
-  const [, saltB64, hashB64] = valid ? parts : DUMMY_HASH.split('$');
+  const [, saltB64, hashB64] = valid ? parts : fallback.split('$');
   const expected = Buffer.from(hashB64, 'base64');
   const actual = crypto.scryptSync(String(password), Buffer.from(saltB64, 'base64'), expected.length, { N: 16384, r: 8, p: 1 });
   return crypto.timingSafeEqual(actual, expected) && valid && Boolean(stored);

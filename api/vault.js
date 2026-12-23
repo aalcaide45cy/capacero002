@@ -8,8 +8,8 @@
 //  GET  ?action=qr_sync_poll&pairId=...                  -> { status:'ready'|'waiting', payload }
 // El identificador de la bóveda (512 bits al azar) es el secreto: quien lo tiene puede leerla y escribirla.
 import { getPool } from './_lib/db.js';
+import { ORIGINS } from './_lib/origins.js';
 
-const ORIGINS = /^https:\/\/((www\.)?capacero3d\.com|capacero002b[a-z0-9-]*\.vercel\.app)$/;
 const MAX_PAYLOAD = 1500000;
 const PAIR_MINUTES = 5;
 

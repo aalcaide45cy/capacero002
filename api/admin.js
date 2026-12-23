@@ -310,7 +310,7 @@ async function pageDashboard(pool, ctx) {
   ]);
   const run = r.rows[0];
   const checks = [
-    ['Despliegue automático (Deploy Hook)', process.env.VERCEL_DEPLOY_HOOK_URL],
+    ['Despliegue automático (Deploy Hook)', process.env.DEPLOY_HOOK_URL || process.env.VERCEL_DEPLOY_HOOK_URL],
     ['Notificaciones push (claves VAPID)', process.env.VAPID_PRIVATE_KEY && process.env.VAPID_PUBLIC_KEY],
     ['Envío de emails (SMTP_USER y SMTP_PASS)', mailConfigured()],
     ['Clave de la API de YouTube (estadísticas en vivo)', process.env.YOUTUBE_API_KEY]
@@ -688,7 +688,7 @@ const POST_ACTIONS = {
   async deploy(pool, ctx) {
     const ok = await triggerDeploy();
     await audit(pool, ctx.session, 'deploy_now', { ok }, ctx.ip);
-    return ['/admin/settings', ok ? 'm' : 'e', ok ? 'Despliegue lanzado.' : 'No hay Deploy Hook configurado (VERCEL_DEPLOY_HOOK_URL).'];
+    return ['/admin/settings', ok ? 'm' : 'e', ok ? 'Despliegue lanzado.' : 'No hay Deploy Hook configurado (DEPLOY_HOOK_URL).'];
   },
   async 'logout-all'(pool, ctx) {
     await pool.query(`UPDATE admin_sessions SET revoked_at = now() WHERE admin_id = $1 AND revoked_at IS NULL`, [ctx.session.adminId]);

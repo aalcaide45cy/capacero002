@@ -1,9 +1,9 @@
 // api/push-subscribe.js - Registra una suscripción push del navegador en Neon.
 import { getPool } from './_lib/db.js';
+import { ORIGINS } from './_lib/origins.js';
 
 // Solo se aceptan los servicios push oficiales de los navegadores.
 const PUSH_HOSTS = /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com|[a-z0-9.-]+\.push\.apple\.com)$/;
-const ORIGINS = /^https:\/\/((www\.)?capacero3d\.com|capacero002b[a-z0-9-]*\.vercel\.app)$/;
 const clip = (v, n) => (v == null ? null : String(v).slice(0, n));
 
 export default async function handler(req, res) {

@@ -4,7 +4,7 @@ Web oficial del canal [Capa Cero 3D](https://www.capacero3d.com): videoteca, pá
 
 ## Arquitectura
 
-Sitio estático (React + Vite + Tailwind) desplegado en Vercel, con funciones serverless en `api/` y base de datos Postgres en Neon. No depende de Google Sheets ni de Apps Script.
+Sitio estático (React + Vite + Tailwind) desplegado en Vercel, con funciones serverless en `api/` y base de datos Postgres en Neon. No depende de Google Sheets ni de Apps Script. El paso a Cloudflare está preparado: `docs/cloudflare.md`.
 
 ```text
 YouTube (API o RSS) ──► api/cron-sync.js ──► Neon (tabla videos) ──► scripts/update-videos.js ──► src/data/videos_v4.json
@@ -55,7 +55,7 @@ Se configuran en Vercel (y `YOUTUBE_API_KEY`, `DATABASE_URL` y `CRON_SECRET` tam
 | `DATABASE_URL_MIGRATIONS` | Conexión a Neon para migraciones |
 | `YOUTUBE_API_KEY` | Estadísticas y duraciones de YouTube |
 | `CRON_SECRET` | Protege `api/cron-sync` |
-| `VERCEL_DEPLOY_HOOK_URL` | Despliegue automático al detectar un vídeo nuevo |
+| `DEPLOY_HOOK_URL` o `VERCEL_DEPLOY_HOOK_URL` | Despliegue automático al detectar un vídeo nuevo |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Avisos push |
 | `STATS_PASSWORD`, `STATS_SECRET` | Acceso a `/estadisticas` |
 | `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` | YouTube Analytics (`scripts/get-youtube-refresh-token.js` genera el token) |

@@ -11,8 +11,8 @@ import crypto from 'node:crypto';
 import { createRoom, getRoom, setAnswer, deleteRoom, resetOffer, touchRoom } from './_lib/rtcStore.js';
 import { getPool } from './_lib/db.js';
 import { checkTool } from './_lib/access/core.js';
+import { ORIGINS } from './_lib/origins.js';
 
-const ORIGINS = /^https:\/\/((www\.)?capacero3d\.com|capacero002b[a-z0-9-]*\.vercel\.app)$/;
 const MAX_SDP = 40000;
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 
