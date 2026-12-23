@@ -1,5 +1,6 @@
 // api/_lib/newsletter/handler.js - Rutas públicas de la newsletter: alta, confirmación y baja.
 // Se sirve desde api/admin.js (p=newsletter/...) para no añadir otra función de Vercel (límite de 12).
+import crypto from 'node:crypto';
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
 import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, readTrack, readUnsubToken } from './core.js';
@@ -8,11 +9,15 @@ import { ORIGINS } from '../origins.js';
 
 const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
 
-function html(res, title, body, status = 200) {
-  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+// Confirma solo al abrirse la página en un navegador: los filtros de correo que visitan el enlace no confirman por la persona. Sin JavaScript queda el botón.
+const AUTO_SUBMIT = "(function(){function go(){if(document.visibilityState!=='visible')return;document.removeEventListener('visibilitychange',go);document.forms[0].submit()}document.addEventListener('visibilitychange',go);go()})()";
+
+function html(res, title, body, status = 200, script = '') {
+  const scriptSrc = script ? ` script-src 'sha256-${crypto.createHash('sha256').update(script).digest('base64')}';` : '';
+  res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline';${scriptSrc} base-uri 'none'; form-action 'self'; frame-ancestors 'none'`);
   res.status(status).setHeader('Content-Type', 'text/html; charset=utf-8').send(
     `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(title)} · Capa Cero 3D</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#f4f4f5;font:16px/1.5 system-ui,sans-serif;padding:20px;box-sizing:border-box}main{max-width:440px;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:28px}h1{font-size:20px;margin:0 0 10px}p{color:#a1a1aa}a{color:#38bdf8}button{background:#0ea5e9;color:#04121c;font:inherit;font-weight:600;border:0;padding:11px 18px;border-radius:10px;cursor:pointer}</style></head><body><main><h1>${esc(title)}</h1>${body}<p><a href="/">Ir a la web</a></p></main></body></html>`);
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#f4f4f5;font:16px/1.5 system-ui,sans-serif;padding:20px;box-sizing:border-box}main{max-width:440px;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:28px}h1{font-size:20px;margin:0 0 10px}p{color:#a1a1aa}a{color:#38bdf8}button{background:#0ea5e9;color:#04121c;font:inherit;font-weight:600;border:0;padding:11px 18px;border-radius:10px;cursor:pointer}</style></head><body><main><h1>${esc(title)}</h1>${body}<p><a href="/">Ir a la web</a></p></main>${script ? `<script>${script}</script>` : ''}</body></html>`);
 }
 
 async function subscribe(pool, req, res) {
@@ -62,7 +67,7 @@ async function confirm(pool, req, res) {
   const r = rows[0];
   if (!r) return html(res, 'Enlace caducado', '<p>Este enlace ya no vale. Vuelve a apuntarte desde la web y te enviaremos otro.</p>', 404);
   if (r.confirmed_at) return html(res, 'Suscripción confirmada', '<p>Ya habías confirmado este correo. No tienes que hacer nada más.</p>');
-  if (req.method !== 'POST') return html(res, 'Confirma tu suscripción', `<p>Vas a recibir las novedades de Capa Cero 3D en <b>${esc(r.email)}</b>.</p>${tokenForm('confirmar', token, 'Confirmar')}`);
+  if (req.method !== 'POST') return html(res, 'Confirmando tu suscripción…', `<p>Vas a recibir las novedades de Capa Cero 3D en <b>${esc(r.email)}</b>.</p><p>Si esta página no cambia sola, pulsa el botón.</p>${tokenForm('confirmar', token, 'Confirmar')}`, 200, AUTO_SUBMIT);
   await pool.query(
     `WITH req AS (UPDATE newsletter_requests SET confirmed_at = now() WHERE id = $1 AND confirmed_at IS NULL RETURNING *)
      INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, tracking_ok, tracking_note, tracking_at)
