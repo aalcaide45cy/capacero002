@@ -1,6 +1,7 @@
 // api/_lib/youtube.js - Acceso a datos de YouTube (API con clave o sin clave) y utilidades de vídeo.
 export const CHANNEL_ID = 'UCWKLBuYTfVEDwsCFc5GyEOQ';
 const UPLOADS_PLAYLIST_ID = 'UU' + CHANNEL_ID.slice(2);
+const MEMBERS_PLAYLIST_ID = 'UUMO' + CHANNEL_ID.slice(2); // la crea YouTube con los vídeos exclusivos para miembros
 const SHORT_MAX_SECONDS = 180;
 
 /** Un Short puede durar hasta 3 minutos, pero un vídeo largo de 3 minutos no lo es: /shorts/ID solo responde 200 si es un Short. */
@@ -45,11 +46,22 @@ export function parseIsoDuration(iso) {
   return { seconds: h * 3600 + min * 60 + sec, label };
 }
 
-export async function fetchCandidatesApi(apiKey) {
+/** Vídeos que ahora solo ven los miembros (los 50 últimos). Set vacío si el canal no tiene; null si no se ha podido saber. */
+export async function fetchMembersOnlyIds(apiKey) {
+  try {
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${MEMBERS_PLAYLIST_ID}&maxResults=50&key=${apiKey}`, { signal: AbortSignal.timeout(8000) });
+    if (res.status === 404) return new Set();
+    if (!res.ok) return null;
+    return new Set(((await res.json()).items || []).map(i => i.contentDetails?.videoId).filter(Boolean));
+  } catch { return null; }
+}
+
+/** Últimos vídeos subidos, más los de `extraIds` aunque sean antiguos. Solo los públicos. */
+export async function fetchCandidatesApi(apiKey, extraIds = []) {
   const listUrl = `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${UPLOADS_PLAYLIST_ID}&maxResults=25&key=${apiKey}`;
   const listRes = await fetch(listUrl, { signal: AbortSignal.timeout(8000) });
   if (!listRes.ok) throw new Error(`YouTube playlistItems HTTP ${listRes.status}`);
-  const ids = ((await listRes.json()).items || []).map(i => i.contentDetails?.videoId).filter(Boolean);
+  const ids = [...new Set([...((await listRes.json()).items || []).map(i => i.contentDetails?.videoId).filter(Boolean), ...extraIds.slice(0, 25)])];
   if (ids.length === 0) return [];
   const vidUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics,liveStreamingDetails,status&id=${ids.join(',')}&key=${apiKey}`;
   const vidRes = await fetch(vidUrl, { signal: AbortSignal.timeout(8000) });

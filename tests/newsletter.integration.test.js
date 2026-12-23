@@ -30,9 +30,10 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz);
       CREATE TABLE admin_users (id bigserial PRIMARY KEY, email text UNIQUE, password_hash text, totp_secret_enc text, last_login_at timestamptz);
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
+      CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas']) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros']) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -155,7 +156,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.equal((await go('2027-01-16', 18)).skipped, 'tope semanal');
     const [x, y] = await Promise.all([runAuto(pool, at('2027-01-17', 18)), runAuto(pool, at('2027-01-17', 18))]);
     outbox = []; await processCampaigns(pool);
-    assert.equal(outbox.length, 2, `dos ejecuciones a la vez no duplican: ${JSON.stringify([x, y])}`); assert.match(outbox[0].subject, /20 mm/);
+    assert.equal(outbox.length, 2, `dos ejecuciones a la vez no duplican: ${JSON.stringify([x, y])}`); assert.match(outbox[0].subject, /20 mm/); assert.match(outbox[0].text, /Te cuento en 51 segundos/);
     // Varios vídeos con el tope lleno: se juntan en el siguiente email, y el segundo aviso cede si hay otro vídeo
     await vid('nuevonuevo2', 'Dos', realNow); await vid('nuevonuevo3', 'Tres [x]', new Date(realNow.getTime() - 60000), 'Este vídeo incluye una colaboración pagada.');
     assert.equal((await go('2027-01-19', 18)).skipped, 'tope semanal');
@@ -174,7 +175,35 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
 
     // Nadie invita a responder al email, y ningún marcador se queda sin rellenar
     const { rows: tpls } = await pool.query('SELECT * FROM email_templates');
-    for (const t of tpls) { assert.doesNotMatch(t.body, /responde (a este|y)|escríbeme|déjala en los comentarios/i, t.subject); assert.doesNotMatch(t.body, /\{\{|\}\}/); assert.match(t.body, /CapaCero0\?sub_confirmation|\/join\)/, t.subject); }
+    for (const t of tpls) { assert.doesNotMatch(t.body, /responde (a este|y)|escríbeme|déjala en los comentarios/i, t.subject); assert.doesNotMatch(t.body, /\{\{|\}\}/); assert.doesNotMatch(t.body, /\/join\)/); assert.ok(t.body.includes('sub_confirmation') || (t.youtube_id === 'skuAHe8m0oQ' && /^\{video\}$/m.test(t.body)), t.subject); }
+
+    // Membresía: sus dos plantillas salen aunque el vídeo no esté en la web, y los demás automáticos llevan la línea final
+    const { nextTemplate } = await import('../api/_lib/newsletter/auto.js');
+    await pool.query('UPDATE email_templates SET approved = true WHERE position = 9');
+    assert.equal((await nextTemplate(pool)).position, 9);
+    await pool.query('UPDATE email_templates SET approved = false WHERE position = 9');
+
+    // Vídeo primero para miembros: no entra hasta que pasa a público, y entonces cuenta como nuevo aunque sea antiguo
+    {
+      const real = globalThis.fetch, key = process.env.YOUTUBE_API_KEY; process.env.YOUTUBE_API_KEY = 'k';
+      let members = ['primeromiem'], status = 200;
+      const ids = (l) => ({ items: l.map(videoId => ({ contentDetails: { videoId } })) });
+      globalThis.fetch = async (u) => {
+        const q = new URL(u).searchParams, ok = (b) => ({ ok: true, status: 200, json: async () => b });
+        if ((q.get('playlistId') || '').startsWith('UUMO')) return status === 200 ? ok(ids(members)) : { ok: false, status };
+        if (q.get('playlistId')) return ok(ids(['nuevonuevo4']));
+        if (q.get('id')) return ok({ items: q.get('id').split(',').map(id => ({ id, snippet: { title: 'T ' + id, description: 'd', publishedAt: '2026-01-01T00:00:00Z' }, contentDetails: { duration: 'PT10M' }, statistics: { viewCount: '1' }, status: { privacyStatus: 'public' } })) });
+        return { ok: false, status: 500 };
+      };
+      const { runSync } = await import('../api/_lib/sync.js');
+      const has = async () => (await pool.query(`SELECT published_at > now() - interval '1 minute' fresh, yt_public FROM videos WHERE youtube_id = 'primeromiem'`)).rows[0];
+      await runSync(pool, 'test'); assert.equal(await has(), undefined);
+      members = []; status = 500; await runSync(pool, 'test'); assert.equal(await has(), undefined, 'si YouTube falla no se da de alta');
+      status = 404; await runSync(pool, 'test'); assert.deepEqual(await has(), { fresh: true, yt_public: true });
+      members = ['primeromiem']; status = 200; await runSync(pool, 'test'); assert.equal((await has()).yt_public, false, 'si vuelve a ser de miembros sale de la web');
+      await pool.query(`DELETE FROM videos WHERE youtube_id = 'primeromiem'`);
+      globalThis.fetch = real; if (key === undefined) delete process.env.YOUTUBE_API_KEY; else process.env.YOUTUBE_API_KEY = key;
+    }
 
     // Medición: abrir, pulsar y baja; un destino cambiado no redirige
     const q = (u) => { const url = new globalThis.URL(u.replaceAll('&amp;', '&')); return Object.fromEntries(url.searchParams); };
