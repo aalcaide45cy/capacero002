@@ -66,7 +66,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const c = edit?.status === 'draft' ? edit : { subject: '', preheader: '', body: '', youtube_id: '', audience: 'all' };
     const auto = await autoCard(pool, ctx, ready);
     return `<h1>Newsletter</h1>${tabs(BACK)}${flashBox(ctx.query)}
-  ${ready ? '' : '<div class="flash err">Falta conectar el buzón: añade <code>SMTP_USER</code> y <code>SMTP_PASS</code> en Vercel y vuelve a desplegar. Mientras tanto puedes preparar borradores, y el formulario no aparece en la web.</div>'}
+  ${ready ? '' : '<div class="flash err">Falta conectar el buzón: añade <code>SMTP_USER</code> y <code>SMTP_PASS</code> en Cloudflare, como secretos del Worker. Mientras tanto puedes preparar borradores.</div>'}
   <div class="grid"><div class="card"><div class="mut">Pueden recibir emails</div><div class="big">${num(n.all)}</div></div><div class="card"><div class="mut">Esperan el curso</div><div class="big">${num(n.curso)}</div></div>
     <div class="card"><div class="mut">Remitente</div><div style="margin-top:8px;word-break:break-all">${ready ? esc(mailFrom().address) : '—'}</div></div></div>
   ${auto}
