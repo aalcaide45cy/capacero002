@@ -12,7 +12,7 @@ Cada herramienta tiene un modo que decide el administrador en `/admin/tools`: **
 - Migración `011_member_access.sql`: `access_tools`, `access_levels`, `access_level_tools`, `yt_members`, `access_guests`, `site_users`, `site_sessions`, `access_oauth`.
 
 ## Quién tiene acceso
-1. **Propietario**: cuenta de Google con el mismo email que el administrador de `/admin` (la primera cuenta que entra queda fijada por su identificador `sub`). Todas las herramientas; con `next=/admin` entra también al panel (la contraseña+TOTP sigue como vía de reserva).
+1. **Propietario**: cuenta de Google con el mismo email que el administrador de `/admin` (la primera cuenta que entra queda fijada por su identificador `sub`). Todas las herramientas; con `next=/admin` entra también al panel (la contraseña+TOTP sigue como vía de reserva). «He olvidado la contraseña» (`/admin/recuperar`) usa esta misma entrada y lleva a `/admin/password`, donde se elige otra confirmando un código TOTP; no depende del correo.
 2. **Invitado**: email de Google dado de alta en `/admin/members`, con herramientas elegidas y caducidad opcional.
 3. **Miembro**: canal con membresía activa en `yt_members`. Herramientas = las de «Cualquier miembro» + las de cada nivel al que accede (`/admin/tools`).
 Una herramienta desactivada no se concede a nadie; una en modo «Solo yo» solo la usa el propietario; una «Pública» no pide entrar. Los invitados y los niveles solo pueden recibir herramientas en modo «Miembros e invitados».

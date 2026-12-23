@@ -15,7 +15,7 @@
     "qpush:jsqr": "node scripts/qpush-bundle-jsqr.js",
     "qpush:ext": "node scripts/qpush-bundle-ext.js",
     "qpush:base": "node scripts/qpush-set-base.js",
-    "test:integration": "node --test --test-concurrency=1 tests/dieta.integration.test.js tests/newsletter.integration.test.js",
+    "test:integration": "node --test --test-concurrency=1 tests/dieta.integration.test.js tests/newsletter.integration.test.js tests/password.integration.test.js",
     "db:migrate": "node scripts/db/migrate.js",
     "db:import": "node scripts/db/import-videos.js"
   },

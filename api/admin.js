@@ -209,7 +209,56 @@ function loginForm(nonce, res, error) {
     <label>Contraseña</label><input name="password" type="password" required autocomplete="current-password">
     <label>Código de la app de autenticación (6 dígitos)</label><input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" required autocomplete="one-time-code">
     <p style="margin-top:20px"><button type="submit">Entrar</button></p></form>
-    ${googleConfigured() ? '<p class="sub" style="text-align:center;margin:18px 0 8px">o</p><a href="/api/auth/login?next=/admin" style="text-decoration:none"><button type="button" class="sec">Entrar con Google</button></a>' : ''}</div>`, { nonce, nav: false, status: error ? 401 : 200 });
+    ${googleConfigured() ? '<p class="sub" style="text-align:center;margin:18px 0 8px">o</p><a href="/api/auth/login?next=/admin" style="text-decoration:none"><button type="button" class="sec">Entrar con Google</button></a>' : ''}
+    ${googleConfigured() ? '<p style="text-align:center;margin:18px 0 0"><a href="/admin/recuperar">He olvidado la contraseña</a></p>' : ''}</div>`, { nonce, nav: false, status: error ? 401 : 200 });
+}
+
+// ---------- Recuperar y cambiar la contraseña ----------
+// La cuenta de Google del propietario ya abre el panel: tras entrar con ella se elige otra contraseña confirmando el código TOTP.
+function pageRecover(res, nonce) {
+  const body = googleConfigured()
+    ? `<p class="sub">Entra con tu cuenta de Google y elige una contraseña nueva. Ten a mano tu app de autenticación.</p>
+    <p style="margin:20px 0 0"><a href="/api/auth/login?next=/admin/password" style="text-decoration:none"><button type="button">Continuar con Google</button></a></p>`
+    : '<p class="sub">La recuperación no está disponible: falta configurar la entrada con Google.</p>';
+  return page(res, 'Recuperar contraseña', `<div class="card"><h1>Recuperar la contraseña</h1>${body}
+    <p style="text-align:center;margin:18px 0 0"><a href="/admin/login">Volver</a></p></div>`, { nonce, nav: false });
+}
+
+function passwordForm(res, nonce, session, error, status = 200) {
+  return page(res, 'Nueva contraseña', `<div class="card"><h1>Nueva contraseña</h1><p class="sub">Al guardarla se cierran las demás sesiones abiertas.</p>${error ? `<div class="flash err">${esc(error)}</div>` : ''}
+    <form method="post" action="/admin/password" autocomplete="off"><input type="hidden" name="csrf" value="${esc(session.csrf)}">
+    <input type="email" name="username" value="${esc(session.email)}" autocomplete="username" readonly hidden>
+    <label>Contraseña nueva (mínimo 12 caracteres)</label><input name="password" type="password" minlength="12" maxlength="200" required autocomplete="new-password">
+    <label>Repite la contraseña</label><input name="password2" type="password" minlength="12" maxlength="200" required autocomplete="new-password">
+    <label>Código de la app de autenticación (6 dígitos)</label><input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" required autocomplete="one-time-code">
+    <p style="margin-top:20px"><button type="submit">Guardar contraseña</button></p></form>
+    <p style="text-align:center;margin:18px 0 0"><a href="/admin">Ahora no</a></p></div>`, { nonce, nav: false, status });
+}
+
+/** Exige sesión abierta (con CSRF ya comprobado) y un código TOTP sin usar; no pide la contraseña anterior. */
+async function handlePassword(pool, req, res, nonce, ctx) {
+  const { session, body, ip } = ctx;
+  if (req.method === 'GET') return passwordForm(res, nonce, session);
+  // Contador propio: los intentos fallidos de quien ha olvidado la contraseña no deben impedirle recuperarla.
+  const key = `cambio:${session.email}`;
+  if (await tooManyAttempts(pool, '', key)) return passwordForm(res, nonce, session, 'Demasiados intentos. Espera 15 minutos.', 429);
+  const pw = String(body.password || '');
+  if (pw.length < 12 || pw.length > 200 || pw !== String(body.password2 || '')) {
+    return passwordForm(res, nonce, session, 'La contraseña debe tener al menos 12 caracteres y coincidir en los dos campos.', 400);
+  }
+  const { rows: [user] } = await pool.query('SELECT totp_secret_enc FROM admin_users WHERE id = $1', [session.adminId]);
+  const step = verifyTotp(decrypt(user.totp_secret_enc), body.code);
+  if (step === null || step <= Number(await getSetting(pool, 'admin_totp_last', 0))) {
+    await pool.query('INSERT INTO login_attempts (ip, email, success) VALUES ($1,$2,false)', [ip, key]);
+    await audit(pool, session, 'password_change_failed', {}, ip);
+    return passwordForm(res, nonce, session, 'Código incorrecto o ya usado. Espera al siguiente e inténtalo de nuevo.', 400);
+  }
+  await setSetting(pool, 'admin_totp_last', step);
+  await pool.query('UPDATE admin_users SET password_hash = $2 WHERE id = $1', [session.adminId, hashPassword(pw)]);
+  await pool.query('UPDATE admin_sessions SET revoked_at = now() WHERE admin_id = $1 AND id <> $2 AND revoked_at IS NULL', [session.adminId, session.id]);
+  await pool.query('UPDATE diet_sessions SET revoked_at = now() WHERE owner_id = $1 AND revoked_at IS NULL', [session.adminId]);
+  await audit(pool, session, 'password_changed', {}, ip);
+  return redirect(res, '/admin', 'm', 'Contraseña cambiada.');
 }
 
 async function handleLogin(pool, req, res, nonce) {
@@ -217,7 +266,7 @@ async function handleLogin(pool, req, res, nonce) {
   if (!sameOrigin(req)) return res.status(403).send('Origen no permitido');
   const ip = clientIp(req);
   const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 200);
-  if (await tooManyAttempts(pool, ip, email)) return page(res, 'Bloqueado', '<div class="card" style="max-width:420px;margin:40px auto"><h1>Demasiados intentos</h1><p>Espera 15 minutos antes de volver a intentarlo.</p></div>', { nonce, nav: false, status: 429 });
+  if (await tooManyAttempts(pool, ip, email)) return page(res, 'Bloqueado', `<div class="card" style="max-width:420px;margin:40px auto"><h1>Demasiados intentos</h1><p>Espera 15 minutos antes de volver a intentarlo.</p>${googleConfigured() ? '<p><a href="/admin/recuperar">He olvidado la contraseña</a></p>' : ''}</div>`, { nonce, nav: false, status: 429 });
 
   const { rows } = await pool.query('SELECT id, email, password_hash, totp_secret_enc FROM admin_users WHERE email = $1', [email]);
   const user = rows[0];
@@ -441,6 +490,7 @@ async function pageSettings(pool, ctx) {
       <p class="mut">Ahora mismo hay ${held} vídeo${held === 1 ? '' : 's'} retenido${held === 1 ? '' : 's'} (en la lista de Vídeos llevan la etiqueta «retenido»).</p>
       <p style="margin-top:14px"><button>Guardar retraso</button></p></form></div>
   <div class="card"><h2>Seguridad</h2><p class="mut">Sesión de ${esc(ctx.session.email)}. Las sesiones caducan a las ${SESSION_HOURS} horas.</p>
+    <p><a href="/admin/password">Cambiar la contraseña</a></p>
     <form method="post" action="/admin/logout-all"><input type="hidden" name="csrf" value="${csrf}"><button class="danger">Cerrar todas las sesiones</button></form></div>`;
 }
 
@@ -756,6 +806,8 @@ export default async function handler(req, res) {
     if (route === 'login') return await handleLogin(pool, req, res, nonce);
     if (route === 'setup') return await handleSetup(pool, req, res, nonce);
 
+    if (route === 'recuperar' && req.method === 'GET') return pageRecover(res, nonce);
+
     const session = await getSession(pool, req);
     if (!session) return route === '' && req.method === 'GET' ? loginForm(nonce, res) : redirect(res, '/admin/login');
     const ctx = { session, query: req.query, body: req.body || {}, ip: clientIp(req) };
@@ -779,6 +831,7 @@ export default async function handler(req, res) {
         await audit(pool, session, 'push_device_added', {}, ctx.ip);
         return res.status(200).json({ ok: true });
       }
+      if (route === 'password') return await handlePassword(pool, req, res, nonce, ctx);
       const action = POST_ACTIONS[route];
       if (!action) return res.status(404).send('No encontrado');
       const [to, kind, msg] = await action(pool, ctx);
@@ -796,6 +849,7 @@ export default async function handler(req, res) {
       return res.status(200).send(csv);
     }
 
+    if (route === 'password') return await handlePassword(pool, req, res, nonce, ctx);
     if (route === 'emails/export' && req.method === 'GET') return await NEWSLETTER.exportStats(pool, ctx, res);
     if (route === 'emails/preview' && req.method === 'GET') return await NEWSLETTER.preview(pool, req, res);
 
