@@ -282,7 +282,7 @@ const setupConfirmHtml = (svg, secret, state, hidden, error) => `<div class="car
 // ---------- Páginas ----------
 async function pageDashboard(pool, ctx) {
   const [v, s, n, r, d] = await Promise.all([
-    pool.query(`SELECT count(*) total, coalesce(sum(views),0) views, max(published_at) last,
+    pool.query(`SELECT count(*) total, coalesce(sum(views) FILTER (WHERE NOT hidden AND yt_public),0) views, max(published_at) last,
       count(*) FILTER (WHERE NOT hidden AND NOT is_short AND yt_public AND NOT delay_hold) visible,
       count(*) FILTER (WHERE hidden) hidden,
       count(*) FILTER (WHERE NOT hidden AND NOT yt_public) nonpublic,
@@ -326,7 +326,7 @@ async function pageVideos(pool, ctx) {
     <p class="mut">Se leen los datos del vídeo, se guarda en la base, se regenera la web y se programa el aviso.</p></div>
   <p class="mut">Los vídeos marcados «no público en YouTube» no salen en la web; vuelven solos si los haces públicos. Los «retenidos» salen al cumplirse el retraso de <a href="/admin/settings" style="color:var(--acc)">Ajustes</a>. Sin categoría, la web los pone en «Bambu Studio».</p>
   <div class="card scroll"><table><tr><th>Vídeo</th><th>Fecha</th><th>Vistas</th><th></th></tr>
-  ${rows.map(v => `<tr><td><a href="/video/${esc(v.slug)}" style="color:var(--acc)">${esc(v.title)}</a><div class="mut">${esc(v.category || 'sin categoría')}${v.hidden ? ' · <span class="bad">oculto</span>' : ''}${v.yt_public ? '' : ' · <span class="bad">no público en YouTube</span>'}${v.is_featured ? ' · ⭐ destacado' : ''}${v.is_scheduled ? ' · programado' : ''}${v.delay_hold ? ' · <span class="bad">retenido</span>' : ''}</div>
+  ${rows.map(v => `<tr><td style="min-width:240px"><a href="/video/${esc(v.slug)}" style="color:var(--acc)">${esc(v.title)}</a><div class="mut">${esc(v.category || 'sin categoría')}${v.hidden ? ' · <span class="bad">oculto</span>' : ''}${v.yt_public ? '' : ' · <span class="bad">no público en YouTube</span>'}${v.is_featured ? ' · ⭐ destacado' : ''}${v.is_scheduled ? ' · programado' : ''}${v.delay_hold ? ' · <span class="bad">retenido</span>' : ''}</div>
     <details style="margin-top:6px"><summary class="mut" style="cursor:pointer">Editar categoría y consejo</summary>
     <form method="post" action="/admin/videos/edit" style="max-width:420px"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}">
     <label>Categoría</label><select name="category"><option value="">(sin categoría)</option>${cats.map(c => `<option${c === v.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>

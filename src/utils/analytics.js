@@ -131,14 +131,8 @@ export const getGeoLocation = async () => {
         } catch (e) {}
     }
 
-    const defaultGeo = {
-        country: 'España',
-        countryCode: 'ES',
-        flag: '🇪🇸',
-        region: 'Madrid',
-        city: 'Madrid',
-        ip: '127.0.0.1'
-    };
+    // Si no se sabe la ubicación se deja vacía: nunca se inventa
+    const defaultGeo = { country: '', countryCode: '', flag: '', region: '', city: '', ip: '' };
 
     // La consulta envía la IP a un tercero (ipwho.is): solo con permiso
     if (!hasConsent()) return defaultGeo;
@@ -149,11 +143,11 @@ export const getGeoLocation = async () => {
         const data = await res.json();
         if (data && data.success !== false) {
             const geo = {
-                country: data.country || 'España',
-                countryCode: data.country_code || 'ES',
-                flag: data.flag?.emoji || getFlagEmoji(data.country_code || 'ES'),
-                region: data.region || data.city || 'Madrid',
-                city: data.city || 'Madrid',
+                country: data.country || '',
+                countryCode: data.country_code || '',
+                flag: data.flag?.emoji || (data.country_code ? getFlagEmoji(data.country_code) : ''),
+                region: data.region || data.city || '',
+                city: data.city || '',
                 ip: data.ip ? data.ip.replace(/\.\d+$/, '.xxx') : 'Anon'
             };
             sessionStorage.setItem('capa_cero_geo', JSON.stringify(geo));

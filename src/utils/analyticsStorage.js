@@ -800,9 +800,9 @@ export const syncSessionsFromServer = async () => {
             await saveSession({
                 sessionId: row.sessionId,
                 timestamp: row.timestamp || new Date().toISOString(),
-                country: row.country || 'España',
-                countryCode: row.countryCode || 'ES',
-                flag: row.flag || '🇪🇸',
+                country: row.country || 'Desconocido',
+                countryCode: row.countryCode || '',
+                flag: row.flag || '🌐',
                 region: row.region || '',
                 city: row.city || '',
                 device: row.device || 'Desktop',

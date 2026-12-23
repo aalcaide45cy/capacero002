@@ -397,7 +397,7 @@ export default function V4VideoGrid({
           </h2>
           <span className="text-xs sm:text-sm font-extrabold text-cyan-300 bg-cyan-950/80 border border-cyan-500/50 px-3.5 py-1 rounded-full whitespace-nowrap inline-flex items-center justify-center shrink-0 shadow-[0_0_15px_rgba(0,229,255,0.25)]">
             {activeSortFilter === 'courses'
-              ? (activeCourse ? `${activeCourse.videos.length} lecciones` : `${coursesList.length} cursos`)
+              ? (activeCourse ? `${activeCourse.videos.length} ${activeCourse.videos.length === 1 ? 'lección' : 'lecciones'}` : `${coursesList.length} cursos`)
               : activeSortFilter === 'makerworld'
               ? `${getInitialMakerWorldModels().length} modelos`
               : `${filteredVideos.length} ${filteredVideos.length === 1 ? 'vídeo' : 'vídeos'}`}
@@ -632,7 +632,7 @@ export default function V4VideoGrid({
                     </h3>
                     
                     <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                      Sigue el temario ordenado paso a paso con las <strong className="text-cyan-300">{activeCourse.videos.length} lecciones prácticas</strong> diseñadas para aprender desde cero y sin rodeos.
+                      Sigue el temario ordenado paso a paso con las <strong className="text-cyan-300">{activeCourse.videos.length} {activeCourse.videos.length === 1 ? 'lección práctica' : 'lecciones prácticas'}</strong> diseñadas para aprender desde cero y sin rodeos.
                     </p>
 
                     {/* Barra de progreso visual si ha comenzado */}
@@ -887,7 +887,7 @@ export default function V4VideoGrid({
                             {course.title}
                           </h3>
                           <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed mb-4">
-                            Aprende paso a paso con {course.videos.length} lecciones ordenadas y prácticas diseñadas para dominar {course.name}.
+                            Aprende paso a paso con {course.videos.length} {course.videos.length === 1 ? 'lección práctica diseñada' : 'lecciones ordenadas y prácticas diseñadas'} para dominar {course.name}.
                           </p>
 
                           {/* Mini barra de progreso si tiene lecciones vistas */}
