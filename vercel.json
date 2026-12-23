@@ -1,4 +1,8 @@
 {
+    "functions": {
+        "api/admin.js": { "maxDuration": 60 },
+        "api/cron-sync.js": { "maxDuration": 60 }
+    },
     "redirects": [
         {
             "source": "/politica-privacidad/",
@@ -437,6 +441,10 @@
         {
             "source": "/api/auth/:path*",
             "destination": "/api/admin?p=auth/:path*"
+        },
+        {
+            "source": "/newsletter/:path*",
+            "destination": "/api/admin?p=newsletter/:path*"
         },
         {
             "source": "/api/dieta/:path*",

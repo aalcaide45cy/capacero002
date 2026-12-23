@@ -17,6 +17,8 @@ import { accessHandler } from './_lib/access/handler.js';
 import { makeAccessAdmin, MEMBERS_JS } from './_lib/access/adminUi.js';
 import { googleConfigured } from './_lib/access/google.js';
 import { checkTool, loadAccessContext } from './_lib/access/core.js';
+import { mailConfigured } from './_lib/mail.js';
+import { makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
 
 const COOKIE = '__Host-cc_admin';
 const SESSION_HOURS = 12;
@@ -32,6 +34,7 @@ const ICONS = {
   models: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
   subscribers: '<path d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20"/><circle cx="10" cy="8" r="3.5"/><path d="M20 20v-1.5a3.5 3.5 0 0 0-2.5-3.3M15.5 4.7a3.5 3.5 0 0 1 0 6.6"/>',
   collaborations: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 8 8 5 8-5"/>',
+  emails: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
   notifications: '<path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -112,7 +115,7 @@ const EYE_JS = `(function(){var open='<svg class="ic" viewBox="0 0 24 24" fill="
 document.querySelectorAll('input[type=password]').forEach(function(i){var w=document.createElement('div');w.className='pw';i.parentNode.insertBefore(w,i);w.appendChild(i);var b=document.createElement('button');b.type='button';b.className='eye';b.setAttribute('aria-label','Mostrar contraseña');b.innerHTML=open;b.onclick=function(){var s=i.type==='password';i.type=s?'text':'password';b.innerHTML=s?shut:open;b.setAttribute('aria-label',s?'Ocultar contraseña':'Mostrar contraseña');};w.appendChild(b);});})();`;
 
 const SYNC_INTERVALS = [[30, 'Cada 30 minutos'], [60, 'Cada hora'], [180, 'Cada 3 horas'], [360, 'Cada 6 horas'], [720, 'Cada 12 horas'], [1440, 'Una vez al día']];
-const NAV_LINKS = [['', 'Inicio'], ['videos', 'Vídeos'], ['models', 'Modelos'], ['subscribers', 'Suscriptores'], ['collaborations', 'Colaboraciones'], ['notifications', 'Notificaciones'], ['stats', 'Estadísticas'], ['members', 'Miembros'], ['tools', 'Herramientas'], ['settings', 'Ajustes'], ['audit', 'Auditoría']];
+const NAV_LINKS = [['', 'Inicio'], ['videos', 'Vídeos'], ['models', 'Modelos'], ['subscribers', 'Suscriptores'], ['emails', 'Newsletter'], ['collaborations', 'Colaboraciones'], ['notifications', 'Notificaciones'], ['stats', 'Estadísticas'], ['members', 'Miembros'], ['tools', 'Herramientas'], ['settings', 'Ajustes'], ['audit', 'Auditoría']];
 
 const themeBtn = `<button type="button" class="theme" data-theme-toggle aria-label="Cambiar tema"><span class="moon">${icon('moon')}</span><span class="sun">${icon('sun')}</span><span>Tema claro/oscuro</span></button>`;
 const THEME_HEAD = `try{var t=localStorage.getItem('cc_theme');if(!t&&matchMedia('(prefers-color-scheme: light)').matches)t='light';if(t)document.documentElement.dataset.theme=t}catch(e){}`;
@@ -296,6 +299,7 @@ async function pageDashboard(pool, ctx) {
   const checks = [
     ['Despliegue automático (Deploy Hook)', process.env.VERCEL_DEPLOY_HOOK_URL],
     ['Notificaciones push (claves VAPID)', process.env.VAPID_PRIVATE_KEY && process.env.VAPID_PUBLIC_KEY],
+    ['Envío de emails (SMTP_USER y SMTP_PASS)', mailConfigured()],
     ['Clave de la API de YouTube (estadísticas en vivo)', process.env.YOUTUBE_API_KEY]
   ];
   return `<h1>Inicio</h1>${flashBox(ctx.query)}
@@ -466,7 +470,7 @@ async function pageSubscribers(pool, ctx) {
   <div class="card"><h2>Añadir suscriptor</h2><form method="post" action="/admin/subscribers/add"><input type="hidden" name="csrf" value="${csrf}">
     <div class="row"><div><label>Email</label><input name="email" type="email" required></div><div><label>Nombre</label><input name="first_name" maxlength="80"></div><div><label>Origen</label><input name="source" value="manual" maxlength="60"></div></div>
     <div class="chk"><input type="checkbox" name="consent" id="c"><label for="c" style="margin:0;color:inherit">Ha dado su consentimiento para recibir emails</label></div><button>Añadir</button></form>
-    <p class="mut" style="margin-top:12px"><a style="color:var(--acc)" href="/admin/subscribers/export">Descargar CSV</a> (solo activos con consentimiento, para MailerLite u otro servicio).</p></div>
+    <p class="mut" style="margin-top:12px"><a style="color:var(--acc)" href="/admin/subscribers/export">Descargar CSV</a> (solo activos con consentimiento).</p></div>
   <div class="card scroll"><form method="get" action="/admin/subscribers" style="margin-bottom:10px"><input name="q" placeholder="Buscar por email o nombre" value="${esc(q)}"></form>
   <table><tr><th>Email</th><th>Nombre</th><th>País</th><th>Origen</th><th>Estado</th><th></th></tr>
   ${list.rows.map(r => `<tr><td>${esc(r.email)}</td><td>${esc([r.first_name, r.last_name].filter(Boolean).join(' '))}</td><td>${esc(r.country || '')}</td><td class="mut">${esc(r.source)}<div>${esc(r.consent_note || '')}</div></td>
@@ -523,9 +527,11 @@ async function addVideo(pool, ctx) {
 }
 
 const ACCESS = makeAccessAdmin({ esc, fmtDate, num, flashBox, audit });
+const NEWSLETTER = makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit });
 
 const POST_ACTIONS = {
   ...ACCESS.actions,
+  ...NEWSLETTER.actions,
   async 'collaborations/status'(pool, ctx) {
     const back = `/admin/collaborations?s=${['new', 'read', 'archived'].includes(ctx.body.s) ? ctx.body.s : 'new'}`;
     const id = parseInt(ctx.body.id, 10);
@@ -706,6 +712,11 @@ export default async function handler(req, res) {
     const pool = getPool();
     return accessHandler(req, res, qroute, { pool, getAdminSession: () => getSession(pool, req), startAdminSession: startSession, startDietSession, audit });
   }
+  // Newsletter: alta, confirmación y baja (públicas, sin sesión).
+  if (qroute.startsWith('newsletter/')) {
+    const { newsletterHandler } = await import('./_lib/newsletter/handler.js');
+    return newsletterHandler(req, res, qroute, { pool: getPool() });
+  }
   const nonce = crypto.randomBytes(16).toString('base64');
   res.setHeader('Cache-Control', 'no-store, private');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
@@ -772,7 +783,9 @@ export default async function handler(req, res) {
       return res.status(200).send(csv);
     }
 
-    const views = { ...ACCESS.views, '': pageDashboard, videos: pageVideos, models: pageModels, subscribers: pageSubscribers, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
+    if (route === 'emails/preview' && req.method === 'GET') return await NEWSLETTER.preview(pool, req, res);
+
+    const views = { ...ACCESS.views, ...NEWSLETTER.views, '': pageDashboard, videos: pageVideos, models: pageModels, subscribers: pageSubscribers, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     if (!(route in views)) return page(res, 'No encontrado', '<h1>No encontrado</h1>', { nonce, session, status: 404, route });
     const body = await views[route](pool, ctx);
     const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : '';

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Youtube, Mail } from 'lucide-react';
 import { trackSubscribe, trackSocialClick } from '../../utils/analytics';
+import NewsletterForm from './NewsletterForm';
 import { openCookieSettings } from '../../utils/cookieConsent';
 
 const SOCIAL_LINKS = [
@@ -15,6 +16,7 @@ export default function V4Footer({ onOpenCollaboration }) {
 
   return (
     <footer className="border-t border-zinc-900 bg-zinc-950 py-12 px-4 sm:px-6 lg:px-8 text-center text-left">
+      {__NEWSLETTER__ && <NewsletterForm />}
       <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
         
         {/* Brand */}

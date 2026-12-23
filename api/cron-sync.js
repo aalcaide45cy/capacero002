@@ -5,6 +5,8 @@ import { timingSafeCompare } from './_lib/auth.js';
 import { runSync } from './_lib/sync.js';
 import { releaseDueVideos } from './_lib/delay.js';
 import { processDueNotifications } from './_lib/push.js';
+import { processCampaigns } from './_lib/newsletter/campaigns.js';
+import { purgeRequests } from './_lib/newsletter/handler.js';
 import { syncMembersIfDue } from './_lib/access/members.js';
 
 export default async function handler(req, res) {
@@ -19,6 +21,9 @@ export default async function handler(req, res) {
     const pool = getPool();
     // Miembros del canal: una vez al día (o en cuanto la última vez falló). Si hay fallo no se quita ningún acceso.
     const members = await syncMembersIfDue(pool, 20).catch(err => { console.error('members sync error:', err); return { error: 'fallo' }; });
+    // Newsletter: continúa los envíos que quedaron a medias y borra las altas sin confirmar.
+    const emails = await processCampaigns(pool, 15000).catch(err => { console.error('newsletter error:', err); return null; });
+    await purgeRequests(pool).catch(err => console.error('newsletter purge error:', err));
     const { rows: cfg } = await pool.query(`SELECT value FROM settings WHERE key = 'sync_interval_minutes'`);
     const interval = Math.max(10, Number(cfg[0]?.value) || 360);
     const { rows: last } = await pool.query(`SELECT extract(epoch FROM now() - max(started_at)) / 60 AS ago FROM sync_runs WHERE status = 'ok'`);
@@ -26,11 +31,11 @@ export default async function handler(req, res) {
       // Aunque no toque buscar, cada hora se liberan los vídeos retenidos cuyo plazo ya venció.
       const released = await releaseDueVideos(pool).catch(err => { console.error('release error:', err); return null; });
       const notifications = await processDueNotifications(pool).catch(err => { console.error('push error:', err); return null; });
-      return res.status(200).json({ ok: true, skipped: 'intervalo', intervalMinutes: interval, released, notifications, members });
+      return res.status(200).json({ ok: true, skipped: 'intervalo', intervalMinutes: interval, released, notifications, members, emails });
     }
     const result = await runSync(pool, 'cron');
     const notifications = await processDueNotifications(pool).catch(err => { console.error('push error:', err); return null; });
-    return res.status(200).json({ ok: true, ...result, notifications, members });
+    return res.status(200).json({ ok: true, ...result, notifications, members, emails });
   } catch (err) {
     console.error('cron-sync error:', err);
     return res.status(500).json({ ok: false, error: 'sync_failed' });

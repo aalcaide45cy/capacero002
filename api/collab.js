@@ -2,6 +2,8 @@
 import crypto from 'crypto';
 import { getPool } from './_lib/db.js';
 import { notifyAdmins } from './_lib/push.js';
+import { mailConfigured, sendMail } from './_lib/mail.js';
+import { esc, oneLine } from './_lib/newsletter/core.js';
 
 const ORIGINS = /^https:\/\/((www\.)?capacero3d\.com|capacero002b[a-z0-9-]*\.vercel\.app)$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -36,8 +38,13 @@ export default async function handler(req, res) {
       `INSERT INTO collaborations (name, email, kind, message, ip_hash, user_agent) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
       [name, email, kind || 'Otro', message, ipHash, String(req.headers['user-agent'] || '').slice(0, 300)]);
 
-    // Puente temporal: el Apps Script antiguo sigue mandando el email a colaboraciones@ hasta conectar un servicio de correo.
-    if (process.env.COLLAB_LEGACY_WEBHOOK) {
+    // Copia por email a colaboraciones@. Si el buzón no está configurado o falla, se usa el Apps Script antiguo.
+    const mailed = mailConfigured() && await sendMail({
+      to: process.env.COLLAB_TO || 'colaboraciones@capacero3d.com', replyTo: email, subject: oneLine(`Colaboración: ${kind || 'Otro'} · ${name}`, 150),
+      text: `${name} <${email}>\nTipo: ${kind || 'Otro'}\n\n${message}`,
+      html: `<p><b>${esc(name)}</b> &lt;${esc(email)}&gt;<br>Tipo: ${esc(kind || 'Otro')}</p><p style="white-space:pre-wrap">${esc(message)}</p>`
+    }).then(() => true).catch(err => { console.error('collab mail error:', err.message); return false; });
+    if (!mailed && process.env.COLLAB_LEGACY_WEBHOOK) {
       await fetch(process.env.COLLAB_LEGACY_WEBHOOK, {
         method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ nombre: name, email, tipo: kind, mensaje: message }), signal: AbortSignal.timeout(6000)

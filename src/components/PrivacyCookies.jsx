@@ -43,8 +43,13 @@ export default function PrivacyCookies() {
                     <p className="text-gray-400 mt-4"><strong>Conservación y revocación:</strong> guardamos tu correo, nombre, identificador de canal y nivel de membresía mientras seas miembro o tengas acceso, y los eliminamos si lo solicitas. Puedes revocar el acceso de Capa Cero a tu cuenta en cualquier momento desde <a className="underline" href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">myaccount.google.com/permissions</a>. Cuando dejas de ser miembro, se retira tu acceso a las herramientas.</p>
                 </section>
 
+                <section id="newsletter">
+                    <h2 className="text-2xl font-bold text-white mb-4 border-b border-zinc-800 pb-2">5. Newsletter</h2>
+                    <p className="text-gray-400">Si te suscribes, guardamos tu correo, tu nombre si lo indicas y si quieres que te avisemos del curso. Los usamos solo para enviarte novedades de Capa Cero 3D, y la base legal es tu consentimiento, que confirmas desde un email. Los envíos salen de nuestro propio buzón, alojado en IONOS, y no miden si abres los mensajes ni qué enlaces pulsas. Puedes darte de baja con el enlace que incluye cada email. Las altas sin confirmar se borran a los 30 días.</p>
+                </section>
+
                 <section>
-                    <h2 className="text-2xl font-bold text-white mb-4 border-b border-zinc-800 pb-2">5. Conservación y Derechos del Usuario</h2>
+                    <h2 className="text-2xl font-bold text-white mb-4 border-b border-zinc-800 pb-2">6. Conservación y Derechos del Usuario</h2>
                     <p className="text-gray-400">Puedes ejercer tus derechos de Acceso, Rectificación, Cancelación y Oposición en cualquier instante. Cualquier e-mail que recibas por nuestra parte incluirá en su parte inferior un botón directo para darte de baja permanentemente del servicio. Jamás cederemos ni alquilaremos tu información a terceros.</p>
                 </section>
             </div>
