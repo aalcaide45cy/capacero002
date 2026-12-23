@@ -33,7 +33,7 @@ En el Worker, como secretos, las mismas de la tabla del README. Cambian o se añ
 - `STAGING_ORIGIN`: solo durante las pruebas, la dirección `https://capacero3d.<cuenta>.workers.dev`. Se quita al terminar.
 - `ADMIN_ENC_KEY` tiene que ser la misma que en Vercel. Con otra dejan de valer el código de acceso al panel y los enlaces de baja de los emails.
 
-En la compilación hacen falta `DATABASE_URL`, `YOUTUBE_API_KEY`, `SMTP_USER` y `SMTP_PASS`. `DATABASE_URL_MIGRATIONS` se añade el día del cambio, para que las dos plataformas no apliquen migraciones a la vez.
+En la compilación hacen falta `DATABASE_URL`, `DATABASE_URL_MIGRATIONS`, `YOUTUBE_API_KEY`, `SMTP_USER` y `SMTP_PASS`. `SKIP_MIGRATIONS=1` evita que las dos plataformas apliquen migraciones a la vez: se quita el día del cambio.
 
 ## Cambio de dominio
 
