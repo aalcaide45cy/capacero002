@@ -67,3 +67,13 @@ test('importar contactos pegados desde Excel', () => {
   assert.deepEqual(parseContacts(tab, { cleanEmail, firstName }), { contacts: [{ email: 'ana@x.es', name: 'Ana', country: 'España' }], bad: ['luis@gmail.con'] });
   assert.deepEqual(parseContacts('2026-03-25\tPepe\tpepe@x.es', { cleanEmail, firstName }).contacts, [{ email: 'pepe@x.es', name: 'Pepe', country: null }]);
 });
+
+test('ilustración arriba y recuadro de miembros solo cuando el email no trata ya de eso', () => {
+  const c = { subject: 'S', preheader: '', body: 'Hola', image: '/email/x.jpg' };
+  const m = campaignEmail(c, null, 'https://x.es/baja', { members: true });
+  assert.match(m.html, /<img src="https:\/\/www\.capacero3d\.com\/email\/x\.jpg"/);
+  assert.match(m.html, />Hazte miembro</); assert.match(m.text, /Hazte miembro: https/);
+  const own = campaignEmail({ ...c, image: null, body: '[[Ver]](https://www.youtube.com/watch?v=skuAHe8m0oQ)' }, null, 'https://x.es/baja', { members: true });
+  assert.doesNotMatch(own.html, />Hazte miembro</); assert.doesNotMatch(own.html, /\/email\//);
+  assert.doesNotMatch(campaignEmail(c, null, 'https://x.es/baja').html, />Hazte miembro</);
+});

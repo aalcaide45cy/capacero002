@@ -104,8 +104,8 @@ export async function runAuto(pool, now = new Date()) {
     const fill = (s) => isVideo ? fillVideo(s, f) : s;
     // Los índices únicos impiden que dos ejecuciones a la vez creen el mismo email.
     ({ rows: [c] } = await pool.query(
-      `INSERT INTO email_campaigns (subject, preheader, body, youtube_id, audience, kind, template_id, auto_day, extra_videos) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING id`,
-      [oneLine(fill(pick.t.subject), 150), fill(pick.t.preheader), withExtras(fill(pick.t.body), extras), pick.youtubeId, pick.t.audience, pick.t.kind, pick.t.id, today.day, extras.map(v => v.youtube_id)]));
+      `INSERT INTO email_campaigns (subject, preheader, body, youtube_id, audience, kind, template_id, auto_day, extra_videos, image) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id`,
+      [oneLine(fill(pick.t.subject), 150), fill(pick.t.preheader), withExtras(fill(pick.t.body), extras), pick.youtubeId, pick.t.audience, pick.t.kind, pick.t.id, today.day, extras.map(v => v.youtube_id), pick.t.image]));
     if (!c) return { skipped: 'ya hay uno hoy' };
   }
   const total = await startCampaign(pool, c.id);

@@ -24,5 +24,6 @@
 
 ## Membresía y vídeos «primero para miembros»
 
-- El vídeo que explica la membresía está en `MEMBERS_VIDEO` (`core.js`). Dos plantillas tratan de él y los demás emails automáticos llevan una línea final, que se quita en Envíos.
+- El vídeo que explica la membresía está en `MEMBERS_VIDEO` (`core.js`). Dos plantillas tratan de él y los demás emails automáticos llevan un recuadro final «Hazte miembro», que se quita en Envíos.
+- Las plantillas sin vídeo llevan una ilustración propia (`image`, ruta de `public/email/`), que se copia al email al crearlo. No borres ni cambies de nombre esos archivos: los emails ya enviados los siguen cargando.
 - Los vídeos que solo ven los miembros (lista `UUMO…` de YouTube) no entran en la web ni en los emails. Se recuerdan en `settings.members_only_ids`; cuando pasan a público entran como nuevos, con esa fecha.
