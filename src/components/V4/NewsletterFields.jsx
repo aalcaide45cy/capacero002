@@ -88,7 +88,7 @@ export default function NewsletterFields({ source, button = 'Apúntame', compact
       </div>
       <label className="flex items-start gap-2.5 text-sm text-zinc-300 cursor-pointer">
         <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 w-4 h-4 shrink-0 accent-cyan-500" />
-        <span>{CONSENT_COPY.split('política')[0]}<a href="/politica-privacidad#newsletter" className="underline hover:text-cyan-300">política de privacidad</a>.</span>
+        <span>{CONSENT_COPY.split('política')[0]}<a href="/politica-privacidad#newsletter" className="underline hover:text-cyan-300">política de privacidad</a></span>
       </label>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="flex items-center gap-2 text-sm text-zinc-300">
