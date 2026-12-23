@@ -5,7 +5,12 @@
  * sin impacto en el rendimiento ni en los Core Web Vitals.
  */
 
-import { saveSession, saveEvent } from './analyticsStorage';
+import { saveSession as storeSession, saveEvent as storeEvent } from './analyticsStorage';
+import { hasConsent, onConsentChange } from './cookieConsent';
+
+// Sin permiso de cookies no se guarda ni se envía nada de la sesión del visitante
+const saveSession = async (session) => (hasConsent() ? storeSession(session) : undefined);
+const saveEvent = async (event) => (hasConsent() ? storeEvent(event) : undefined);
 
 
 // Identificadores únicos y persistentes
@@ -19,6 +24,7 @@ export const getUserId = () => {
 };
 
 export const getSessionId = () => {
+    if (!hasConsent()) return null;
     let sid = sessionStorage.getItem('capa_cero_sid');
     if (!sid) {
         sid = 'ses_' + Math.random().toString(36).substring(2, 9) + '_' + Date.now().toString(36);
@@ -125,14 +131,11 @@ export const getGeoLocation = async () => {
         } catch (e) {}
     }
 
-    const defaultGeo = {
-        country: 'España',
-        countryCode: 'ES',
-        flag: '🇪🇸',
-        region: 'Madrid',
-        city: 'Madrid',
-        ip: '127.0.0.1'
-    };
+    // Si no se sabe la ubicación se deja vacía: nunca se inventa
+    const defaultGeo = { country: '', countryCode: '', flag: '', region: '', city: '', ip: '' };
+
+    // La consulta envía la IP a un tercero (ipwho.is): solo con permiso
+    if (!hasConsent()) return defaultGeo;
 
     try {
         // Proveedor GeoIP gratuito y sin API key (ipwho.is)
@@ -140,11 +143,11 @@ export const getGeoLocation = async () => {
         const data = await res.json();
         if (data && data.success !== false) {
             const geo = {
-                country: data.country || 'España',
-                countryCode: data.country_code || 'ES',
-                flag: data.flag?.emoji || getFlagEmoji(data.country_code || 'ES'),
-                region: data.region || data.city || 'Madrid',
-                city: data.city || 'Madrid',
+                country: data.country || '',
+                countryCode: data.country_code || '',
+                flag: data.flag?.emoji || (data.country_code ? getFlagEmoji(data.country_code) : ''),
+                region: data.region || data.city || '',
+                city: data.city || '',
                 ip: data.ip ? data.ip.replace(/\.\d+$/, '.xxx') : 'Anon'
             };
             sessionStorage.setItem('capa_cero_geo', JSON.stringify(geo));
@@ -179,6 +182,7 @@ let sessionDoctorConsults = [];
 
 // Envío del detalle de la sesión a Neon (/api/track), sin bloquear: sendBeacon o fetch keepalive
 export const sendSessionToServer = (extraData = {}) => {
+    if (!hasConsent()) return;
     try {
         const targetUrl = '/api/track';
 
@@ -229,9 +233,46 @@ const persistCurrentSession = () => {
     saveSession(currentSession);
 };
 
+// Recuento anónimo para quien no ha aceptado: solo la página de entrada y la web de procedencia.
+// No guarda nada en el dispositivo; el identificador es nuevo en cada envío y no permite reconocer a nadie.
+let anonymousVisitSent = false;
+const sendAnonymousVisit = () => {
+    if (anonymousVisitSent) return;
+    anonymousVisitSent = true;
+    let from = '';
+    try { from = new URL(document.referrer).hostname; } catch (e) {}
+    if (from === location.hostname) return; // viene de otra página de la web: ya se contó al entrar
+    fetch('/api/track', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visitorId: `usr_anon${Math.random().toString(36).slice(2, 12)}`, path: location.pathname, referrer: from })
+    }).catch(() => {});
+};
+
 // Inicializar la sesión del visitante
+let waitingForConsent = false;
 export const initAnalyticsSession = async () => {
     if (currentSession) return currentSession;
+
+    if (!hasConsent()) {
+        sendAnonymousVisit();
+        if (!waitingForConsent) {
+            waitingForConsent = true;
+            const stop = onConsentChange((accepted) => {
+                if (!accepted) return;
+                stop();
+                waitingForConsent = false;
+                // Lo que hizo antes de aceptar no se envía
+                sessionClickedCards = [];
+                sessionDownloadedItems = [];
+                sessionSearchTerms = [];
+                sessionDoctorConsults = [];
+                initAnalyticsSession();
+            });
+        }
+        return null;
+    }
 
     const sessionId = getSessionId();
     const userId = getUserId();
@@ -287,7 +328,7 @@ export const initAnalyticsSession = async () => {
     try {
         if (!sessionStorage.getItem('capa_cero_visit_sent')) {
             sessionStorage.setItem('capa_cero_visit_sent', '1');
-            fetch('/api/track', {
+            if (!anonymousVisitSent) fetch('/api/track', {
                 method: 'POST',
                 keepalive: true,
                 headers: { 'Content-Type': 'application/json' },

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { trackVideoStart, trackVideoProgress, trackVideoComplete } from '../../utils/analytics';
 import { saveCourseProgress, saveVideoPlaybackTime } from '../../utils/courseProgress';
+import { hasConsent, onConsentChange } from '../../utils/cookieConsent';
 import { extractCourseKey } from '../../utils/recommendVideo';
 
 const PLAYING = 1;
@@ -31,7 +32,10 @@ function loadYouTubeApi() {
   return apiPromise;
 }
 
-function buildEmbedUrl(youtubeId, startSecond) {
+// Sin permiso de cookies se usa el modo de privacidad mejorada de YouTube (anuncios sin personalizar)
+const getEmbedHost = () => (hasConsent() ? 'www.youtube.com' : 'www.youtube-nocookie.com');
+
+function buildEmbedUrl(host, youtubeId, startSecond) {
   const params = new URLSearchParams({
     enablejsapi: '1',
     playsinline: '1',
@@ -39,7 +43,7 @@ function buildEmbedUrl(youtubeId, startSecond) {
     origin: window.location.origin
   });
   if (startSecond > 0) params.set('start', String(startSecond));
-  return `https://www.youtube.com/embed/${youtubeId}?${params}`;
+  return `https://${host}/embed/${youtubeId}?${params}`;
 }
 
 /**
@@ -57,12 +61,18 @@ export function useLessonPlayer(video, startSecond = 0) {
   const currentRef = useRef(startSecond);
   const flushRef = useRef(() => {});
 
+  const [embedHost, setEmbedHost] = useState(getEmbedHost);
   const [hasStarted, setHasStarted] = useState(false);
   const [hasEnded, setHasEnded] = useState(false);
   const [liveSeconds, setLiveSeconds] = useState(startSecond);
   const [duration, setDuration] = useState(null);
 
   const youtubeId = video?.youtubeId;
+
+  // Si cambia el permiso, el reproductor se recarga, salvo que el vídeo ya esté en marcha
+  useEffect(() => onConsentChange(() => {
+    if (!startedRef.current) setEmbedHost(getEmbedHost());
+  }), []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -135,7 +145,7 @@ export function useLessonPlayer(video, startSecond = 0) {
     };
 
     const iframe = document.createElement('iframe');
-    iframe.src = buildEmbedUrl(youtubeId, startSecond);
+    iframe.src = buildEmbedUrl(embedHost, youtubeId, startSecond);
     iframe.title = lesson.title || 'Vídeo de YouTube';
     iframe.className = 'w-full h-full border-0';
     iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
@@ -146,6 +156,7 @@ export function useLessonPlayer(video, startSecond = 0) {
     loadYouTubeApi().then((YT) => {
       if (!isMounted) return;
       player = new YT.Player(iframe, {
+        host: `https://${embedHost}`,
         events: {
           onReady: () => {
             if (!isMounted) return;
@@ -193,7 +204,7 @@ export function useLessonPlayer(video, startSecond = 0) {
       try { player?.destroy?.(); } catch { /* el reproductor ya no existe */ }
       container.replaceChildren();
     };
-  }, [youtubeId, startSecond]);
+  }, [youtubeId, startSecond, embedHost]);
 
   /**
    * Salta a un segundo. Si el visitante aún no ha pulsado el play, solo deja el vídeo preparado en ese punto.
@@ -210,9 +221,9 @@ export function useLessonPlayer(video, startSecond = 0) {
       player.cueVideoById({ videoId: youtubeId, startSeconds: target });
     } else {
       const iframe = containerRef.current?.querySelector('iframe');
-      if (iframe) iframe.src = buildEmbedUrl(youtubeId, target);
+      if (iframe) iframe.src = buildEmbedUrl(embedHost, youtubeId, target);
     }
-  }, [youtubeId]);
+  }, [youtubeId, embedHost]);
 
   const saveNow = useCallback(() => flushRef.current(), []);
 

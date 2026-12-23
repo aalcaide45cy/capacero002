@@ -1,4 +1,5 @@
 import React from 'react';
+import { openCookieSettings } from '../utils/cookieConsent';
 
 export default function PrivacyCookies() {
     return (
@@ -21,9 +22,17 @@ export default function PrivacyCookies() {
                     </ul>
                 </section>
 
-                <section>
+                <section id="cookies">
                     <h2 className="text-2xl font-bold text-white mb-4 border-b border-zinc-800 pb-2">3. Política de Cookies</h2>
-                    <p className="text-gray-400">Capa Cero utiliza un sistema mínimo e indispensable de cookies. Las empleamos exclusivamente para el <strong>funcionamiento técnico y memorización</strong> (por ejemplo, para recordar que ya has ocultado el banner legal) y para métricas de tráfico totalmente anónimas. No perfilamos a nuestros usuarios ni vendemos datos de navegación a terceros.</p>
+                    <p className="text-gray-400"><strong>Siempre activas:</strong> guardamos en tu dispositivo lo necesario para que la web funcione: tu decisión sobre las cookies, el minuto por el que vas en cada vídeo, tus apuntes y la sesión si entras con tu cuenta. También contamos las visitas de forma anónima, sin guardar nada en tu dispositivo ni poder reconocerte.</p>
+                    <p className="text-gray-400 mt-4"><strong>Solo si las aceptas:</strong></p>
+                    <ul className="list-disc pl-6 mt-4 space-y-3 text-gray-400">
+                        <li><strong>Google Analytics</strong> (Google): mide las visitas y el uso de la web con cookies como <code>_ga</code>.</li>
+                        <li><strong>Estadísticas propias</strong>: un identificador de visitante, el tipo de dispositivo, la procedencia, las páginas y los vídeos que abres, y tu país y ciudad aproximados. Para obtener la ubicación se consulta tu dirección IP en el servicio ipwho.is.</li>
+                        <li><strong>YouTube</strong> (Google): el reproductor puede usar cookies para medir las reproducciones y personalizar los anuncios. Si las rechazas, los vídeos se cargan en el modo de privacidad mejorada de YouTube, con anuncios sin personalizar.</li>
+                    </ul>
+                    <p className="text-gray-400 mt-4">Google explica cómo trata estos datos en <a className="underline" href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">policies.google.com/privacy</a>. Rechazarlas no limita el uso de la web y puedes cambiar de opinión cuando quieras.</p>
+                    <button type="button" onClick={openCookieSettings} className="mt-5 px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-base font-bold rounded-lg transition-colors cursor-pointer">Configurar cookies</button>
                 </section>
                 
                 <section id="google-youtube">

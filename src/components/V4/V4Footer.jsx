@@ -1,6 +1,7 @@
 import React from 'react';
 import { Youtube, Mail } from 'lucide-react';
 import { trackSubscribe, trackSocialClick } from '../../utils/analytics';
+import { openCookieSettings } from '../../utils/cookieConsent';
 
 const SOCIAL_LINKS = [
   { label: 'YouTube', href: 'https://youtube.com/@capacero0' },
@@ -60,6 +61,9 @@ export default function V4Footer({ onOpenCollaboration }) {
           <a href="/politica-privacidad" className="hover:text-cyan-300 transition-colors">
             Privacidad y Cookies
           </a>
+          <button type="button" onClick={openCookieSettings} className="hover:text-cyan-300 transition-colors cursor-pointer">
+            Configurar cookies
+          </button>
         </div>
 
         {/* Copyright */}

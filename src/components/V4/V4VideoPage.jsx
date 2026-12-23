@@ -4,7 +4,7 @@ import {
   ChevronRight, BookOpen, Calendar, AlertCircle, Youtube
 } from 'lucide-react';
 import { getInitialV4Videos, loadV4Videos } from '../../utils/loadV4Videos';
-import { trackSocialClick } from '../../utils/analytics';
+import { initAnalyticsSession, trackSocialClick } from '../../utils/analytics';
 import { getVideoPlaybackTime } from '../../utils/courseProgress';
 import { extractCourseKey, getNextVideo, getYouTubeWatchUrl } from '../../utils/recommendVideo';
 import { useLessonPlayer } from './useLessonPlayer';
@@ -38,6 +38,9 @@ export default function V4VideoPage() {
   const pathSlug = typeof window !== 'undefined'
     ? window.location.pathname.replace(/^\/video\/?/, '').replace(/\/$/, '').toLowerCase()
     : '';
+
+  // Quien entra directamente al vídeo (Google, redes) también cuenta en las estadísticas
+  useEffect(() => { initAnalyticsSession(); }, []);
 
   useEffect(() => {
     let isMounted = true;
