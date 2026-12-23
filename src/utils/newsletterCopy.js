@@ -1,9 +1,6 @@
 // Textos para apuntarse a la newsletter. Cuando haya un regalo, se cambia aquí. No prometas nada que los emails no den.
-// Lo que se acepta al apuntarse. El servidor guarda estos mismos textos como prueba del permiso.
-export const CONSENT_COPY = {
-  emails: 'Acepto recibir emails de Capa Cero 3D, según la política de privacidad.',
-  tracking: 'Opcional: podéis ver si abro los emails y qué pulso, para mejorarlos.',
-};
+// Lo que se acepta al apuntarse. El servidor guarda este mismo texto como prueba del permiso.
+export const CONSENT_COPY = 'Acepto recibir emails de Capa Cero 3D y que se usen estadísticas de apertura y clics, según la política de privacidad.';
 
 export const LINE_COPY = {
   title: 'Falla menos piezas',

@@ -71,7 +71,7 @@ async function confirm(pool, req, res) {
        tracking_ok = EXCLUDED.tracking_ok, tracking_note = EXCLUDED.tracking_note, tracking_at = EXCLUDED.tracking_at,
        first_name = coalesce(subscribers.first_name, EXCLUDED.first_name),
        interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests))`,
-    [r.id, `Formulario web con confirmación por email: «${CONSENT_COPY.emails}»`, `Formulario web: «${CONSENT_COPY.tracking}»`]);
+    [r.id, `Formulario web con confirmación por email: «${CONSENT_COPY}»`, `Formulario web: «${CONSENT_COPY}»`]);
   return html(res, '¡Listo, ya estás dentro!', '<p>Te escribiremos cuando haya novedades. Puedes darte de baja desde cualquier email.</p>');
 }
 
