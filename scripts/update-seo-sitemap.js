@@ -215,27 +215,32 @@ ${videoUrlsXml ? videoUrlsXml + '\n' : ''}  <url>
   <link rel="preconnect" href="https://img.youtube.com" crossorigin />
   <link rel="dns-prefetch" href="https://img.youtube.com" />
 
-  <!-- Google Analytics (GA4) Diferido en Idle para First Contentful Paint ultrarrápido -->
+  <!-- Google Analytics (GA4): solo se carga si el visitante acepta las cookies (src/utils/cookieConsent.js) -->
   <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag() { dataLayer.push(arguments); }
-    gtag('js', new Date());
-    gtag('config', 'G-Y8RT9QWCD9');
+    (function () {
+      function loadGA4() {
+        if (window.gtag) return;
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function () { window.dataLayer.push(arguments); };
+        gtag('js', new Date());
+        gtag('config', 'G-Y8RT9QWCD9');
+        var s = document.createElement('script');
+        s.async = true;
+        s.src = 'https://www.googletagmanager.com/gtag/js?id=G-Y8RT9QWCD9';
+        document.head.appendChild(s);
+      }
 
-    function loadGA4() {
-      if (window.__ga4_loaded) return;
-      window.__ga4_loaded = true;
-      var s = document.createElement('script');
-      s.async = true;
-      s.src = 'https://www.googletagmanager.com/gtag/js?id=G-Y8RT9QWCD9';
-      document.head.appendChild(s);
-    }
-
-    if ('requestIdleCallback' in window) {
-      requestIdleCallback(loadGA4, { timeout: 2000 });
-    } else {
-      window.addEventListener('load', loadGA4, { once: true });
-    }
+      var consent = null;
+      try { consent = localStorage.getItem('cookieConsent_CapaCero'); } catch (e) {}
+      if (consent === 'accepted') {
+        // Diferido para no retrasar la primera carga
+        if ('requestIdleCallback' in window) requestIdleCallback(loadGA4, { timeout: 2000 });
+        else window.addEventListener('load', loadGA4, { once: true });
+      }
+      window.addEventListener('capacero:consent', function (e) {
+        if (e.detail === 'accepted') loadGA4();
+      });
+    })();
   </script>
 
   <!-- Favicons optimizados para Google Search y dispositivos móviles -->

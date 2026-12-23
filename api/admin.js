@@ -282,7 +282,11 @@ const setupConfirmHtml = (svg, secret, state, hidden, error) => `<div class="car
 // ---------- Páginas ----------
 async function pageDashboard(pool, ctx) {
   const [v, s, n, r, d] = await Promise.all([
-    pool.query(`SELECT count(*) total, count(*) FILTER (WHERE hidden) hidden, coalesce(sum(views),0) views, max(published_at) last FROM videos`),
+    pool.query(`SELECT count(*) total, coalesce(sum(views),0) views, max(published_at) last,
+      count(*) FILTER (WHERE NOT hidden AND NOT is_short AND yt_public AND NOT delay_hold) visible,
+      count(*) FILTER (WHERE hidden) hidden,
+      count(*) FILTER (WHERE NOT hidden AND NOT yt_public) nonpublic,
+      count(*) FILTER (WHERE NOT hidden AND yt_public AND delay_hold) held FROM videos`),
     pool.query(`SELECT count(*) FILTER (WHERE status='active') active FROM push_subscriptions`),
     pool.query(`SELECT count(*) FILTER (WHERE status='scheduled') pending, max(sent_at) last FROM notifications`),
     pool.query(`SELECT * FROM sync_runs ORDER BY id DESC LIMIT 1`),
@@ -296,7 +300,7 @@ async function pageDashboard(pool, ctx) {
   ];
   return `<h1>Inicio</h1>${flashBox(ctx.query)}
   <div class="grid">
-    <div class="card"><div class="mut">Vídeos</div><div class="big">${num(v.rows[0].total)}</div><div class="mut">${num(v.rows[0].hidden)} ocultos</div></div>
+    <div class="card"><div class="mut">Vídeos en la web</div><div class="big">${num(v.rows[0].visible)}</div><div class="mut">de ${num(v.rows[0].total)} guardados: ${num(v.rows[0].nonpublic)} no públicos en YouTube, ${num(v.rows[0].held)} retenidos, ${num(v.rows[0].hidden)} ocultos</div></div>
     <div class="card"><div class="mut">Visualizaciones</div><div class="big">${num(v.rows[0].views)}</div></div>
     <div class="card"><div class="mut">Suscriptores push</div><div class="big">${num(s.rows[0].active)}</div></div>
     <div class="card"><div class="mut">Avisos pendientes</div><div class="big">${num(n.rows[0].pending)}</div><div class="mut">Último: ${fmtDate(n.rows[0].last)}</div></div>
@@ -308,7 +312,7 @@ async function pageDashboard(pool, ctx) {
 }
 
 async function pageVideos(pool, ctx) {
-  const { rows } = await pool.query(`SELECT youtube_id, slug, title, published_at, views, hidden, is_featured, is_scheduled, extra->>'category' AS category, delay_hold, yt_public FROM videos ORDER BY published_at DESC NULLS LAST LIMIT 300`);
+  const { rows } = await pool.query(`SELECT youtube_id, slug, title, published_at, views, hidden, is_featured, is_scheduled, extra->>'category' AS category, key_tip, delay_hold, yt_public FROM videos ORDER BY published_at DESC NULLS LAST LIMIT 300`);
   const cats = (await pool.query(`SELECT DISTINCT extra->>'category' c FROM videos WHERE extra->>'category' IS NOT NULL ORDER BY 1`)).rows.map(r => r.c);
   const csrf = esc(ctx.session.csrf);
   return `<h1>Vídeos</h1>${flashBox(ctx.query)}
@@ -320,8 +324,14 @@ async function pageVideos(pool, ctx) {
     <div class="chk"><input type="checkbox" name="notify" id="n" checked><label for="n" style="margin:0;color:inherit">Avisar a los suscriptores cuando la página esté publicada</label></div>
     <button>Añadir vídeo</button></form>
     <p class="mut">Se leen los datos del vídeo, se guarda en la base, se regenera la web y se programa el aviso.</p></div>
+  <p class="mut">Los vídeos marcados «no público en YouTube» no salen en la web; vuelven solos si los haces públicos. Los «retenidos» salen al cumplirse el retraso de <a href="/admin/settings" style="color:var(--acc)">Ajustes</a>. Sin categoría, la web los pone en «Bambu Studio».</p>
   <div class="card scroll"><table><tr><th>Vídeo</th><th>Fecha</th><th>Vistas</th><th></th></tr>
-  ${rows.map(v => `<tr><td><a href="/video/${esc(v.slug)}" style="color:var(--acc)">${esc(v.title)}</a><div class="mut">${esc(v.category || 'sin categoría')}${v.hidden ? ' · <span class="bad">oculto</span>' : ''}${v.yt_public ? '' : ' · <span class="bad">no público en YouTube</span>'}${v.is_featured ? ' · ⭐ destacado' : ''}${v.is_scheduled ? ' · programado' : ''}${v.delay_hold ? ' · <span class="bad">retenido</span>' : ''}</div></td>
+  ${rows.map(v => `<tr><td><a href="/video/${esc(v.slug)}" style="color:var(--acc)">${esc(v.title)}</a><div class="mut">${esc(v.category || 'sin categoría')}${v.hidden ? ' · <span class="bad">oculto</span>' : ''}${v.yt_public ? '' : ' · <span class="bad">no público en YouTube</span>'}${v.is_featured ? ' · ⭐ destacado' : ''}${v.is_scheduled ? ' · programado' : ''}${v.delay_hold ? ' · <span class="bad">retenido</span>' : ''}</div>
+    <details style="margin-top:6px"><summary class="mut" style="cursor:pointer">Editar categoría y consejo</summary>
+    <form method="post" action="/admin/videos/edit" style="max-width:420px"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}">
+    <label>Categoría</label><select name="category"><option value="">(sin categoría)</option>${cats.map(c => `<option${c === v.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    <label>Consejo clave</label><textarea name="tip" rows="3" maxlength="1000">${esc(v.key_tip || '')}</textarea>
+    <p><button>Guardar</button></p></form></details></td>
     <td>${fmtDate(v.published_at)}</td><td>${num(v.views)}</td><td style="white-space:nowrap">
     <form class="inline" method="post" action="/admin/videos/toggle"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}"><input type="hidden" name="field" value="hidden"><button class="sec">${v.hidden ? 'Mostrar' : 'Ocultar'}</button></form>
     <form class="inline" method="post" action="/admin/videos/toggle"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}"><input type="hidden" name="field" value="is_featured"><button class="sec">${v.is_featured ? 'Quitar ⭐' : '⭐'}</button></form></td></tr>`).join('')}
@@ -531,6 +541,22 @@ const POST_ACTIONS = {
     const deployed = await triggerDeploy();
     return ['/admin/videos', 'm', deployed ? 'Guardado. La web se está regenerando.' : 'Guardado. Se verá en el próximo despliegue.'];
   },
+  async 'videos/edit'(pool, ctx) {
+    const id = String(ctx.body.id), category = String(ctx.body.category || '').trim(), tip = String(ctx.body.tip || '').trim().slice(0, 1000);
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return ['/admin/videos', 'e', 'Petición no válida.'];
+    if (category && !(await pool.query(`SELECT 1 FROM videos WHERE extra->>'category' = $1 LIMIT 1`, [category])).rowCount) return ['/admin/videos', 'e', 'Esa categoría no existe.'];
+    const { rows } = await pool.query(`SELECT title, extra->>'category' AS category, key_tip FROM videos WHERE youtube_id = $1`, [id]);
+    if (!rows[0]) return ['/admin/videos', 'e', 'Ese vídeo no existe.'];
+    const before = { category: rows[0].category || '', tip: rows[0].key_tip || '' };
+    if (before.category === category && before.tip === tip) return ['/admin/videos', 'm', 'No había cambios.'];
+    await pool.query(
+      `UPDATE videos SET key_tip = $2, updated_at = now(),
+         extra = CASE WHEN $3 = '' THEN coalesce(extra, '{}'::jsonb) - 'category' ELSE coalesce(extra, '{}'::jsonb) || jsonb_build_object('category', $3::text) END
+       WHERE youtube_id = $1`, [id, tip || null, category]);
+    await audit(pool, ctx.session, 'video_edited', { id, before, after: { category, tip } }, ctx.ip);
+    const deployed = await triggerDeploy();
+    return ['/admin/videos', 'm', `Guardado «${rows[0].title}». ${deployed ? 'La web se está regenerando (1-2 minutos).' : 'Se verá en el próximo despliegue.'}`];
+  },
   async 'notifications/send'(pool, ctx) {
     const title = String(ctx.body.title || '').trim().slice(0, 80), body = String(ctx.body.body || '').trim().slice(0, 200);
     let url = String(ctx.body.url || '/').trim();
@@ -629,7 +655,7 @@ const POST_ACTIONS = {
   async sync(pool, ctx) {
     const r = await runSync(pool, 'admin').catch(err => ({ error: err.message }));
     await audit(pool, ctx.session, 'sync_now', r, ctx.ip);
-    return ['/admin/settings', r.error ? 'e' : 'm', r.error ? `Error: ${r.error}` : `Sincronizado: ${r.new} vídeos nuevos, ${r.updated} actualizados.`];
+    return ['/admin/settings', r.error ? 'e' : 'm', r.error ? `Error: ${r.error}` : `Sincronizado: ${r.new} vídeos nuevos, ${r.updated} actualizados.${r.unpublished.length ? ` ${r.unpublished.length} ya no son públicos en YouTube y salen de la web.` : ''}${r.republished.length ? ` ${r.republished.length} vuelven a ser públicos.` : ''}${r.refreshError ? ' No se pudieron actualizar los datos de los ya guardados; se reintentará.' : ''}`];
   },
   async deploy(pool, ctx) {
     const ok = await triggerDeploy();
