@@ -86,6 +86,14 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     outbox = [];
     assert.match(await post('emails/test', { id }), /admin@x\.es/);
     assert.equal(outbox[0].to, 'admin@x.es');
+    // El enlace de baja de una prueba recorre la baja entera sin tocar a nadie
+    {
+      const before = await subs(), t0 = /baja\?t=([\w.-]+)/.exec(outbox[0].text)[1];
+      assert.match((await call('GET', 'newsletter/baja', { query: { t: t0 } })).body, /<button>Darme de baja/);
+      assert.match((await call('POST', 'newsletter/baja', { body: { t: t0 } })).body, /La baja funciona/);
+      assert.deepEqual(await subs(), before);
+      assert.equal((await call('POST', 'newsletter/baja', { body: { t: '0.' + 'x'.repeat(43) } })).status, 404);
+    }
 
     // Envío con un corte a mitad: el resto queda en cola, y quien se da de baja entretanto no lo recibe
     outbox = [];

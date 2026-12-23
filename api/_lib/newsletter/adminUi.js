@@ -1,6 +1,6 @@
 // api/_lib/newsletter/adminUi.js - /admin/emails: envíos y automatización, plantillas y estadísticas de la newsletter.
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
-import { SITE, campaignEmail, cleanEmail, firstName, oneLine } from './core.js';
+import { TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl } from './core.js';
 import { lastQueueDay, madrid, nextTemplate, sentThisWeek } from './auto.js';
 import { getConfig, saveConfig } from './config.js';
 import { parseContacts } from './importContacts.js';
@@ -203,7 +203,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (t.kind !== 'cola') id = (await pool.query(`SELECT youtube_id FROM videos WHERE NOT hidden AND yt_public AND NOT is_short AND NOT is_scheduled ORDER BY published_at DESC NULLS LAST LIMIT 1`)).rows[0]?.youtube_id;
     const video = await campaignVideo(pool, id);
     const fill = (s) => t.kind !== 'cola' && video ? fillVideo(s, videoFields(video)) : s;
-    return campaignEmail({ subject: oneLine(fill(t.subject), 150), preheader: fill(t.preheader), body: fill(t.body), image: t.image }, video, `${SITE}/newsletter/baja`, { name: 'Alfonso', members: (await getConfig(pool)).members });
+    return campaignEmail({ subject: oneLine(fill(t.subject), 150), preheader: fill(t.preheader), body: fill(t.body), image: t.image }, video, unsubUrl(TEST_ID), { name: 'Alfonso', members: (await getConfig(pool)).members });
   }
 
   const result = (r) => r.skipped ? ['e', 'El correo no está configurado.']
@@ -307,7 +307,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       const c = await getCampaign(pool, ctx.body.id);
       if (!c) return [BACK, 'e', 'Ese email no existe.'];
       try {
-        const mail = campaignEmail(c, await campaignVideo(pool, c.youtube_id), `${SITE}/newsletter/baja`, { name: 'Alfonso' });
+        const mail = campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: 'Alfonso' });
         await sendMail({ to: ctx.session.email, ...mail, subject: `[Prueba] ${mail.subject}` });
       } catch (err) { return [BACK, 'e', `No se pudo enviar la prueba: ${err.message}`]; }
       return [BACK, 'm', `Prueba enviada a ${ctx.session.email}.`];
@@ -328,7 +328,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const t = req.query.t ? await getTemplate(pool, req.query.t) : null;
     const c = t ? null : await getCampaign(pool, req.query.id);
     if (!t && !c) return res.status(404).send('No encontrado');
-    const mail = t ? await renderTemplate(pool, t) : campaignEmail(c, await campaignVideo(pool, c.youtube_id), `${SITE}/newsletter/baja`, { name: 'Alfonso', members: c.kind !== 'manual' && (await getConfig(pool)).members });
+    const mail = t ? await renderTemplate(pool, t) : campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: 'Alfonso', members: c.kind !== 'manual' && (await getConfig(pool)).members });
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     return res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(mail.html);
   }

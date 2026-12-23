@@ -19,6 +19,8 @@ export function readUnsubToken(token) {
   return m && safeEqual(m[2], hmac(m[1], 'newsletter-unsub')) ? m[1] : null;
 }
 export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
+/** Id de los emails de prueba y vistas previas: su enlace recorre toda la baja sin tocar a ningún suscriptor. */
+export const TEST_ID = '0';
 
 // ---------- Estadísticas: aperturas y clics, con la dirección de destino firmada para que nadie la cambie ----------
 const trackSig = (id, url) => hmac(`${id}|${url}`, 'newsletter-track');
