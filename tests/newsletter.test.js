@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 process.env.ADMIN_ENC_KEY ||= crypto.randomBytes(32).toString('base64');
-const { bodyToHtml, bodyToText, campaignEmail, cleanEmail, oneLine, readUnsubToken, unsubToken } = await import('../api/_lib/newsletter/core.js');
+const { bodyToHtml, bodyToText, campaignEmail, cleanEmail, clickUrl, fillName, firstName, oneLine, readTrack, readUnsubToken, unsubToken } = await import('../api/_lib/newsletter/core.js');
+
+const { fillVideo, isSponsored, videoFields } = await import('../api/_lib/newsletter/videoText.js');
+const { parseContacts } = await import('../api/_lib/newsletter/importContacts.js');
 
 test('cleanEmail acepta direcciones normales y rechaza inyecciones', () => {
   assert.equal(cleanEmail('  Ana.Perez+3d@Example.COM '), 'ana.perez+3d@example.com');
@@ -28,7 +31,39 @@ test('el texto se convierte en HTML sin dejar pasar etiquetas ni enlaces peligro
 });
 test('cada email lleva enlace de baja y el vídeo elegido', () => {
   const m = campaignEmail({ subject: 'S', preheader: 'P', body: 'Hola' }, { title: 'A <b>', slug: 'a-b', youtube_id: 'abcdefghijk' }, 'https://x.es/baja?t=1');
-  for (const part of [m.html, m.text]) { assert.match(part, /https:\/\/x\.es\/baja\?t=1/); assert.match(part, /\/video\/a-b/); }
+  for (const part of [m.html, m.text]) { assert.match(part, /https:\/\/x\.es\/baja\?t=1/); assert.match(part, /watch\?v=abcdefghijk/); }
   assert.match(m.html, /A &lt;b&gt;/);
   assert.equal(oneLine('a\r\nBcc: b', 50), 'a Bcc: b');
+});
+test('nombre, posición del vídeo y medición', () => {
+  assert.equal(firstName('  jOSÉ luis '), 'José');
+  assert.equal(firstName('<b>'), '');
+  assert.equal(fillName('Hola, {nombre}:', null), 'Hola:');
+  assert.equal(fillName('Hola, {nombre}:', 'ANA'), 'Hola, Ana:');
+  const v = { title: 'T', youtube_id: 'abcdefghijk', sponsored: true };
+  const m = campaignEmail({ subject: '{nombre}, mira', preheader: '', body: 'Antes\n\n{video}\n\nDespués [x](https://a.es/?a=1&b=2)\n\n[[Ir]](https://b.es)' }, v, 'https://x.es/baja?t=1', { name: 'ana', delivery: 7 });
+  assert.equal(m.subject, 'Ana, mira');
+  assert.ok(m.html.indexOf('Antes') < m.html.indexOf('hqdefault') && m.html.indexOf('hqdefault') < m.html.indexOf('Después'));
+  assert.match(m.html, /Publicidad/); assert.match(m.text, /Publicidad/);
+  assert.doesNotMatch(m.html, /href="https:\/\/(a|b)\.es/);
+  assert.match(m.html, /newsletter\/a\?d=7\./);
+  assert.match(m.html, /href="https:\/\/x\.es\/baja\?t=1"/, 'la baja va directa, sin medir');
+  const u = new URL(clickUrl(7, 'https://a.es/?a=1&b=2'));
+  assert.equal(readTrack(u.searchParams.get('d'), u.searchParams.get('u')), '7');
+  assert.equal(readTrack(u.searchParams.get('d'), 'https://malo.es'), null);
+});
+test('los datos del vídeo salen de su descripción, y lo que falta se quita', () => {
+  const f = videoFields({ title: 'Cómo medir piezas #3', description: 'Cómo medir piezas. Descubre cómo evitar sorpresas cuando imprimes en casa.\n\n💡 Lo que aprenderás\n• Poner a cero\n• Medir por dentro\n\nSuscríbete a @x\nhttps://y.es' });
+  assert.equal(f.resumen, 'Descubre cómo evitar sorpresas cuando imprimes en casa.');
+  assert.equal(f.puntos, '- Poner a cero\n- Medir por dentro');
+  const caps = videoFields({ title: 'X', description: '00:00 Introducción\n00:40 El problema real\n02:00 La solución\n03:00 Conclusión' });
+  assert.equal(caps.puntos, '- El problema real\n- La solución');
+  assert.equal(fillVideo('Hola, {nombre}:\n\n{resumen}\n\nEsto verás:\n\n{puntos}\n\nAdiós', { titulo: 'T', resumen: '', puntos: '' }), 'Hola, {nombre}:\n\nAdiós');
+  assert.ok(isSponsored('Este vídeo incluye una colaboración remunerada con X'));
+  assert.ok(!isSponsored('Vídeo normal'));
+});
+test('importar contactos pegados desde Excel', () => {
+  const tab = 'Fecha\tNombre\tApellidos\tEmail\tPaís\n1/1\tana maría\tP\tAna@x.es\tEspaña\n1/1\tLuis\tQ\tluis@gmail.con\tEspaña\n1/1\tAna\tP\tana@x.es\tEspaña';
+  assert.deepEqual(parseContacts(tab, { cleanEmail, firstName }), { contacts: [{ email: 'ana@x.es', name: 'Ana', country: 'España' }], bad: ['luis@gmail.con'] });
+  assert.deepEqual(parseContacts('2026-03-25\tPepe\tpepe@x.es', { cleanEmail, firstName }).contacts, [{ email: 'pepe@x.es', name: 'Pepe', country: null }]);
 });

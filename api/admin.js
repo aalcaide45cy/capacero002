@@ -122,7 +122,7 @@ const THEME_HEAD = `try{var t=localStorage.getItem('cc_theme');if(!t&&matchMedia
 const THEME_JS = `document.querySelectorAll('[data-theme-toggle]').forEach(function(b){b.onclick=function(){var d=document.documentElement,n=d.dataset.theme==='light'?'dark':'light';d.dataset.theme=n;try{localStorage.setItem('cc_theme',n)}catch(e){}}});`;
 function page(res, title, body, { nonce, session, status = 200, nav = true, script = '', route = '' } = {}) {
   const shell = nav && session;
-  const links = NAV_LINKS.map(([p, l]) => `<a href="/admin${p ? '/' + p : ''}"${p === route ? ' class="on" aria-current="page"' : ''}>${icon(p)}<span>${l}</span></a>`).join('');
+  const links = NAV_LINKS.map(([p, l]) => `<a href="/admin${p ? '/' + p : ''}"${p === route || (p && route.startsWith(p + '/')) ? ' class="on" aria-current="page"' : ''}>${icon(p)}<span>${l}</span></a>`).join('');
   const layout = shell
     ? `<div class="shell"><aside><div class="brand"><img src="/logo-emblem.png" alt=""><div>Capa Cero 3D<small>Panel de control</small></div></div>
 <nav>${links}${themeBtn}<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button class="link">${icon('logout')}<span>Salir</span></button></form></nav></aside>
@@ -783,6 +783,7 @@ export default async function handler(req, res) {
       return res.status(200).send(csv);
     }
 
+    if (route === 'emails/export' && req.method === 'GET') return await NEWSLETTER.exportStats(pool, ctx, res);
     if (route === 'emails/preview' && req.method === 'GET') return await NEWSLETTER.preview(pool, req, res);
 
     const views = { ...ACCESS.views, ...NEWSLETTER.views, '': pageDashboard, videos: pageVideos, models: pageModels, subscribers: pageSubscribers, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };

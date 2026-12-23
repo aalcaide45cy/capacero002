@@ -1,6 +1,8 @@
 // api/_lib/newsletter/campaigns.js - Envío de campañas por tandas. Lo llaman el panel (/admin/emails) y el cron.
 import { mailConfigured, sendMail } from '../mail.js';
 import { campaignEmail, unsubUrl } from './core.js';
+import { getConfig } from './config.js';
+import { isSponsored } from './videoText.js';
 
 // IONOS admite 500 emails por hora y buzón: se deja margen para el correo normal.
 export const HOURLY_LIMIT = 400;
@@ -9,8 +11,9 @@ export const audienceSql = `s.status = 'active' AND s.consent_marketing AND (c.a
 
 export async function campaignVideo(pool, youtubeId) {
   if (!youtubeId) return null;
-  const { rows } = await pool.query('SELECT youtube_id, slug, title FROM videos WHERE youtube_id = $1 AND NOT hidden AND yt_public AND NOT delay_hold', [youtubeId]);
-  return rows[0] || null;
+  // El email enlaza a YouTube, así que no importa que la web todavía lo tenga retenido.
+  const { rows } = await pool.query('SELECT youtube_id, title, description FROM videos WHERE youtube_id = $1 AND NOT hidden AND yt_public AND NOT is_scheduled', [youtubeId]);
+  return rows[0] ? { ...rows[0], sponsored: isSponsored(rows[0].description) } : null;
 }
 
 /** Pasa un borrador a envío y fija sus destinatarios en una sola operación. Devuelve cuántos son, o null si no era un borrador. */
@@ -34,6 +37,7 @@ export async function processCampaigns(pool, budgetMs = 20000) {
   // Si el servidor se cortó a mitad de un envío no se sabe si llegó: no se repite, para no mandar duplicados.
   await pool.query(`UPDATE email_deliveries SET status = 'failed', error = 'Envío interrumpido' WHERE status = 'sending' AND attempted_at < now() - interval '10 minutes'`);
   const { rows: campaigns } = await pool.query(`SELECT * FROM email_campaigns WHERE status = 'sending' ORDER BY started_at, id`);
+  const { track } = await getConfig(pool);
   let sent = 0, failed = 0, stopped = null;
   for (const c of campaigns) {
     const video = await campaignVideo(pool, c.youtube_id);
@@ -44,14 +48,14 @@ export async function processCampaigns(pool, budgetMs = 20000) {
       const { rows } = await pool.query(
         `UPDATE email_deliveries d SET status = 'sending', attempts = attempts + 1, attempted_at = now() FROM subscribers s
          WHERE s.id = d.subscriber_id AND d.id = (SELECT id FROM email_deliveries WHERE campaign_id = $1 AND status = 'pending' ORDER BY attempts, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-         RETURNING d.id, d.attempts, s.id AS subscriber_id, s.email, (s.status = 'active' AND s.consent_marketing) AS ok`, [c.id]);
+         RETURNING d.id, d.attempts, s.id AS subscriber_id, s.email, s.first_name, (s.status = 'active' AND s.consent_marketing) AS ok`, [c.id]);
       const d = rows[0];
       if (!d) break;
       const mark = (status, error = null) => pool.query('UPDATE email_deliveries SET status = $2, error = $3 WHERE id = $1', [d.id, status, error]);
       if (!d.ok) { await mark('skipped'); continue; } // se dio de baja mientras se enviaba
       const url = unsubUrl(d.subscriber_id);
       try {
-        await sendMail({ to: d.email, ...campaignEmail(c, video, url), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+        await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: track ? d.id : null }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
       } catch (err) {
         const msg = String(err.message || err).slice(0, 300);
         if (retryable(err)) {
@@ -60,7 +64,12 @@ export async function processCampaigns(pool, budgetMs = 20000) {
           await mark(!ownFault && d.attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', msg);
           await pool.query('UPDATE email_campaigns SET last_error = $2 WHERE id = $1', [c.id, msg]);
           stopped = 'error';
-        } else { await mark('failed', msg); failed++; }
+        } else {
+          await mark('failed', msg); failed++;
+          // Dos emails distintos rechazados: la dirección no existe. Insistir daña la reputación del buzón.
+          await pool.query(`UPDATE subscribers SET status = 'bounced' WHERE id = $1 AND status = 'active'
+            AND (SELECT count(*) FROM (SELECT status FROM email_deliveries WHERE subscriber_id = $1 AND status IN ('sent','failed') ORDER BY attempted_at DESC LIMIT 2) x WHERE status = 'failed') = 2`, [d.subscriber_id]);
+        }
         continue;
       }
       await mark('sent');

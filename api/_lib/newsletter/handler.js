@@ -2,7 +2,7 @@
 // Se sirve desde api/admin.js (p=newsletter/...) para no añadir otra función de Vercel (límite de 12).
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
-import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, readUnsubToken } from './core.js';
+import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, readTrack, readUnsubToken } from './core.js';
 
 const ORIGINS = /^https:\/\/((www\.)?capacero3d\.com|capacero002b[a-z0-9-]*\.vercel\.app)$/;
 const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
@@ -22,8 +22,8 @@ async function subscribe(pool, req, res) {
   if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = null; } }
   if (!b || typeof b !== 'object') return res.status(400).json({ ok: false });
   if (b.website) return res.status(200).json({ ok: true }); // campo trampa: solo lo rellenan los bots
-  const email = cleanEmail(b.email);
-  if (!email || b.consent !== true) return res.status(400).json({ ok: false, error: 'datos' });
+  const email = cleanEmail(b.email), name = oneLine(b.name, 80);
+  if (!email || !name || b.consent !== true) return res.status(400).json({ ok: false, error: 'datos' });
   if (!mailConfigured()) return res.status(503).json({ ok: false, error: 'correo' });
 
   const ipHash = hmac(clientIp(req), 'newsletter-ip');
@@ -39,7 +39,7 @@ async function subscribe(pool, req, res) {
   const token = randomToken(32);
   const { rows } = await pool.query(
     `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-    [email, oneLine(b.name, 80) || null, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash]);
+    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash]);
   const base = origin === 'https://capacero3d.com' ? SITE : origin;
   try {
     await sendMail({ to: email, ...confirmEmail(`${base}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso') }) });
@@ -77,8 +77,32 @@ async function unsubscribe(pool, req, res) {
   const id = readUnsubToken(token);
   if (!id) return html(res, 'Enlace no válido', '<p>Usa el enlace «Darme de baja» que aparece al final de cualquiera de nuestros emails.</p>', 404);
   if (req.method !== 'POST') return html(res, 'Darte de baja', `<p>Dejarás de recibir nuestros emails.</p>${tokenForm('baja', token, 'Darme de baja')}`);
-  await pool.query(`UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed'`, [id]);
+  // La baja se apunta al último email recibido, para saber cuál la provocó.
+  await pool.query(
+    `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id)
+     INSERT INTO email_events (delivery_id, type) SELECT d.id, 'unsub' FROM u JOIN email_deliveries d ON d.subscriber_id = u.id AND d.status = 'sent' ORDER BY d.attempted_at DESC LIMIT 1`, [id]);
   return html(res, 'Baja hecha', '<p>No recibirás más emails. Puedes volver a apuntarte cuando quieras.</p>');
+}
+
+const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+/** Se guarda como mucho un suceso igual por minuto y envío, para que nadie infle los datos recargando. */
+const addEvent = (pool, id, type, url = null) => pool.query(
+  `INSERT INTO email_events (delivery_id, type, url) SELECT id, $2, $3 FROM email_deliveries WHERE id = $1
+     AND NOT EXISTS (SELECT 1 FROM email_events WHERE delivery_id = $1 AND type = $2 AND url IS NOT DISTINCT FROM $3 AND at > now() - interval '1 minute')`, [id, type, url]);
+
+async function opened(pool, req, res) {
+  const id = readTrack(req.query.d);
+  if (id && req.method === 'GET') await addEvent(pool, id, 'open').catch(err => console.error('newsletter open error:', err.message));
+  return res.status(200).setHeader('Content-Type', 'image/gif').send(PIXEL);
+}
+
+async function clicked(pool, req, res) {
+  const url = String(req.query.u || '');
+  const id = readTrack(req.query.d, url);
+  if (!id || !url.startsWith('https://')) return html(res, 'Enlace no válido', '', 404);
+  // Si la base de datos falla, la persona llega igual a su enlace.
+  if (req.method === 'GET') await addEvent(pool, id, 'click', url.slice(0, 500)).catch(err => console.error('newsletter click error:', err.message));
+  return res.status(302).setHeader('Location', url).end();
 }
 
 export async function newsletterHandler(req, res, route, { pool }) {
@@ -88,6 +112,8 @@ export async function newsletterHandler(req, res, route, { pool }) {
   const sub = route.replace(/^newsletter\/?/, '');
   try {
     if (sub === 'alta') return await subscribe(pool, req, res);
+    if (sub === 'a') return await opened(pool, req, res);
+    if (sub === 'c') return await clicked(pool, req, res);
     if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
     if (sub === 'confirmar') return await confirm(pool, req, res);
     if (sub === 'baja') return await unsubscribe(pool, req, res);

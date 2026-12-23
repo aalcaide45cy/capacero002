@@ -45,7 +45,7 @@ export default function PrivacyCookies() {
 
                 <section id="newsletter">
                     <h2 className="text-2xl font-bold text-white mb-4 border-b border-zinc-800 pb-2">5. Newsletter</h2>
-                    <p className="text-gray-400">Si te suscribes, guardamos tu correo, tu nombre si lo indicas y si quieres que te avisemos del curso. Los usamos solo para enviarte novedades de Capa Cero 3D, y la base legal es tu consentimiento, que confirmas desde un email. Los envíos salen de nuestro propio buzón, alojado en IONOS, y no miden si abres los mensajes ni qué enlaces pulsas. Puedes darte de baja con el enlace que incluye cada email. Las altas sin confirmar se borran a los 30 días.</p>
+                    <p className="text-gray-400">Si te suscribes, guardamos tu nombre y tu correo. Los usamos solo para enviarte novedades de Capa Cero 3D, y la base legal es tu consentimiento, que confirmas desde un email. Los envíos salen de nuestro propio buzón, alojado en IONOS. Medimos si abres cada mensaje, con una imagen de un píxel, y qué enlaces pulsas, para saber qué contenidos interesan; no guardamos tu dirección IP ni compartimos estos datos. Si no quieres que se mida, bloquea las imágenes en tu correo o date de baja. Puedes darte de baja con el enlace que incluye cada email. Las altas sin confirmar se borran a los 30 días.</p>
                 </section>
 
                 <section>

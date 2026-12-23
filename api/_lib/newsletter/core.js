@@ -20,8 +20,29 @@ export function readUnsubToken(token) {
 }
 export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
 
+// ---------- Estadísticas: aperturas y clics, con la dirección de destino firmada para que nadie la cambie ----------
+const trackSig = (id, url) => hmac(`${id}|${url}`, 'newsletter-track');
+export const openUrl = (id, base = SITE) => `${base}/newsletter/a?d=${id}.${trackSig(id, '')}`;
+export const clickUrl = (id, url, base = SITE) => `${base}/newsletter/c?d=${id}.${trackSig(id, url)}&u=${encodeURIComponent(url)}`;
+export function readTrack(token, url = '') {
+  const m = /^(\d{1,18})\.([\w-]{20,})$/.exec(String(token || ''));
+  return m && safeEqual(m[2], trackSig(m[1], url)) ? m[1] : null;
+}
+
+// ---------- {nombre}: solo el primer nombre, bien escrito. Sin nombre, «Hola, {nombre}:» queda en «Hola:» ----------
+export function firstName(value) {
+  const w = String(value || '').trim().split(/\s+/)[0] || '';
+  if (!/^\p{L}[\p{L}'’-]{1,29}$/u.test(w)) return '';
+  return w.charAt(0).toLocaleUpperCase('es') + w.slice(1).toLocaleLowerCase('es');
+}
+export function fillName(text, name) {
+  const n = firstName(name);
+  return n ? String(text).replaceAll('{nombre}', n) : String(text).replace(/,?\s*\{nombre\}/g, '');
+}
+
 // ---------- Texto del editor: párrafos, ## títulos, listas con -, **negrita** y [enlaces](https://...) ----------
 const LINK = /\[([^\]\n]+)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)/g;
+const BUTTON = /^\[\[([^\]\n]+)\]\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/;
 const absolute = (url) => url.startsWith('/') ? SITE + url : url;
 function inline(text) {
   let out = '', last = 0;
@@ -35,12 +56,14 @@ function inline(text) {
 export function bodyToHtml(body) {
   return String(body || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map(b => b.trim()).filter(Boolean).map(block => {
     const lines = block.split('\n');
+    const cta = BUTTON.exec(block);
+    if (cta) return `<p style="margin:0 0 20px">${button(absolute(cta[2]), cta[1])}</p>`;
     if (lines.length === 1 && /^##\s+/.test(block)) return `<h2 style="font-size:19px;line-height:1.35;margin:26px 0 10px;color:#111827">${inline(block.replace(/^##\s+/, ''))}</h2>`;
     if (lines.every(l => /^[-*]\s+/.test(l))) return `<ul style="margin:0 0 16px;padding-left:22px">${lines.map(l => `<li style="margin:0 0 6px">${inline(l.replace(/^[-*]\s+/, ''))}</li>`).join('')}</ul>`;
     return `<p style="margin:0 0 16px">${lines.map(inline).join('<br>')}</p>`;
   }).join('\n');
 }
-export const bodyToText = (body) => String(body || '').replace(/\r\n?/g, '\n').replace(LINK, (_, t, u) => `${t} (${absolute(u)})`).replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/^##\s+/gm, '').trim();
+export const bodyToText = (body) => String(body || '').replace(/\r\n?/g, '\n').replace(/\[\[([^\]\n]+)\]\]/g, '[$1]').replace(LINK, (_, t, u) => `${t} (${absolute(u)})`).replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/^##\s+/gm, '').trim();
 
 const button = (url, label) => `<a href="${esc(url)}" style="display:inline-block;background:#0b6fb8;color:#ffffff;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">${esc(label)}</a>`;
 
@@ -56,18 +79,36 @@ function layout({ preheader = '', content, footer }) {
 </table></td></tr></table></body></html>`;
 }
 
-/** campaign: { subject, preheader, body }, video: { title, slug, youtube_id } | null */
-export function campaignEmail(campaign, video, unsubscribe) {
-  const videoUrl = video && `${SITE}/video/${video.slug}`;
-  const card = video ? `<div style="margin:22px 0 6px"><a href="${esc(videoUrl)}"><img src="https://i.ytimg.com/vi/${esc(video.youtube_id)}/hqdefault.jpg" width="548" alt="${esc(video.title)}" style="width:100%;max-width:548px;height:auto;border:0;border-radius:10px;display:block"></a>
-<p style="font-weight:700;margin:14px 0">${esc(video.title)}</p>${button(videoUrl, 'Ver el vídeo')}</div>` : '';
+const PRIVACY = `${SITE}/politica-privacidad#newsletter`;
+export const youtubeUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
+
+/**
+ * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
+ * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics.
+ */
+export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null } = {}) {
+  const fill = (t) => fillName(t, name);
+  const url = video && youtubeUrl(video.youtube_id);
+  const ad = 'Publicidad: este vídeo incluye una colaboración pagada.';
+  const card = video ? `<div style="margin:22px 0 24px"><a href="${esc(url)}"><img src="https://i.ytimg.com/vi/${esc(video.youtube_id)}/hqdefault.jpg" width="548" alt="${esc(video.title)}" style="width:100%;max-width:548px;height:auto;border:0;border-radius:10px;display:block"></a>
+<p style="font-weight:700;margin:14px 0">${esc(video.title)}</p>${button(url, 'Ver el vídeo en YouTube')}${video.sponsored ? `<p style="margin:12px 0 0;font-size:13px;color:#6b7280">${ad}</p>` : ''}</div>` : '';
+  const cardText = video ? `${video.title}\n${url}${video.sponsored ? `\n${ad}` : ''}` : '';
+  const [before, ...rest] = fill(campaign.body).replace(/\r\n?/g, '\n').split(/^\s*\{video\}\s*$/m);
+  const after = rest.join('\n\n');
+  let content = bodyToHtml(before) + card + bodyToHtml(after);
+  if (delivery) {
+    const unesc = (u) => u.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+    content = content.replace(/href="(https:[^"]+)"/g, (_, u) => `href="${esc(clickUrl(delivery, unesc(u)))}"`);
+    content += `<img src="${esc(openUrl(delivery))}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">`;
+  }
+  const why = 'Emails de Capa Cero 3D (capacero3d.com). Los recibes porque te apuntaste en la web.';
   return {
-    subject: campaign.subject,
+    subject: oneLine(fill(campaign.subject), 200),
     html: layout({
-      preheader: campaign.preheader, content: bodyToHtml(campaign.body) + card,
-      footer: `Recibes este email porque te suscribiste en capacero3d.com.<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${SITE}/politica-privacidad" style="color:#6b7280">Privacidad</a>`
+      preheader: fill(campaign.preheader), content,
+      footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad${delivery ? ' y medición de aperturas' : ''}</a>`
     }),
-    text: `${bodyToText(campaign.body)}${video ? `\n\n${video.title}\n${videoUrl}` : ''}\n\n--\nRecibes este email porque te suscribiste en capacero3d.com.\nDarme de baja: ${unsubscribe}`
+    text: `${[bodyToText(before), cardText, bodyToText(after)].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
   };
 }
 
