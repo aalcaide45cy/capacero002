@@ -131,7 +131,7 @@ export function RejectedCookiesNotice() {
   return (
     <aside
       aria-label="Cookies rechazadas"
-      className="border border-zinc-800 rounded-2xl px-3 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 text-left"
+      className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 text-left"
     >
       <p className="flex-1 basis-60 text-xs sm:text-sm text-zinc-400 leading-relaxed flex items-start gap-2">
         <Cookie className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
