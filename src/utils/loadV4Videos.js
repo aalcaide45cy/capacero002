@@ -215,6 +215,7 @@ export function normalizeVideoRow(raw, index = 0) {
     title: title || `Tutorial #${index + 1}`,
     youtubeUrl: rawUrl || `https://www.youtube.com/@CapaCero0`,
     youtubeId: videoId,
+    playlistId: raw.playlistId || baked?.playlistId || null,
     slug: raw.slug || baked?.slug || undefined,
     thumbnail,
     category: category || 'Bambu Studio',

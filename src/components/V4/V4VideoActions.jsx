@@ -1,0 +1,122 @@
+import React from 'react';
+import { Clock, Heart, Play, RotateCcw, X, Youtube } from 'lucide-react';
+import { trackSocialClick, trackSubscribe } from '../../utils/analytics';
+import { formatSecondsToTime } from '../../utils/courseProgress';
+import { getYouTubeWatchUrl } from '../../utils/recommendVideo';
+
+const SUBSCRIBE_URL = 'https://www.youtube.com/@CapaCero0?sub_confirmation=1';
+
+const BIG_BUTTON = 'flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-3 rounded-xl text-[13px] sm:text-sm font-extrabold whitespace-nowrap border transition-all active:scale-[0.98] cursor-pointer';
+const YOUTUBE_BUTTON = `${BIG_BUTTON} bg-red-600 hover:bg-red-500 border-red-400/50 text-white shadow-lg shadow-red-950/40`;
+
+// Los enlaces a YouTube llevan rel="noopener" sin "noreferrer": así YouTube Studio puede atribuir la visita a la web.
+
+/**
+ * Botones grandes bajo el reproductor: ver en YouTube y suscribirse.
+ * Con `subscribeOnly` queda solo el segundo, para no repetir «Ver en YouTube» junto al vídeo recomendado.
+ */
+export function VideoChannelButtons({ video, source, subscribeOnly = false }) {
+  return (
+    <div className={`grid gap-2.5 sm:gap-3 ${subscribeOnly ? 'grid-cols-1' : 'grid-cols-2'}`}>
+      {!subscribeOnly && (
+        <a
+          href={getYouTubeWatchUrl(video)}
+          target="_blank"
+          rel="noopener"
+          onClick={() => trackSocialClick(`YouTube: ver vídeo (${source})`)}
+          className={YOUTUBE_BUTTON}
+        >
+          <Youtube className="w-5 h-5 shrink-0" />
+          <span>Ver en YouTube</span>
+        </a>
+      )}
+      <a
+        href={SUBSCRIBE_URL}
+        target="_blank"
+        rel="noopener"
+        onClick={() => trackSubscribe(`Bajo el vídeo (${source})`, video)}
+        className={`${BIG_BUTTON} bg-zinc-900 hover:bg-zinc-800 border-pink-500/50 hover:border-pink-400 text-pink-100 hover:text-white`}
+      >
+        <Heart className="w-5 h-5 shrink-0 text-pink-400 fill-pink-400/40" />
+        <span>Suscribirme</span>
+      </a>
+    </div>
+  );
+}
+
+/** Recomendación al terminar el vídeo. Va debajo del reproductor y no hace nada hasta que se pulsa. */
+export function NextVideoCard({ nextVideo, isCourseLesson, source, watchHereHref, onWatchHere }) {
+  if (!nextVideo) return null;
+  return (
+    <section
+      aria-label="Siguiente vídeo recomendado"
+      className="bg-zinc-900/90 border border-cyan-500/50 rounded-2xl p-3 sm:p-4 text-left shadow-xl shadow-cyan-950/40 animate-fade-in"
+    >
+      <div className="flex items-center gap-3 sm:gap-4">
+        <img
+          src={nextVideo.thumbnail}
+          alt=""
+          className="w-28 sm:w-40 aspect-video object-cover rounded-xl shrink-0 bg-black"
+        />
+        <div className="min-w-0">
+          <p className="text-xs font-bold text-cyan-300 mb-1">
+            {isCourseLesson ? 'Siguiente lección del curso' : 'Te recomiendo ahora'}
+          </p>
+          <h3 className="text-sm sm:text-base font-bold text-white leading-snug line-clamp-2">{nextVideo.title}</h3>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 mt-3">
+        <a
+          href={getYouTubeWatchUrl(nextVideo)}
+          target="_blank"
+          rel="noopener"
+          onClick={() => trackSocialClick(`YouTube: vídeo recomendado (${source})`)}
+          className={YOUTUBE_BUTTON}
+        >
+          <Youtube className="w-5 h-5 shrink-0" />
+          <span>Ver en YouTube</span>
+        </a>
+        <a
+          href={watchHereHref}
+          onClick={onWatchHere}
+          className={`${BIG_BUTTON} bg-zinc-950 hover:bg-zinc-800 border-zinc-700 text-zinc-200 hover:text-white`}
+        >
+          <Play className="w-4 h-4 shrink-0 fill-current" />
+          <span>Ver aquí</span>
+        </a>
+      </div>
+    </section>
+  );
+}
+
+/** Aviso de progreso guardado: el reproductor ya está colocado en ese punto. */
+export function ResumeNotice({ seconds, onRestart, onClose }) {
+  return (
+    <div className="bg-zinc-900/90 border border-cyan-500/40 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3 text-left">
+      <p className="text-xs sm:text-sm text-zinc-200 flex items-center gap-2">
+        <Clock className="w-4 h-4 text-cyan-300 shrink-0" />
+        <span>
+          Pulsa el play y empezará en <strong className="text-cyan-300">{formatSecondsToTime(seconds)}</strong>
+        </span>
+      </p>
+      <div className="flex items-center gap-2 ml-auto">
+        <button
+          type="button"
+          onClick={onRestart}
+          className="flex items-center gap-1.5 bg-zinc-950 hover:bg-zinc-800 text-zinc-200 hover:text-white border border-zinc-700 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>Desde el inicio</span>
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-2 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+          aria-label="Cerrar aviso"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
