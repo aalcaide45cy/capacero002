@@ -1,7 +1,7 @@
 // api/_lib/newsletter/adminUi.js - /admin/emails: envíos y automatización, plantillas y estadísticas de la newsletter.
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
 import { SITE, campaignEmail, cleanEmail, firstName, oneLine } from './core.js';
-import { lastQueueDay, madrid, nextTemplate } from './auto.js';
+import { lastQueueDay, madrid, nextTemplate, sentThisWeek } from './auto.js';
 import { getConfig, saveConfig } from './config.js';
 import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
@@ -30,14 +30,16 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (when < day) when = day;
     const missing = [!k.v1 && 'la del día de publicación', !k.v2 && 'la del día siguiente'].filter(Boolean);
     return `<div class="card"><h2>Envío automático: ${cfg.on ? '<span class="ok">activado</span>' : 'apagado'}</h2>
-    <p>${next ? `Próximo email: <b>${esc(next.subject)}</b>${cfg.on ? `, el ${when.split('-').reverse().join('/')} a partir de las ${cfg.hour}:00.` : '. Saldrá cuando lo actives.'}` : 'No quedan plantillas aprobadas por enviar.'} <span class="mut">En cola: ${num(k.queue)}.</span></p>
+    <p>${next ? `Próximo email: <b>${esc(next.subject)}</b>${cfg.on ? `, el ${when.split('-').reverse().join('/')} a partir de las ${cfg.time}.` : '. Saldrá cuando lo actives.'}` : 'No quedan plantillas aprobadas por enviar.'} <span class="mut">Enviados en los últimos 7 días: ${num(await sentThisWeek(pool, day))} de ${cfg.max}. En cola: ${num(k.queue)}.</span></p>
     ${missing.length ? `<p class="mut">Para avisar de los vídeos nuevos falta aprobar ${missing.join(' y ')} en <a style="color:var(--acc)" href="${TPL}">Plantillas</a>.</p>` : ''}
     <form method="post" action="/admin/emails/auto">${field(ctx)}
       <div class="row"><div><label for="ae">Un email cada (días)</label><input id="ae" name="every" type="number" min="1" max="60" value="${cfg.every}"></div>
-      <div><label for="ah">Hora de Madrid</label><input id="ah" name="hour" type="number" min="9" max="21" value="${cfg.hour}"></div></div>
+      <div><label for="ah">Hora de Madrid</label><input id="ah" name="time" type="time" min="09:00" max="21:30" value="${cfg.time}"></div>
+      <div><label for="am">Máximo de emails en 7 días</label><input id="am" name="max" type="number" min="1" max="7" value="${cfg.max}"></div></div>
       <div class="chk"><input type="checkbox" name="replace" id="ar"${cfg.replace ? ' checked' : ''}><label for="ar" style="margin:0;color:inherit">Los emails de un vídeo nuevo ocupan el turno de la cola</label></div>
       <div class="chk"><input type="checkbox" name="track" id="at"${cfg.track ? ' checked' : ''}><label for="at" style="margin:0;color:inherit">Medir quién abre y quién pulsa</label></div>
       <p><button class="sec">Guardar ajustes</button></p></form>
+    <p class="mut">Si salen varios vídeos seguidos, los que no quepan en el tope van juntos en el siguiente email. El segundo aviso de un vídeo es el primero que se descarta.</p>
     <form method="post" action="/admin/emails/auto-switch">${field(ctx)}<input type="hidden" name="on" value="${cfg.on ? '' : '1'}">${cfg.on ? '<button class="danger">Apagar el envío automático</button>'
       : ready ? '<button>Activar el envío automático</button> <span class="mut">Escribirá a tus suscriptores sin volver a preguntarte.</span>' : '<span class="mut">Se podrá activar cuando el buzón esté conectado.</span>'}</form></div>`;
   }
@@ -175,7 +177,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const actions = {
     async 'emails/auto'(pool, ctx) {
       const n = (v, min, max, d) => Math.min(max, Math.max(min, parseInt(v, 10) || d));
-      const cfg = await saveConfig(pool, { every: n(ctx.body.every, 1, 60, 3), hour: n(ctx.body.hour, 9, 21, 18), replace: ctx.body.replace === 'on', track: ctx.body.track === 'on' });
+      const cfg = await saveConfig(pool, { every: n(ctx.body.every, 1, 60, 3), time: /^(09|1\d|2[01]):[0-5]\d$/.test(String(ctx.body.time)) ? ctx.body.time : '18:30', max: n(ctx.body.max, 1, 7, 3), replace: ctx.body.replace === 'on', track: ctx.body.track === 'on' });
       await audit(pool, ctx.session, 'email_auto_settings', cfg, ctx.ip);
       return [BACK, 'm', 'Ajustes guardados.'];
     },

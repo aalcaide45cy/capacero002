@@ -32,7 +32,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto']) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes']) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -126,14 +126,15 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match(await post('emails/import', { ok: 'on', curso: 'on', note: 'prueba', rows: 'Nombre\tEmail\nmarta\tmarta@x.es\nLeo\tleo@x.es\nB\tbaja@x.es\nZ\tz@gmail.con' }), /2 contactos listos.*1 se habían dado de baja.*z@gmail\.con/);
     const vid = (id, title, at, extra = '') => pool.query(`INSERT INTO videos (youtube_id, slug, title, description, published_at, delay_hold) VALUES ($1,$1,$2,$3,$4,true)`, [id, title, `Descubre cómo hacerlo tú mismo en casa sin fallos.\n\nLo que aprenderás\n• Punto uno\n• Punto dos\n${extra}`, at]);
     await vid('hVCS-uyGflk', 'Capítulo 1', '2026-06-22'); await vid('bDHWPCaP4EA', 'Pie de rey', '2026-10-16');
-    const at = (d, h) => new Date(`${d}T${String(h - 1).padStart(2, '0')}:10:00Z`); // hora de Madrid en invierno
+    const at = (d, h) => new Date(`${d}T${String(h - 1).padStart(2, '0')}:40:00Z`); // hora de Madrid en invierno
     const go = async (d, h) => { outbox = []; const r = await runAuto(pool, at(d, h)); await processCampaigns(pool); return { ...r, to: outbox.map(m => m.to).sort(), subject: outbox[0]?.subject }; };
     assert.equal((await go('2027-01-10', 18)).skipped, 'desactivado');
     assert.match(await post('emails/auto-switch', { on: '1' }), /activado/);
     await pool.query(`UPDATE settings SET value = value || '{"since":"2027-01-09T00:00:00Z"}' WHERE key = 'newsletter_auto'`);
     assert.equal((await go('2027-01-10', 18)).skipped, 'nada pendiente', 'sin aprobar no sale nada');
     for (const { id: tid } of (await pool.query('SELECT id FROM email_templates')).rows) await post('emails/template-approve', { id: tid, on: '1' });
-    assert.equal((await go('2027-01-10', 17)).skipped, 'nada pendiente');
+    assert.equal((await go('2027-01-10', 17)).skipped, 'hora');
+    assert.equal((await runAuto(pool, new Date('2027-01-10T17:29:00Z'))).skipped, 'hora');
     assert.equal((await go('2027-01-10', 23)).skipped, 'hora');
     let r = await go('2027-01-10', 18);
     assert.deepEqual(r.to, ['leo@x.es', 'marta@x.es']); assert.match(r.subject, /curso de Bambu/);
@@ -141,21 +142,35 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     const mail = outbox[0];
     assert.equal((await go('2027-01-10', 19)).skipped, 'ya hay uno hoy');
     assert.equal((await go('2027-01-12', 18)).skipped, 'nada pendiente');
-    // Un vídeo nuevo: aviso el mismo día aunque no sea la hora de la cola, otro al día siguiente, y la cola espera 3 días
+    // Un vídeo nuevo: aviso el mismo día, otro al día siguiente, y la cola espera 3 días
     await pool.query(`UPDATE videos SET published_at = '2026-01-01'`);
     const realNow = (await pool.query('SELECT now() n')).rows[0].n;
     await vid('nuevonuevo1', 'Título <nuevo>', realNow, 'Este vídeo incluye una colaboración remunerada.');
     await pool.query(`UPDATE settings SET value = value || jsonb_build_object('since', (now() - interval '1 hour')::text) WHERE key = 'newsletter_auto'`);
-    r = await go('2027-01-13', 10);
+    r = await go('2027-01-13', 18);
     assert.equal(r.subject, 'Vídeo nuevo: Título <nuevo>'); assert.equal(r.to.length, 2);
     assert.match(outbox[0].html, /<li[^>]*>Punto uno/); assert.match(outbox[0].html, /Publicidad/); assert.match(outbox[0].text, /watch\?v=nuevonuevo1/);
-    assert.equal((await go('2027-01-14', 10)).skipped, 'nada pendiente');
     r = await go('2027-01-14', 18); assert.match(r.subject, /tiempo a verlo/);
-    assert.equal((await go('2027-01-16', 18)).skipped, 'nada pendiente');
+    // Tope de 3 en 7 días: los días 10, 13 y 14 lo llenan hasta el 17
+    assert.equal((await go('2027-01-16', 18)).skipped, 'tope semanal');
     const [x, y] = await Promise.all([runAuto(pool, at('2027-01-17', 18)), runAuto(pool, at('2027-01-17', 18))]);
     outbox = []; await processCampaigns(pool);
     assert.equal(outbox.length, 2, `dos ejecuciones a la vez no duplican: ${JSON.stringify([x, y])}`); assert.match(outbox[0].subject, /20 mm/);
-    assert.equal((await go('2027-01-25', 18)).skipped, 'nada pendiente', 'cola agotada');
+    // Varios vídeos con el tope lleno: se juntan en el siguiente email, y el segundo aviso cede si hay otro vídeo
+    await vid('nuevonuevo2', 'Dos', realNow); await vid('nuevonuevo3', 'Tres [x]', new Date(realNow.getTime() - 60000), 'Este vídeo incluye una colaboración pagada.');
+    assert.equal((await go('2027-01-19', 18)).skipped, 'tope semanal');
+    r = await go('2027-01-20', 18);
+    assert.equal(r.subject, 'Vídeo nuevo: Dos'); assert.match(outbox[0].text, /También es nuevo:\n\n- Tres x \(https:\/\/www\.youtube\.com\/watch\?v=nuevonuevo3\) \(publicidad\)/);
+    await vid('nuevonuevo4', 'Cuatro', realNow);
+    r = await go('2027-01-21', 18); assert.equal(r.subject, 'Vídeo nuevo: Cuatro'); assert.doesNotMatch(outbox[0].text, /También/);
+    assert.equal((await go('2027-01-24', 18)).skipped, 'nada pendiente', 'una plantilla sin su vídeo en la web se salta');
+    await vid('PCbMinEbUd4', 'Costuras', '2026-08-13'); await vid('utIYIcUG0tM', 'Cajas', '2026-08-25');
+    assert.match((await go('2027-01-27', 18)).subject, /línea vertical/);
+    assert.equal((await go('2027-01-29', 18)).skipped, 'nada pendiente');
+    assert.match((await go('2027-01-30', 18)).subject, /caja perfecta/);
+    assert.equal((await go('2027-02-08', 18)).skipped, 'nada pendiente', 'cola agotada');
+    assert.match(await post('emails/auto', { every: '3', time: '19:15', max: '2', track: 'on', replace: 'on' }), /guardados/);
+    assert.equal((await go('2027-02-08', 18)).skipped, 'hora');
 
     // Medición: abrir, pulsar y baja; un destino cambiado no redirige
     const q = (u) => { const url = new globalThis.URL(u.replaceAll('&amp;', '&')); return Object.fromEntries(url.searchParams); };
@@ -168,9 +183,9 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     await call('POST', 'newsletter/baja', { query: { t: /baja\?t=([\w.-]+)/.exec(mail.text)[1] } });
     assert.deepEqual((await pool.query('SELECT type, count(*)::int n FROM email_events GROUP BY type ORDER BY type')).rows, [{ type: 'click', n: 1 }, { type: 'open', n: 1 }, { type: 'unsub', n: 1 }]);
     const camp = (await pool.query(`SELECT id FROM email_campaigns WHERE subject LIKE 'El curso%'`)).rows[0].id;
-    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /4 plantillas, 4 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 abiertos \(50 %\)/], ['emails/export', {}, /email_id,subject/]]) {
+    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /6 plantillas, 6 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 abiertos \(50 %\)/], ['emails/export', {}, /email_id,subject/]]) {
       const v = await call('GET', p, { cookie, query }); assert.equal(v.status, 200, p); assert.match(v.body, re);
     }
-    for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, kind === 'cola' ? /Hola, Alfonso/ : /Título &lt;nuevo&gt;/);
+    for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, kind === 'cola' ? /Hola, Alfonso/ : /Vídeo|vídeo/);
   });
 }
