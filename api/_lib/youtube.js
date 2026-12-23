@@ -19,6 +19,11 @@ export function cleanVideoTitle(t) {
   return String(t || '').replace(/\s*copiar t[ií]tulo\s*$/i, '').replace(/\s{2,}/g, ' ').trim();
 }
 
+/** El identificador del canal es @capacero0; en las descripciones se coló a veces @CapaCero3D, que no es el canal. */
+export function fixChannelHandle(text) {
+  return String(text || '').replace(/(?<![\w./])@capacero3d(?![\w-])/gi, '@capacero0');
+}
+
 export function generateSlug(title) {
   let s = String(title || '')
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -46,18 +51,18 @@ export async function fetchCandidatesApi(apiKey) {
   if (!listRes.ok) throw new Error(`YouTube playlistItems HTTP ${listRes.status}`);
   const ids = ((await listRes.json()).items || []).map(i => i.contentDetails?.videoId).filter(Boolean);
   if (ids.length === 0) return [];
-  const vidUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics,liveStreamingDetails&id=${ids.join(',')}&key=${apiKey}`;
+  const vidUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics,liveStreamingDetails,status&id=${ids.join(',')}&key=${apiKey}`;
   const vidRes = await fetch(vidUrl, { signal: AbortSignal.timeout(8000) });
   if (!vidRes.ok) throw new Error(`YouTube videos HTTP ${vidRes.status}`);
   const items = (await vidRes.json()).items || [];
-  return Promise.all(items.map(async item => {
+  return Promise.all(items.filter(isPublicItem).map(async item => {
     const dur = parseIsoDuration(item.contentDetails?.duration);
     const live = item.liveStreamingDetails || {};
     const upcoming = item.snippet?.liveBroadcastContent === 'upcoming';
     return {
       id: item.id,
       title: cleanVideoTitle(item.snippet?.title),
-      description: item.snippet?.description || '',
+      description: fixChannelHandle(item.snippet?.description),
       publishedAt: live.scheduledStartTime && upcoming ? live.scheduledStartTime : item.snippet?.publishedAt,
       duration: dur.label,
       durationSeconds: dur.seconds,
@@ -68,6 +73,34 @@ export async function fetchCandidatesApi(apiKey) {
       isShort: await isShortVideo(item.id, dur.seconds)
     };
   }));
+}
+
+const isPublicItem = (item) => item.status?.privacyStatus === 'public';
+
+/**
+ * Estado actual en YouTube de los vídeos indicados: Map id -> datos, solo con los que son públicos.
+ * Los que faltan son privados, ocultos o eliminados. Si falla alguna petición lanza un error,
+ * para no confundir un fallo de YouTube con vídeos que han dejado de ser públicos.
+ */
+export async function fetchPublicVideos(ids, apiKey) {
+  const out = new Map();
+  for (let i = 0; i < ids.length; i += 50) {
+    const url = `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,status&id=${ids.slice(i, i + 50).join(',')}&key=${apiKey}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`YouTube videos HTTP ${res.status}`);
+    const { items } = await res.json();
+    if (!Array.isArray(items)) throw new Error('YouTube videos: respuesta sin lista');
+    for (const item of items.filter(isPublicItem)) {
+      out.set(item.id, {
+        description: fixChannelHandle(item.snippet?.description),
+        views: parseInt(item.statistics?.viewCount || 0, 10),
+        likes: parseInt(item.statistics?.likeCount || 0, 10),
+        comments: parseInt(item.statistics?.commentCount || 0, 10),
+        isScheduled: item.snippet?.liveBroadcastContent === 'upcoming'
+      });
+    }
+  }
+  return out;
 }
 
 // Respaldo sin clave de API: feed RSS oficial (ya excluye los enlaces /shorts/).
@@ -110,15 +143,15 @@ function decodeEntities(t) {
 export async function fetchVideoById(id) {
   const apiKey = process.env.YOUTUBE_API_KEY;
   if (apiKey) {
-    const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics,liveStreamingDetails&id=${id}&key=${apiKey}`, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics,liveStreamingDetails,status&id=${id}&key=${apiKey}`, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`YouTube videos HTTP ${res.status}`);
     const item = ((await res.json()).items || [])[0];
-    if (!item) return null;
+    if (!item || !isPublicItem(item)) return null;
     const dur = parseIsoDuration(item.contentDetails?.duration);
     const live = item.liveStreamingDetails || {};
     const upcoming = item.snippet?.liveBroadcastContent === 'upcoming';
     return {
-      id, title: cleanVideoTitle(item.snippet?.title), description: item.snippet?.description || '',
+      id, title: cleanVideoTitle(item.snippet?.title), description: fixChannelHandle(item.snippet?.description),
       publishedAt: live.scheduledStartTime && upcoming ? live.scheduledStartTime : item.snippet?.publishedAt,
       duration: dur.label, durationSeconds: dur.seconds,
       views: parseInt(item.statistics?.viewCount || 0, 10), likes: parseInt(item.statistics?.likeCount || 0, 10),
@@ -131,7 +164,7 @@ export async function fetchVideoById(id) {
   const html = await res.text();
   const meta = (name) => decodeEntities((html.match(new RegExp(`<meta (?:itemprop|property|name)="${name}" content="([^"]*)"`)) || [])[1]);
   const title = meta('og:title');
-  if (!title) return null;
+  if (!title || /"isUnlisted":true/.test(html)) return null;
   const durMatch = html.match(/"lengthSeconds":"(\d+)"/);
   const seconds = durMatch ? parseInt(durMatch[1], 10) : 0;
   const label = seconds ? (seconds >= 3600 ? `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds % 3600 / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`) : null;

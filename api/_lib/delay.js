@@ -37,9 +37,9 @@ export async function releaseDueVideos(pool) {
   const { rows } = await pool.query(
     `UPDATE videos SET delay_hold = false, updated_at = now()
      WHERE delay_hold AND published_at IS NOT NULL AND published_at <= now() - make_interval(days => $1::int)
-     RETURNING youtube_id, slug, title, is_scheduled, hidden`, [days]);
+     RETURNING youtube_id, slug, title, is_scheduled, hidden, yt_public`, [days]);
   if (!rows.length) return { released: 0, deployTriggered: false, notificationsQueued: 0 };
-  const visible = rows.filter(v => !v.is_scheduled && !v.hidden);
+  const visible = rows.filter(v => !v.is_scheduled && !v.hidden && v.yt_public);
   const notificationsQueued = await queueNewVideoNotifications(pool, visible);
   const deployTriggered = await triggerDeploy();
   return { released: rows.length, deployTriggered, notificationsQueued };

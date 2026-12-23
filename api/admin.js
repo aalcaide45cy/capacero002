@@ -308,7 +308,7 @@ async function pageDashboard(pool, ctx) {
 }
 
 async function pageVideos(pool, ctx) {
-  const { rows } = await pool.query(`SELECT youtube_id, slug, title, published_at, views, hidden, is_featured, is_scheduled, extra->>'category' AS category, delay_hold FROM videos ORDER BY published_at DESC NULLS LAST LIMIT 300`);
+  const { rows } = await pool.query(`SELECT youtube_id, slug, title, published_at, views, hidden, is_featured, is_scheduled, extra->>'category' AS category, delay_hold, yt_public FROM videos ORDER BY published_at DESC NULLS LAST LIMIT 300`);
   const cats = (await pool.query(`SELECT DISTINCT extra->>'category' c FROM videos WHERE extra->>'category' IS NOT NULL ORDER BY 1`)).rows.map(r => r.c);
   const csrf = esc(ctx.session.csrf);
   return `<h1>Vídeos</h1>${flashBox(ctx.query)}
@@ -321,7 +321,7 @@ async function pageVideos(pool, ctx) {
     <button>Añadir vídeo</button></form>
     <p class="mut">Se leen los datos del vídeo, se guarda en la base, se regenera la web y se programa el aviso.</p></div>
   <div class="card scroll"><table><tr><th>Vídeo</th><th>Fecha</th><th>Vistas</th><th></th></tr>
-  ${rows.map(v => `<tr><td><a href="/video/${esc(v.slug)}" style="color:var(--acc)">${esc(v.title)}</a><div class="mut">${esc(v.category || 'sin categoría')}${v.hidden ? ' · <span class="bad">oculto</span>' : ''}${v.is_featured ? ' · ⭐ destacado' : ''}${v.is_scheduled ? ' · programado' : ''}${v.delay_hold ? ' · <span class="bad">retenido</span>' : ''}</div></td>
+  ${rows.map(v => `<tr><td><a href="/video/${esc(v.slug)}" style="color:var(--acc)">${esc(v.title)}</a><div class="mut">${esc(v.category || 'sin categoría')}${v.hidden ? ' · <span class="bad">oculto</span>' : ''}${v.yt_public ? '' : ' · <span class="bad">no público en YouTube</span>'}${v.is_featured ? ' · ⭐ destacado' : ''}${v.is_scheduled ? ' · programado' : ''}${v.delay_hold ? ' · <span class="bad">retenido</span>' : ''}</div></td>
     <td>${fmtDate(v.published_at)}</td><td>${num(v.views)}</td><td style="white-space:nowrap">
     <form class="inline" method="post" action="/admin/videos/toggle"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}"><input type="hidden" name="field" value="hidden"><button class="sec">${v.hidden ? 'Mostrar' : 'Ocultar'}</button></form>
     <form class="inline" method="post" action="/admin/videos/toggle"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}"><input type="hidden" name="field" value="is_featured"><button class="sec">${v.is_featured ? 'Quitar ⭐' : '⭐'}</button></form></td></tr>`).join('')}
@@ -370,8 +370,8 @@ b&&b.addEventListener('click',async()=>{try{
 
 async function pageStats(pool) {
   const [tot, top, subs, runs, vis] = await Promise.all([
-    pool.query(`SELECT coalesce(sum(views),0) v, coalesce(sum(likes),0) l, coalesce(sum(comments),0) c FROM videos WHERE NOT hidden`),
-    pool.query(`SELECT title, slug, views, likes, comments FROM videos WHERE NOT hidden ORDER BY views DESC LIMIT 10`),
+    pool.query(`SELECT coalesce(sum(views),0) v, coalesce(sum(likes),0) l, coalesce(sum(comments),0) c FROM videos WHERE NOT hidden AND yt_public`),
+    pool.query(`SELECT title, slug, views, likes, comments FROM videos WHERE NOT hidden AND yt_public ORDER BY views DESC LIMIT 10`),
     pool.query(`SELECT status, count(*) c FROM push_subscriptions GROUP BY 1`),
     pool.query(`SELECT * FROM sync_runs ORDER BY id DESC LIMIT 15`),
     pool.query(`SELECT date_trunc('day', ts) d, count(*) c, count(DISTINCT visitor_id) u FROM visits WHERE ts > now() - interval '14 days' GROUP BY 1 ORDER BY 1 DESC`)
@@ -393,7 +393,7 @@ async function pageSettings(pool, ctx) {
   const auto = asBool(await getSetting(pool, 'auto_notify_new_video', false));
   const interval = Number(await getSetting(pool, 'sync_interval_minutes', 360)) || 360;
   const delayDays = await getDelayDays(pool);
-  const held = Number((await pool.query(`SELECT count(*) c FROM videos WHERE delay_hold AND NOT hidden`)).rows[0].c);
+  const held = Number((await pool.query(`SELECT count(*) c FROM videos WHERE delay_hold AND NOT hidden AND yt_public`)).rows[0].c);
   const csrf = esc(ctx.session.csrf);
   return `<h1>Ajustes</h1>${flashBox(ctx.query)}
   <div class="card"><h2>Notificaciones</h2><form method="post" action="/admin/settings"><input type="hidden" name="csrf" value="${csrf}">
@@ -494,7 +494,7 @@ async function addVideo(pool, ctx) {
   if ((await pool.query('SELECT 1 FROM videos WHERE youtube_id = $1', [id])).rowCount) return ['e', 'Ese vídeo ya está en la web.'];
   let meta;
   try { meta = await fetchVideoById(id); } catch (err) { return ['e', `No pude leer el vídeo en YouTube: ${err.message}`]; }
-  if (!meta) return ['e', 'YouTube no devuelve datos de ese vídeo (¿es privado o no existe?).'];
+  if (!meta) return ['e', 'YouTube no devuelve datos de ese vídeo (¿es privado, oculto o no existe?). La web solo muestra vídeos públicos.'];
   if (meta.isShort) return ['e', 'Ese vídeo es un Short (un vídeo vertical de hasta 3 minutos); la web solo muestra vídeos largos.'];
   const slug = await insertVideo(pool, meta, { source: 'admin', category: String(ctx.body.category || '').slice(0, 80) || null, keyTip: String(ctx.body.tip || '').slice(0, 300) || null });
   if (!slug) return ['e', 'Ese vídeo ya estaba guardado.'];
