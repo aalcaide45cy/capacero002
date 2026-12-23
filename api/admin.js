@@ -18,7 +18,7 @@ import { makeAccessAdmin, MEMBERS_JS } from './_lib/access/adminUi.js';
 import { googleConfigured } from './_lib/access/google.js';
 import { checkTool, loadAccessContext } from './_lib/access/core.js';
 import { mailConfigured } from './_lib/mail.js';
-import { makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
+import { TEMPLATES_JS, makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
 
 const COOKIE = '__Host-cc_admin';
 const SESSION_HOURS = 12;
@@ -97,11 +97,13 @@ form.inline{display:inline}
 .acts a:hover,.acts button:hover{background:var(--sec2);filter:none}
 .acts button.go{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ok) 38%,transparent)}.acts button.go:hover{background:color-mix(in srgb,var(--ok) 22%,transparent)}
 .acts button.del{color:var(--bad)}
+.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0}.filters input{flex:1 1 240px;width:auto}.filters select{flex:0 1 190px;width:auto}
+.bulk{justify-content:flex-start;margin:0 0 14px}.bulk select{width:auto;height:34px;padding:0 10px;font-size:13px}.pager{justify-content:center;margin-top:16px}.pick{width:34px}.pick input{margin:0}
 .rows td{vertical-align:middle}.rows .acts{min-width:max-content;flex-wrap:nowrap}
 .tabs{display:inline-flex;gap:4px;padding:4px;margin:0 0 18px;border-radius:12px;background:var(--sec);box-shadow:inset 0 0 0 1px var(--line)}
 .tabs a{padding:8px 16px;border-radius:9px;color:var(--mut);text-decoration:none;font-size:14px;font-weight:600}.tabs a:hover{color:var(--text)}.tabs a.on{background:var(--card2);color:var(--text);box-shadow:0 1px 4px var(--shadow)}
 .tag{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap;color:var(--mut);box-shadow:inset 0 0 0 1px var(--line)}.tag.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);box-shadow:none}
-@media(max-width:700px){.rows tr{display:block;padding:14px 0;border-bottom:1px solid var(--line)}.rows tr:first-child{display:none}.rows tr:last-child{border-bottom:0}.rows td{display:block;border:0;padding:4px 0}.rows .acts{min-width:0;flex-wrap:wrap;justify-content:flex-start;margin-top:8px}}
+@media(max-width:700px){.rows tr{display:block;padding:14px 0;border-bottom:1px solid var(--line)}.rows tr:first-child{display:none}.rows tr:last-child{border-bottom:0}.rows td{display:block;border:0;padding:4px 0;width:auto}.rows .acts{min-width:0;flex-wrap:wrap;justify-content:flex-start;margin-top:8px}}
 .row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1 1 200px}
 .qr svg{width:200px;height:200px;background:#fff;padding:8px;border-radius:12px}
 code{background:var(--input);border:1px solid var(--line);padding:2px 7px;border-radius:6px;word-break:break-all;font-size:13px}
@@ -800,7 +802,7 @@ export default async function handler(req, res) {
     const views = { ...ACCESS.views, ...NEWSLETTER.views, '': pageDashboard, videos: pageVideos, models: pageModels, subscribers: pageSubscribers, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     if (!(route in views)) return page(res, 'No encontrado', '<h1>No encontrado</h1>', { nonce, session, status: 404, route });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : '';
+    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'emails/templates' ? TEMPLATES_JS : '';
     return page(res, route || 'Inicio', body, { nonce, session, script, route });
   } catch (err) {
     console.error('admin error:', err);
