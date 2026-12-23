@@ -33,7 +33,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes']) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion']) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -47,7 +47,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.equal((await alta({ email: 'ana@x.es', name: '' })).status, 400);
     assert.equal((await alta({ email: 'bot@x.es', website: 'x' })).status, 200);
     assert.equal(outbox.length, 0);
-    assert.equal((await alta({ email: 'Ana@x.es', interests: ['curso', 'otro'] })).status, 200);
+    assert.equal((await alta({ email: 'Ana@x.es', interests: ['curso', 'otro'], tracking: true })).status, 200);
     assert.equal(outbox.length, 1);
     assert.equal((await subs()).filter(s => s.c).length, 0, 'sin confirmar no hay consentimiento');
 
@@ -57,6 +57,8 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.equal((await subs()).filter(s => s.c).length, 0);
     assert.match((await call('POST', 'newsletter/confirmar', { body: { t: tok } })).body, /ya estás dentro/);
     assert.deepEqual((await subs()).find(s => s.email === 'ana@x.es'), { email: 'ana@x.es', status: 'active', c: true, interests: ['curso'] });
+    const perms = (await pool.query(`SELECT tracking_ok, tracking_at IS NOT NULL dated, tracking_note, consent_note FROM subscribers WHERE email = 'ana@x.es'`)).rows[0];
+    assert.ok(perms.tracking_ok && perms.dated); assert.match(perms.tracking_note, /si abro los emails/); assert.match(perms.consent_note, /Acepto recibir/);
     assert.match((await call('POST', 'newsletter/confirmar', { body: { t: tok } })).body, /Ya habías/);
     assert.equal((await call('GET', 'newsletter/confirmar', { query: { t: 'nada' } })).status, 404);
 
@@ -145,10 +147,12 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.equal((await go('2027-01-10', 17)).skipped, 'hora');
     assert.equal((await runAuto(pool, new Date('2027-01-10T17:29:00Z'))).skipped, 'hora');
     assert.equal((await go('2027-01-10', 23)).skipped, 'hora');
+    await pool.query(`UPDATE subscribers SET tracking_ok = true WHERE email = 'leo@x.es'`);
     let r = await go('2027-01-10', 18);
     assert.deepEqual(r.to, ['leo@x.es', 'marta@x.es']); assert.match(r.subject, /curso de Bambu/);
     assert.match(outbox.find(m => m.to === 'marta@x.es').html, /Hola, Marta:/);
-    const mail = outbox[0];
+    assert.doesNotMatch(outbox.find(m => m.to === 'marta@x.es').html, /newsletter\/(a|c|medicion)\?/, 'sin permiso no se mide');
+    const mail = outbox.find(m => m.to === 'leo@x.es');
     assert.equal((await go('2027-01-10', 19)).skipped, 'ya hay uno hoy');
     assert.equal((await go('2027-01-12', 18)).skipped, 'nada pendiente');
     // Un vídeo nuevo: aviso el mismo día, otro al día siguiente, y la cola espera 3 días
@@ -231,7 +235,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     await pool.query('UPDATE email_templates SET approved = true WHERE position = 2');
     await post('emails/auto', { every: '3', time: '18:30', max: '3', track: 'on', replace: 'on', members: 'on' });
     await go('2027-02-20', 18);
-    assert.match(outbox[0].html, /<a href="[^"]*newsletter\/c[^"]*"><img src="https:\/\/www\.capacero3d\.com\/email\/lleva-once-horas-imprimiendo\.jpg"/);
+    assert.match(outbox.find(m => m.to === 'leo@x.es').html, /<a href="[^"]*newsletter\/c[^"]*"><img src="https:\/\/www\.capacero3d\.com\/email\/lleva-once-horas-imprimiendo\.jpg"/);
     assert.doesNotMatch(outbox[0].html, />Hazte miembro</, 'la membresía se pide una sola vez');
     await pool.query('UPDATE email_templates SET approved = false WHERE position = 2');
 
@@ -265,10 +269,16 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     const go2 = await call('GET', 'newsletter/c', { query: ck });
     assert.equal(go2.status, 302); assert.equal(go2.headers.location, 'https://www.youtube.com/watch?v=hVCS-uyGflk');
     assert.equal((await call('GET', 'newsletter/c', { query: { ...ck, u: 'https://malo.es' } })).status, 404);
+    // Sin permiso no hay píxel ni enlaces de seguimiento, y se puede retirar sin darse de baja
+    const out = /medicion\?t=([\w.-]+)/.exec(mail.text)[1], perm = async () => (await pool.query('SELECT status, tracking_ok, tracking_note FROM subscribers WHERE email = $1', [mail.to])).rows[0];
+    assert.match((await call('GET', 'newsletter/medicion', { query: { t: out } })).body, /<button>No medir/); assert.equal((await perm()).tracking_ok, true);
+    assert.match((await call('POST', 'newsletter/medicion', { body: { t: out } })).body, /Ya no medimos/);
+    assert.equal((await perm()).tracking_ok, false); assert.equal((await perm()).status, 'active');
+    await pool.query(`UPDATE email_events SET at = at - interval '1 hour'`); await call('GET', 'newsletter/a', { query: px });
     await call('POST', 'newsletter/baja', { query: { t: /baja\?t=([\w.-]+)/.exec(mail.text)[1] } });
     assert.deepEqual((await pool.query('SELECT type, count(*)::int n FROM email_events GROUP BY type ORDER BY type')).rows, [{ type: 'click', n: 1 }, { type: 'open', n: 1 }, { type: 'unsub', n: 1 }]);
     const camp = (await pool.query(`SELECT id FROM email_campaigns WHERE subject LIKE 'El curso%'`)).rows[0].id;
-    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /122 plantillas, 6 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 abiertos \(50 %\)/], ['emails/export', {}, /email_id,subject/]]) {
+    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /122 plantillas, 6 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 medidos · 1 abiertos \(100 %\)/], ['emails/export', {}, /email_id,subject/]]) {
       const v = await call('GET', p, { cookie, query }); assert.equal(v.status, 200, p); assert.match(v.body, re);
     }
     for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, kind === 'cola' ? /Hola, Alfonso/ : /Vídeo|vídeo/);

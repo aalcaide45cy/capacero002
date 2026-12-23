@@ -19,6 +19,8 @@ export function readUnsubToken(token) {
   return m && safeEqual(m[2], hmac(m[1], 'newsletter-unsub')) ? m[1] : null;
 }
 export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
+/** Retira el permiso de medición sin darse de baja. Usa la misma firma que la baja. */
+export const untrackUrl = (id, base = SITE) => `${base}/newsletter/medicion?t=${unsubToken(id)}`;
 /** Id de los emails de prueba y vistas previas: su enlace recorre toda la baja sin tocar a ningún suscriptor. */
 export const TEST_ID = '0';
 
@@ -98,11 +100,11 @@ const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) =
 
 /**
  * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
- * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics.
+ * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics: solo si la persona lo aceptó, y con `untrack`, el enlace para retirarlo.
  * `members` añade al final un bloque sobre la membresía, salvo que el email ya trate de eso.
  * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía.
  */
-export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
+export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, untrack = '', members = false } = {}) {
   const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) ? membersBox(campaign.subject) : null;
   const membersUrl = youtubeUrl(MEMBERS_VIDEO.youtube_id);
   const fill = (t) => fillName(t, name);
@@ -126,9 +128,9 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
     subject: oneLine(fill(campaign.subject), 200),
     html: layout({
       preheader: fill(campaign.preheader), hero, content,
-      footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad${delivery ? ' y medición de aperturas' : ''}</a>`
+      footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad</a>${untrack ? ` · <a href="${esc(untrack)}" style="color:#6b7280">No medir si abro los emails</a>` : ''}`
     }),
-    text: `${[bodyToText(before), cardText, bodyToText(after), mention && `${mention[0]}\n${mention[1]}\nHazte miembro: ${membersUrl}`].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
+    text: `${[bodyToText(before), cardText, bodyToText(after), mention && `${mention[0]}\n${mention[1]}\nHazte miembro: ${membersUrl}`].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}${untrack ? `\nNo medir si abro los emails: ${untrack}` : ''}`
   };
 }
 

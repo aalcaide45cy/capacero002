@@ -1,6 +1,6 @@
 // api/_lib/newsletter/campaigns.js - Envío de campañas por tandas. Lo llaman el panel (/admin/emails) y el cron.
 import { mailConfigured, sendMail } from '../mail.js';
-import { MEMBERS_VIDEO, campaignEmail, unsubUrl } from './core.js';
+import { MEMBERS_VIDEO, campaignEmail, unsubUrl, untrackUrl } from './core.js';
 import { getConfig } from './config.js';
 import { isSponsored } from './videoText.js';
 
@@ -49,14 +49,14 @@ export async function processCampaigns(pool, budgetMs = 20000) {
       const { rows } = await pool.query(
         `UPDATE email_deliveries d SET status = 'sending', attempts = attempts + 1, attempted_at = now() FROM subscribers s
          WHERE s.id = d.subscriber_id AND d.id = (SELECT id FROM email_deliveries WHERE campaign_id = $1 AND status = 'pending' ORDER BY attempts, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-         RETURNING d.id, d.attempts, s.id AS subscriber_id, s.email, s.first_name, (s.status = 'active' AND s.consent_marketing) AS ok`, [c.id]);
+         RETURNING d.id, d.attempts, s.id AS subscriber_id, s.email, s.first_name, s.tracking_ok, (s.status = 'active' AND s.consent_marketing) AS ok`, [c.id]);
       const d = rows[0];
       if (!d) break;
       const mark = (status, error = null) => pool.query('UPDATE email_deliveries SET status = $2, error = $3 WHERE id = $1', [d.id, status, error]);
       if (!d.ok) { await mark('skipped'); continue; } // se dio de baja mientras se enviaba
-      const url = unsubUrl(d.subscriber_id);
+      const url = unsubUrl(d.subscriber_id), measured = track && d.tracking_ok;
       try {
-        await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: track ? d.id : null, members: members && c.kind !== 'manual' }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+        await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: measured ? d.id : null, untrack: measured ? untrackUrl(d.subscriber_id) : '', members: members && c.kind !== 'manual' }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
       } catch (err) {
         const msg = String(err.message || err).slice(0, 300);
         if (retryable(err)) {
@@ -73,7 +73,7 @@ export async function processCampaigns(pool, budgetMs = 20000) {
         }
         continue;
       }
-      await mark('sent');
+      await pool.query(`UPDATE email_deliveries SET status = 'sent', error = NULL, tracked = $2 WHERE id = $1`, [d.id, measured]);
       sent++;
     }
     await pool.query(

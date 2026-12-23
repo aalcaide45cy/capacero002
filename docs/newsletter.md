@@ -17,7 +17,7 @@
 - **Plantillas** (`email_templates`, `/admin/emails/templates`): sin aprobar no se envían. Nuevas tandas: una migración con más filas `cola`, siguiendo `position`. El panel busca, filtra por estado y tema (`topic`) y aprueba o descarta en lote (`emails/template-bulk`); una descartada (`discarded`) se puede recuperar y no se envía nunca. Las filas nuevas deben llevar `topic`. La migración 022 dejó la cola en 120 posiciones: las siguientes empiezan en la 121.
   Marcas: `{nombre}`, `{video}` y, en las de vídeo, `{titulo}`, `{resumen}` y `{puntos}`, que `videoText.js` saca de la descripción de YouTube.
   Si falta un dato se quita su párrafo. Los vídeos con colaboración pagada llevan el aviso de publicidad.
-- **Estadísticas** (`email_events`, `/admin/emails/stats`): píxel `/newsletter/a` y enlaces firmados `/newsletter/c`. No se guarda la IP. Se puede apagar en el panel.
+- **Estadísticas** (`email_events`, `/admin/emails/stats`): píxel `/newsletter/a` y enlaces firmados `/newsletter/c`. Solo a quien marcó la casilla opcional (`subscribers.tracking_ok`, con fecha y texto aceptado); los demás, también los importados, reciben el email sin píxel ni enlaces de seguimiento. Se retira en `/newsletter/medicion`. Motivo: art. 22.2 LSSI, informe AEPD 0011/2014 y Directrices 2/2023 del CEPD (píxeles y enlaces). No se guarda la IP. Se puede apagar en el panel.
 - **Importar contactos**: se pegan desde Excel en `/admin/emails`. Las listas de personas nunca se guardan en el repositorio.
 - **Colaboraciones**: el formulario manda copia a `colaboraciones@`; si el SMTP falla se usa `COLLAB_LEGACY_WEBHOOK`.
 - **Pruebas**: `npm test` y `TEST_DATABASE_URL=<postgres de PRUEBA> npm run test:integration` (borra esa base).

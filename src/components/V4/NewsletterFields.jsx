@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, ShieldCheck } from 'lucide-react';
 import { trackEvent } from '../../utils/analytics';
+import { CONSENT_COPY } from '../../utils/newsletterCopy';
 import { stopPopup } from '../../utils/newsletterPopup';
 
 const ERRORS = {
@@ -14,6 +15,7 @@ export default function NewsletterFields({ source, button = 'Apúntame', compact
   const [name, setName] = useState('');
   const [answer, setAnswer] = useState('');
   const [consent, setConsent] = useState(false);
+  const [tracking, setTracking] = useState(false);
   const [website, setWebsite] = useState('');
   const [status, setStatus] = useState('idle'); // 'idle' | 'sending' | 'done'
   const [error, setError] = useState('');
@@ -30,7 +32,7 @@ export default function NewsletterFields({ source, button = 'Apúntame', compact
       const res = await fetch('/newsletter/alta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, consent, website, source }),
+        body: JSON.stringify({ name, email, consent, tracking, website, source }),
         signal: AbortSignal.timeout(25000),
       });
       if (!res.ok) {
@@ -87,7 +89,11 @@ export default function NewsletterFields({ source, button = 'Apúntame', compact
       </div>
       <label className="flex items-start gap-2.5 text-sm text-zinc-300 cursor-pointer">
         <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 w-4 h-4 shrink-0 accent-cyan-500" />
-        <span>Acepto recibir emails de Capa Cero 3D, con estadísticas de lectura, según la <a href="/politica-privacidad#newsletter" className="underline hover:text-cyan-300">política de privacidad</a>.</span>
+        <span>{CONSENT_COPY.emails.split('política')[0]}<a href="/politica-privacidad#newsletter" className="underline hover:text-cyan-300">política de privacidad</a>.</span>
+      </label>
+      <label className="flex items-start gap-2.5 text-sm text-zinc-300 cursor-pointer">
+        <input type="checkbox" checked={tracking} onChange={(e) => setTracking(e.target.checked)} className="mt-0.5 w-4 h-4 shrink-0 accent-cyan-500" />
+        <span>{CONSENT_COPY.tracking}</span>
       </label>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="flex items-center gap-2 text-sm text-zinc-300">
