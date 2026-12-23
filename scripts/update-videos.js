@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { fixChannelHandle } from '../api/_lib/youtube.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -245,12 +246,13 @@ function formatSecondsDuration(sec) {
 async function fetchYouTubeApiStatsBatch(videoIds, apiKey) {
   if (!apiKey || !videoIds || videoIds.length === 0) return new Map();
   const resultMap = new Map();
+  resultMap.complete = false; // true solo si YouTube respondió a todos los lotes
   try {
     console.log(`📡 Consultando YouTube Data API v3 oficial para ${videoIds.length} vídeos...`);
     const chunkSize = 50;
     for (let i = 0; i < videoIds.length; i += chunkSize) {
       const chunk = videoIds.slice(i, i + chunkSize);
-      const url = `https://www.googleapis.com/youtube/v3/videos?part=statistics,snippet,contentDetails,liveStreamingDetails&id=${chunk.join(',')}&key=${apiKey}`;
+      const url = `https://www.googleapis.com/youtube/v3/videos?part=statistics,snippet,contentDetails,liveStreamingDetails,status&id=${chunk.join(',')}&key=${apiKey}`;
       const res = await fetch(url);
       if (!res.ok) {
         console.warn(`⚠️ Error en YouTube API v3 videos.list (HTTP ${res.status})`);
@@ -270,6 +272,7 @@ async function fetchYouTubeApiStatsBatch(videoIds, apiKey) {
           const duration = parseISO8601Duration(content.duration);
 
           resultMap.set(vid, {
+            isPublic: item.status?.privacyStatus === 'public',
             views: stats.viewCount ? parseInt(stats.viewCount, 10) : 0,
             likes: stats.likeCount ? parseInt(stats.likeCount, 10) : 0,
             comments: stats.commentCount ? parseInt(stats.commentCount, 10) : 0,
@@ -283,6 +286,7 @@ async function fetchYouTubeApiStatsBatch(videoIds, apiKey) {
         }
       }
     }
+    resultMap.complete = true;
     console.log(`✅ Obtenidas estadísticas de la API oficial para ${resultMap.size} vídeos.`);
     return resultMap;
   } catch (err) {
@@ -584,7 +588,7 @@ function normalizeVideoRow(raw, index = 0, apiStats = null, liveStats = null, ex
     youtubeId: videoId,
     thumbnail: videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : '/logo-capa-cero-small.png',
     category: category || 'Bambu Studio',
-    description: description || existing?.description || '',
+    description: fixChannelHandle(description || existing?.description),
     consejoClave: consejoClave || existing?.consejoClave || '',
     downloads: (downloads && downloads.length > 0) ? downloads : (existing?.downloads || []),
     isFeatured,
@@ -642,7 +646,8 @@ async function loadRowsFromDb() {
          AND (NOT delay_hold OR (published_at IS NOT NULL AND published_at <= now() - make_interval(days => $1::int)))
        ORDER BY published_at DESC`, [delayDays]);
     if (rows.length === 0) return null;
-    return rows.map(r => {
+    // Fuera los que ya no son públicos en YouTube (lo marca la sincronización).
+    return rows.filter(r => r.yt_public !== false).map(r => {
       const dl = Array.isArray(r.downloads) ? r.downloads : [];
       return {
         id: r.extra?.legacyId || `db-${r.youtube_id}`,
@@ -747,6 +752,10 @@ async function processResults(results) {
           apiStatsMap = await fetchYouTubeApiStatsBatch(allVideoIds, ytApiKey);
         }
 
+        // La web solo muestra vídeos públicos. Se filtra únicamente con una respuesta completa de YouTube y con algún público,
+        // para que un fallo de la API no vacíe el catálogo.
+        const canFilterPublic = apiStatsMap.complete === true && [...apiStatsMap.values()].some(v => v.isPublic);
+
         // Mapa para deduplicar por YouTube ID (conservando el contenido más completo)
         const videosMap = new Map();
 
@@ -760,6 +769,10 @@ async function processResults(results) {
           }
 
           let apiStats = apiStatsMap.get(videoId) || null;
+          if (canFilterPublic && !apiStats?.isPublic) {
+            console.log(`⏭️ Fuera de la web: ${videoId} no es público en YouTube`);
+            continue;
+          }
           let liveStats = null;
 
           // Si no hay datos de la API oficial para este vídeo, o si dura <= 180s y no es un tutorial conocido, consultar player en vivo para verificar si es Short o formato horizontal

@@ -1,6 +1,43 @@
 // api/_lib/sync.js - Sincronización de vídeos del canal con Neon (la usan el cron y el panel /admin).
 import { getDelayDays, queueNewVideoNotifications, releaseDueVideos } from './delay.js';
-import { fetchCandidatesApi, fetchCandidatesRss, generateSlug, triggerDeploy } from './youtube.js';
+import { fetchCandidatesApi, fetchCandidatesRss, fetchPublicVideos, generateSlug, triggerDeploy } from './youtube.js';
+
+/**
+ * Pone al día los vídeos guardados con lo que hay ahora en YouTube. Los que ya no son públicos (ocultos, privados
+ * o eliminados) se marcan con yt_public = false y salen de la web; si vuelven a ser públicos, reaparecen solos.
+ * `hidden` es la decisión manual del panel y aquí no se toca.
+ */
+export async function refreshKnownVideos(pool, ids, apiKey) {
+  const result = { updated: 0, unpublished: [], republished: [], needsDeploy: false };
+  if (!ids.length) return result;
+  const live = await fetchPublicVideos(ids, apiKey);
+  // Que no quede ni uno público apunta a un fallo de YouTube o del canal: mejor no vaciar la web.
+  if (!live.size) throw new Error('YouTube no devuelve ningún vídeo público');
+
+  const { rows } = await pool.query('SELECT youtube_id, description, yt_public, hidden, delay_hold FROM videos');
+  for (const row of rows) {
+    const id = row.youtube_id;
+    const v = live.get(id);
+    const visible = !row.hidden && !row.delay_hold;
+    if (!v) {
+      if (!ids.includes(id) || !row.yt_public) continue;
+      await pool.query('UPDATE videos SET yt_public = false, updated_at = now() WHERE youtube_id = $1', [id]);
+      result.unpublished.push(id);
+      if (visible) result.needsDeploy = true;
+      continue;
+    }
+    const description = v.description || row.description;
+    const r = await pool.query(
+      `UPDATE videos SET views = GREATEST(views, $2), likes = GREATEST(likes, $3), comments = GREATEST(comments, $4),
+         is_scheduled = $5, description = $6, yt_public = true, updated_at = now() WHERE youtube_id = $1`,
+      [id, v.views, v.likes, v.comments, v.isScheduled, description]
+    );
+    result.updated += r.rowCount;
+    if (!row.yt_public) result.republished.push(id);
+    if (visible && (!row.yt_public || description !== row.description)) result.needsDeploy = true;
+  }
+  return result;
+}
 
 export async function runSync(pool, source = 'cron') {
   const { rows: runRows } = await pool.query(`INSERT INTO sync_runs (source) VALUES ($1) RETURNING id`, [source]);
@@ -36,22 +73,19 @@ export async function runSync(pool, source = 'cron') {
       if (r.rowCount) { added++; newVideos.push({ id: v.id, slug, title: v.title, isScheduled: v.isScheduled, held: delayDays > 0 }); }
     }
 
-    // Refrescar estadísticas de los vídeos ya conocidos cuando hay datos de la API.
-    let updated = 0;
-    for (const v of candidates) {
-      if (!knownIds.has(v.id) || !apiKey) continue;
-      const r = await pool.query(
-        `UPDATE videos SET views = GREATEST(views, $2), likes = GREATEST(likes, $3), comments = GREATEST(comments, $4),
-           is_scheduled = $5, updated_at = now() WHERE youtube_id = $1`,
-        [v.id, v.views, v.likes, v.comments, v.isScheduled]
-      );
-      updated += r.rowCount;
+    // Vídeos ya conocidos: estadísticas, descripción y si siguen siendo públicos en YouTube.
+    // Si falla, no se pierde el alta de los nuevos: se reintenta en la próxima sincronización.
+    let refresh = { updated: 0, unpublished: [], republished: [], needsDeploy: false };
+    if (apiKey) {
+      try { refresh = await refreshKnownVideos(pool, [...knownIds], apiKey); }
+      catch (err) { console.error('refresh error:', err); refresh.error = 'fallo'; }
     }
+    const updated = refresh.updated;
 
     // Un vídeo nuevo visible requiere regenerar su página: lanzar un despliegue en Vercel.
     // Los retenidos no aparecen todavía; se liberan (con su despliegue y aviso) cuando vence el plazo.
     const immediate = newVideos.filter(v => !v.held);
-    let deployTriggered = immediate.length > 0 ? await triggerDeploy() : false;
+    let deployTriggered = immediate.length > 0 || refresh.needsDeploy ? await triggerDeploy() : false;
 
     // Aviso push automático (se envía unos minutos después, cuando la página ya está publicada).
     const notified = await queueNewVideoNotifications(pool, immediate.filter(v => !v.isScheduled).map(v => ({ youtube_id: v.id, slug: v.slug, title: v.title })));
@@ -61,7 +95,7 @@ export async function runSync(pool, source = 'cron') {
     deployTriggered = deployTriggered || rel.deployTriggered;
 
     await pool.query(`UPDATE sync_runs SET status='ok', finished_at=now(), new_videos=$2, updated_videos=$3 WHERE id=$1`, [runId, added, updated]);
-    return { new: added, newIds: newVideos.map(v => v.id), updated, method: apiKey ? 'youtube_api' : 'rss', deployTriggered, notificationsQueued: notified + rel.notificationsQueued, held: newVideos.length - immediate.length, released: rel.released };
+    return { new: added, newIds: newVideos.map(v => v.id), updated, unpublished: refresh.unpublished, republished: refresh.republished, refreshError: refresh.error, method: apiKey ? 'youtube_api' : 'rss', deployTriggered, notificationsQueued: notified + rel.notificationsQueued, held: newVideos.length - immediate.length, released: rel.released };
   } catch (err) {
     await pool.query(`UPDATE sync_runs SET status='error', finished_at=now(), error=$2 WHERE id=$1`, [runId, String(err.message).slice(0, 500)]).catch(() => {});
     throw err;
