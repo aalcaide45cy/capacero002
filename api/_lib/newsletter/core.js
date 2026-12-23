@@ -67,13 +67,14 @@ export const bodyToText = (body) => String(body || '').replace(/\r\n?/g, '\n').r
 
 const button = (url, label) => `<a href="${esc(url)}" style="display:inline-block;background:#0b6fb8;color:#ffffff;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">${esc(label)}</a>`;
 
-function layout({ preheader = '', content, footer }) {
+function layout({ preheader = '', hero = '', content, footer }) {
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;background:#eef1f6;font-family:Arial,Helvetica,sans-serif;color:#1f2937">
 <div style="display:none;max-height:0;overflow:hidden">${esc(preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden">
 <tr><td style="background:#0a0b10;padding:18px 26px"><a href="${SITE}/" style="color:#ffffff;text-decoration:none;font-weight:700;font-size:17px"><img src="${SITE}/logo-emblem.png" width="36" height="36" alt="" style="vertical-align:middle;border:0;margin-right:10px">Capa Cero 3D</a></td></tr>
+${hero && `<tr><td style="padding:0">${hero}</td></tr>`}
 <tr><td style="padding:28px 26px;font-size:16px;line-height:1.6">${content}</td></tr>
 <tr><td style="padding:18px 26px;border-top:1px solid #e5e7eb;font-size:12px;line-height:1.6;color:#6b7280">${footer}</td></tr>
 </table></td></tr></table></body></html>`;
@@ -84,15 +85,24 @@ export const youtubeUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 
 // Vídeo que explica la membresía. En YouTube está «oculto» (solo con enlace), así que no figura entre los vídeos de la web.
 export const MEMBERS_VIDEO = { youtube_id: 'skuAHe8m0oQ', title: 'Qué tienes si te haces miembro del canal', sponsored: false };
-const MEMBERS_LINE = `¿Se te resiste una pieza? [Te cuento en 51 segundos cómo te ayudo si eres miembro](${youtubeUrl(MEMBERS_VIDEO.youtube_id)}).`;
+// Bloque final de los emails que no tratan de la membresía. Varía según el asunto para no repetir siempre lo mismo.
+const MEMBERS_BOX = [
+  ['¿Se te resiste una pieza?', 'Los miembros Taller Pro me enseñan la foto en el Discord privado y vemos por dónde empezar.'],
+  ['El vídeo es para todos. El taller, para ti', 'Si te haces miembro Taller Pro, miramos tu pieza, con tu impresora y tu material.'],
+  ['¿Lo pruebas y no te sale?', 'En el Discord de los miembros Taller Pro me lo cuentas y lo resolvemos paso a paso.'],
+  ['Únete al taller', 'Discord privado, ayuda con tus fallos y directos solo para miembros. Está en los niveles Taller Pro.']
+];
+const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) => n + c.codePointAt(0), 0) % MEMBERS_BOX.length];
 
 /**
  * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
  * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics.
- * `members` añade al final una línea sobre la membresía, salvo que el email ya trate de eso.
+ * `members` añade al final un bloque sobre la membresía, salvo que el email ya trate de eso.
+ * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía.
  */
 export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
-  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) ? MEMBERS_LINE : '';
+  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) ? membersBox(campaign.subject) : null;
+  const membersUrl = youtubeUrl(MEMBERS_VIDEO.youtube_id);
   const fill = (t) => fillName(t, name);
   const url = video && youtubeUrl(video.youtube_id);
   const ad = 'Publicidad: este vídeo incluye una colaboración pagada.';
@@ -101,20 +111,22 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const cardText = video ? `${video.title}\n${url}${video.sponsored ? `\n${ad}` : ''}` : '';
   const [before, ...rest] = fill(campaign.body).replace(/\r\n?/g, '\n').split(/^\s*\{video\}\s*$/m);
   const after = rest.join('\n\n');
-  let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention && `<div style="margin:26px 0 0;padding:16px 0 0;border-top:1px solid #e5e7eb;font-size:15px">${bodyToHtml(mention)}</div>`);
+  let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention ? `<div style="margin:28px 0 0;padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(membersUrl)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '');
+  let hero = campaign.image ? `<a href="${esc(membersUrl)}"><img src="${esc(absolute(campaign.image))}" width="600" alt="Qué tienes si te haces miembro" style="display:block;width:100%;max-width:600px;height:auto;border:0"></a>` : '';
   if (delivery) {
     const unesc = (u) => u.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
-    content = content.replace(/href="(https:[^"]+)"/g, (_, u) => `href="${esc(clickUrl(delivery, unesc(u)))}"`);
+    const tracked = (html) => html.replace(/href="(https:[^"]+)"/g, (_, u) => `href="${esc(clickUrl(delivery, unesc(u)))}"`);
+    content = tracked(content); hero = tracked(hero);
     content += `<img src="${esc(openUrl(delivery))}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">`;
   }
   const why = 'Emails de Capa Cero 3D (capacero3d.com). Los recibes porque te apuntaste en la web. Este buzón solo envía: las respuestas no se leen.';
   return {
     subject: oneLine(fill(campaign.subject), 200),
     html: layout({
-      preheader: fill(campaign.preheader), content,
+      preheader: fill(campaign.preheader), hero, content,
       footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad${delivery ? ' y medición de aperturas' : ''}</a>`
     }),
-    text: `${[bodyToText(before), cardText, bodyToText(after), bodyToText(mention)].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
+    text: `${[bodyToText(before), cardText, bodyToText(after), mention && `${mention[0]}\n${mention[1]}\nHazte miembro: ${membersUrl}`].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
   };
 }
 
