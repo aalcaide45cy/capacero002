@@ -4,9 +4,9 @@ import { fileURLToPath } from 'url';
 
 export default defineConfig({
   plugins: [react()],
-  // El formulario de la newsletter solo aparece cuando el servidor puede enviar emails (variables SMTP_* en Vercel).
+  // El formulario de la newsletter solo aparece donde el servidor puede enviar emails: la compilación de Cloudflare lleva NEWSLETTER_FORM=1.
   define: {
-    __NEWSLETTER__: JSON.stringify(Boolean(process.env.SMTP_USER && process.env.SMTP_PASS)),
+    __NEWSLETTER__: JSON.stringify(process.env.NEWSLETTER_FORM === '1'),
   },
   resolve: {
     alias: {
