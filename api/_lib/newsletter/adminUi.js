@@ -17,7 +17,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const field = (ctx, id) => `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">${id ? `<input type="hidden" name="id" value="${id}">` : ''}`;
   const getCampaign = async (pool, id) => (await pool.query('SELECT * FROM email_campaigns WHERE id = $1', [parseInt(id, 10) || 0])).rows[0];
 
-  const tabs = (on) => `<p style="display:flex;gap:18px;flex-wrap:wrap;margin:0 0 18px">${[[BACK, 'Envíos'], [TPL, 'Plantillas'], [`${BACK}/stats`, 'Estadísticas']].map(([h, l]) => h === on ? `<b aria-current="page">${l}</b>` : `<a href="${h}" style="color:var(--acc)">${l}</a>`).join('')}</p>`;
+  const tabs = (on) => `<div class="tabs">${[[BACK, 'Envíos'], [TPL, 'Plantillas'], [`${BACK}/stats`, 'Estadísticas']].map(([h, l]) => `<a href="${h}"${h === on ? ' class="on" aria-current="page"' : ''}>${l}</a>`).join('')}</div>`;
   const pct = (a, b) => b ? `${Math.round(a * 100 / b)} %` : '—';
 
   async function autoCard(pool, ctx, ready) {
@@ -69,15 +69,14 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <div class="row"><div><label for="ev">Vídeo destacado (opcional)</label><select id="ev" name="youtube_id"><option value="">Ninguno</option>${videos.rows.map(v => `<option value="${esc(v.youtube_id)}"${v.youtube_id === c.youtube_id ? ' selected' : ''}>${esc(v.title)}</option>`).join('')}</select></div>
     <div><label for="ea">Para quién</label><select id="ea" name="audience">${Object.entries(AUDIENCES).map(([k, l]) => `<option value="${k}"${k === c.audience ? ' selected' : ''}>${l} (${num(n[k])})</option>`).join('')}</select></div></div>
     <p><button>Guardar borrador</button> ${c.id ? `<a href="${BACK}" style="color:var(--mut)">cancelar</a>` : ''}</p></form></div>
-  <div class="card scroll"><h2>Enviados y borradores</h2><table><tr><th>Email</th><th>Estado</th><th></th></tr>
+  <div class="card scroll"><h2>Enviados y borradores</h2><table class="rows"><tr><th>Email</th><th>Estado</th><th></th></tr>
   ${list.rows.map(r => `<tr><td><b>${esc(r.subject)}</b><div class="mut">${ORIGIN[r.kind] ? `${ORIGIN[r.kind]} · ` : ''}${AUDIENCES[r.audience]} · ${fmtDate(r.finished_at || r.started_at || r.updated_at)}</div></td>
     <td>${STATUS[r.status]}${r.status === 'draft' ? '' : `<div class="mut">${num(r.sent)} de ${num(r.total)} enviados${r.failed ? `, ${num(r.failed)} fallidos` : ''}</div>`}${r.last_error ? `<div class="bad">${esc(r.last_error)}</div>` : ''}</td>
-    <td><a href="/admin/emails/preview?id=${r.id}" target="_blank" rel="noopener">Ver</a>${r.status === 'draft' ? '' : ` · <a href="/admin/emails/stats?id=${r.id}">Estadísticas</a>`}
-    ${r.status === 'draft' ? `· <a href="${BACK}?edit=${r.id}">Editar</a>
-      <form class="inline" method="post" action="/admin/emails/test">${field(ctx, r.id)}<button class="sec">Enviarme una prueba</button></form>
-      <details style="margin-top:8px"><summary style="cursor:pointer">Enviar a ${num(n[r.audience])} persona${n[r.audience] === 1 ? '' : 's'}…</summary><p class="mut">No se puede deshacer.</p><form class="inline" method="post" action="/admin/emails/send">${field(ctx, r.id)}<button>Enviar ahora</button></form></details>
-      <form method="post" action="/admin/emails/delete" style="margin-top:8px">${field(ctx, r.id)}<button class="link">Borrar borrador</button></form>` : ''}
-    ${r.status === 'sending' ? `<form class="inline" method="post" action="/admin/emails/continue">${field(ctx)}<button class="sec">Continuar ahora (quedan ${num(r.left_n)})</button></form>` : ''}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay emails.</td></tr>'}
+    <td><div class="acts"><a href="/admin/emails/preview?id=${r.id}" target="_blank" rel="noopener">Ver</a>${r.status === 'draft' ? `<a href="${BACK}?edit=${r.id}">Editar</a>
+      <form method="post" action="/admin/emails/test">${field(ctx, r.id)}<button>Enviarme una prueba</button></form>
+      <form method="post" action="/admin/emails/delete">${field(ctx, r.id)}<button class="del">Borrar</button></form>` : `<a href="/admin/emails/stats?id=${r.id}">Estadísticas</a>`}
+      ${r.status === 'sending' ? `<form method="post" action="/admin/emails/continue">${field(ctx)}<button class="go">Continuar ahora (quedan ${num(r.left_n)})</button></form>` : ''}</div>
+    ${r.status === 'draft' ? `<details style="margin-top:10px;text-align:right"><summary class="mut" style="cursor:pointer">Enviar a ${num(n[r.audience])} persona${n[r.audience] === 1 ? '' : 's'}…</summary><p class="mut">No se puede deshacer.</p><form method="post" action="/admin/emails/send">${field(ctx, r.id)}<button>Enviar ahora</button></form></details>` : ''}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay emails.</td></tr>'}
   </table></div>
   <div class="card"><h2>Importar contactos</h2><p class="mut">Abre tu Excel, selecciona las filas con la cabecera, copia y pega aquí. Solo se guardan nombre, email y país. Quien ya se dio de baja no vuelve a entrar.</p>
   <form method="post" action="/admin/emails/import">${field(ctx)}<label for="ic">Filas copiadas</label><textarea id="ic" name="rows" rows="5" required></textarea>
@@ -102,12 +101,12 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <label for="tb">Mensaje</label><textarea id="tb" name="body" rows="18" required maxlength="20000">${esc(edit.body)}</textarea>
     <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.kind === 'cola' ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}</p>
     <p><button>Guardar</button> <a href="${TPL}" style="color:var(--mut)">cancelar</a></p></form></div>` : ''}
-  <div class="card scroll"><table><tr><th>Email</th><th>Estado</th><th></th></tr>
+  <div class="card scroll"><table class="rows"><tr><th>Email</th><th>Estado</th><th></th></tr>
   ${rows.map(t => `<tr><td><b>${esc(t.subject)}</b><div class="mut">${KINDS[t.kind]}${t.kind === 'cola' ? ` · n.º ${t.position}` : ''}${t.audience === 'curso' ? ' · solo lista del curso' : ''}</div></td>
-    <td>${t.approved ? '<span class="ok">aprobada</span>' : 'sin aprobar'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}</div>` : ''}</td>
-    <td><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a> · <a href="${TPL}?edit=${t.id}&amp;pg=${pg}">Editar</a>
-      <form class="inline" method="post" action="/admin/emails/template-approve">${field(ctx, t.id)}<input type="hidden" name="on" value="${t.approved ? '' : '1'}"><input type="hidden" name="pg" value="${pg}"><button${t.approved ? ' class="sec"' : ''}>${t.approved ? 'Quitar aprobación' : 'Aprobar'}</button></form>
-      <form class="inline" method="post" action="/admin/emails/template-test">${field(ctx, t.id)}<button class="sec">Enviarme una prueba</button></form></td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay plantillas.</td></tr>'}
+    <td>${t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}</div>` : ''}</td>
+    <td><div class="acts"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${TPL}?edit=${t.id}&amp;pg=${pg}">Editar</a>
+      <form method="post" action="/admin/emails/template-test">${field(ctx, t.id)}<button>Enviarme una prueba</button></form>
+      <form method="post" action="/admin/emails/template-approve">${field(ctx, t.id)}<input type="hidden" name="on" value="${t.approved ? '' : '1'}"><input type="hidden" name="pg" value="${pg}"><button${t.approved ? '' : ' class="go"'}>${t.approved ? 'Quitar aprobación' : 'Aprobar'}</button></form></div></td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay plantillas.</td></tr>'}
   </table>${pages > 1 ? `<p>${pg > 1 ? `<a href="${TPL}?pg=${pg - 1}">Anterior</a> · ` : ''}Página ${pg} de ${pages}${pg < pages ? ` · <a href="${TPL}?pg=${pg + 1}">Siguiente</a>` : ''}</p>` : ''}</div>`;
   }
 
