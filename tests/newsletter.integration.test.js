@@ -33,7 +33,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles']) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1']) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -133,7 +133,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match(await post('emails/auto-switch', { on: '1' }), /activado/);
     await pool.query(`UPDATE settings SET value = value || '{"since":"2027-01-09T00:00:00Z"}' WHERE key = 'newsletter_auto'`);
     assert.equal((await go('2027-01-10', 18)).skipped, 'nada pendiente', 'sin aprobar no sale nada');
-    for (const { id: tid } of (await pool.query('SELECT id FROM email_templates WHERE position <= 4')).rows) await post('emails/template-approve', { id: tid, on: '1' });
+    for (const { id: tid } of (await pool.query('SELECT id FROM email_templates WHERE kind <> \'cola\' OR position IN (1, 7, 13, 19)')).rows) await post('emails/template-approve', { id: tid, on: '1' });
     assert.equal((await go('2027-01-10', 17)).skipped, 'hora');
     assert.equal((await runAuto(pool, new Date('2027-01-10T17:29:00Z'))).skipped, 'hora');
     assert.equal((await go('2027-01-10', 23)).skipped, 'hora');
@@ -175,7 +175,13 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
 
     // Nadie invita a responder al email, y ningún marcador se queda sin rellenar
     const { rows: tpls } = await pool.query('SELECT * FROM email_templates');
-    for (const t of tpls) { assert.doesNotMatch(t.body, /responde (a este|y)|escríbeme|déjala en los comentarios/i, t.subject); assert.doesNotMatch(t.body, /\{\{|\}\}/); assert.doesNotMatch(t.body, /\/join\)/); assert.ok(t.body.includes('sub_confirmation') || (t.youtube_id === 'skuAHe8m0oQ' && /^\{video\}$/m.test(t.body)), t.subject); }
+    for (const t of tpls) { assert.doesNotMatch(t.body, /responde (a este|y)|escríbeme|déjala en los comentarios/i, t.subject); assert.doesNotMatch(t.body, /\{\{|\}\}/); assert.doesNotMatch(t.body, /\/join\)/); 
+      // Cada email pide una cosa: suscribirse (vídeos nuevos y bienvenida del curso) o la membresía (los demás; los que llevan otro vídeo, con la línea final)
+      assert.equal(t.body.includes('sub_confirmation'), t.kind !== 'cola' || t.position === 1, t.subject);
+      if (!t.youtube_id && t.kind === 'cola') { assert.ok(t.body.includes('skuAHe8m0oQ'), t.subject); assert.match(t.body, /Taller Pro/, t.subject); assert.ok(t.topic, t.subject); } }
+    const cola = tpls.filter(t => t.kind === 'cola');
+    assert.deepEqual(cola.map(t => t.position).sort((a, b) => a - b), Array.from({ length: 120 }, (_, i) => i + 1));
+    assert.equal(new Set(cola.map(t => t.subject.toLowerCase())).size, 120, 'asuntos repetidos');
 
     assert.equal((await pool.query("SELECT count(*)::int n FROM email_templates WHERE body LIKE '%Fundador%'")).rows[0].n, 0, 'nombres de nivel que no existen en YouTube');
     assert.equal((await pool.query("SELECT count(*)::int n FROM email_templates WHERE body LIKE '%**Taller Pro-Oferta inicial** y **Taller Pro**%'")).rows[0].n, 2);
@@ -185,19 +191,19 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       const list = async (query) => (await call('GET', 'emails/templates', { cookie, query })).body;
       const before = (await pool.query('SELECT id FROM email_templates WHERE approved')).rows.map(x => x.id);
       const miembros = (await pool.query("SELECT id FROM email_templates WHERE topic = 'Miembros' ORDER BY id")).rows.map(x => x.id);
-      assert.equal(miembros.length, 2); assert.equal(await cnt("topic = ''"), 0);
+      assert.equal(miembros.length, 20); assert.equal(await cnt("topic = ''"), 0);
       const names = (h) => (h.match(/name="ids"/g) || []).length;
-      assert.equal(names(await list({ topic: 'Miembros' })), 2);
-      assert.equal(names(await list({ q: 'batman' })), 1); assert.equal(names(await list({ q: '%' })), 0); assert.equal(names(await list({ q: "'; DROP--" })), 0);
+      assert.equal(names(await list({ topic: 'Miembros' })), 20);
+      assert.equal(names(await list({ q: 'batman' })), 1); assert.equal(names(await list({ q: '%_%' })), 0); assert.equal(names(await list({ q: "'; DROP--" })), 0);
       assert.match(await post('emails/template-bulk', { act: 'on', scope: 'sel' }), /Marca al menos/);
       assert.match(await post('emails/template-bulk', { act: 'on', scope: 'sel', ids: miembros[0] }), /1 plantilla aprobada\./);
-      assert.match(await post('emails/template-bulk', { act: 'on', scope: 'sel', ids: miembros }), /2 plantillas aprobadas/);
+      assert.match(await post('emails/template-bulk', { act: 'on', scope: 'sel', ids: miembros }), /20 plantillas aprobadas/);
       assert.match(await post('emails/template-bulk', { act: 'on', scope: 'all', st: 'no', expect: '3' }), /ha cambiado/);
-      const loc = await post('emails/template-bulk', { act: 'out', scope: 'all', topic: 'Miembros', expect: '2', pg: '1' });
-      assert.match(loc, /topic=Miembros/); assert.match(loc, /2 plantillas descartadas/);
+      const loc = await post('emails/template-bulk', { act: 'out', scope: 'all', topic: 'Miembros', expect: '20', pg: '1' });
+      assert.match(loc, /topic=Miembros/); assert.match(loc, /20 plantillas descartadas/);
       assert.equal(await cnt("topic = 'Miembros' AND approved"), 0); assert.equal(names(await list({ topic: 'Miembros' })), 0);
       await post('emails/template-approve', { id: miembros[0], on: '1' }); assert.equal(await cnt('approved AND discarded'), 0, 'una descartada no se aprueba');
-      assert.match(await post('emails/template-bulk', { act: 'back', scope: 'all', st: 'fuera', expect: '2' }), /2 plantillas recuperadas/);
+      assert.match(await post('emails/template-bulk', { act: 'back', scope: 'all', st: 'fuera', expect: '20' }), /20 plantillas recuperadas/);
       const no = await cnt('NOT approved AND NOT discarded');
       assert.match(await post('emails/template-bulk', { act: 'on', scope: 'all', st: 'no', expect: String(no) }), new RegExp(`${no} plantillas aprobadas`));
       await pool.query('UPDATE email_templates SET approved = id = ANY($1)', [before]);
@@ -205,9 +211,9 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
 
     // Membresía: sus dos plantillas salen aunque el vídeo no esté en la web, y los demás automáticos llevan la línea final
     const { nextTemplate } = await import('../api/_lib/newsletter/auto.js');
-    await pool.query('UPDATE email_templates SET approved = true WHERE position = 9');
-    assert.equal((await nextTemplate(pool)).position, 9);
-    await pool.query('UPDATE email_templates SET approved = false WHERE position = 9');
+    await pool.query('UPDATE email_templates SET approved = true WHERE position = 49');
+    assert.equal((await nextTemplate(pool)).position, 49);
+    await pool.query('UPDATE email_templates SET approved = false WHERE position = 49');
 
     // Vídeo primero para miembros: no entra hasta que pasa a público, y entonces cuenta como nuevo aunque sea antiguo
     {
@@ -242,7 +248,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     await call('POST', 'newsletter/baja', { query: { t: /baja\?t=([\w.-]+)/.exec(mail.text)[1] } });
     assert.deepEqual((await pool.query('SELECT type, count(*)::int n FROM email_events GROUP BY type ORDER BY type')).rows, [{ type: 'click', n: 1 }, { type: 'open', n: 1 }, { type: 'unsub', n: 1 }]);
     const camp = (await pool.query(`SELECT id FROM email_campaigns WHERE subject LIKE 'El curso%'`)).rows[0].id;
-    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /23 plantillas, 6 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 abiertos \(50 %\)/], ['emails/export', {}, /email_id,subject/]]) {
+    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /122 plantillas, 6 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 abiertos \(50 %\)/], ['emails/export', {}, /email_id,subject/]]) {
       const v = await call('GET', p, { cookie, query }); assert.equal(v.status, 200, p); assert.match(v.body, re);
     }
     for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, kind === 'cola' ? /Hola, Alfonso/ : /Vídeo|vídeo/);
