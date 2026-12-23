@@ -58,7 +58,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match((await call('POST', 'newsletter/confirmar', { body: { t: tok } })).body, /ya estás dentro/);
     assert.deepEqual((await subs()).find(s => s.email === 'ana@x.es'), { email: 'ana@x.es', status: 'active', c: true, interests: ['curso'] });
     const perms = (await pool.query(`SELECT tracking_ok, tracking_at IS NOT NULL dated, tracking_note, consent_note FROM subscribers WHERE email = 'ana@x.es'`)).rows[0];
-    assert.ok(perms.tracking_ok && perms.dated); assert.match(perms.tracking_note, /fines estadísticos/); assert.match(perms.consent_note, /Acepto recibir/);
+    assert.ok(perms.tracking_ok && perms.dated); assert.match(perms.tracking_note, /acepto la política de privacidad/); assert.match(perms.consent_note, /Acepto recibir/);
     assert.match((await call('POST', 'newsletter/confirmar', { body: { t: tok } })).body, /Ya habías/);
     assert.equal((await call('GET', 'newsletter/confirmar', { query: { t: 'nada' } })).status, 404);
 
