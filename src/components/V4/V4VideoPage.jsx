@@ -8,7 +8,7 @@ import { initAnalyticsSession, trackSocialClick } from '../../utils/analytics';
 import { getVideoPlaybackTime } from '../../utils/courseProgress';
 import { extractCourseKey, getNextVideo, getYouTubeWatchUrl } from '../../utils/recommendVideo';
 import { useLessonPlayer } from './useLessonPlayer';
-import { NextVideoCard, ResumeNotice, VideoChannelButtons } from './V4VideoActions';
+import { NextVideoCard, RejectedCookiesNotice, ResumeNotice, VideoChannelButtons } from './V4VideoActions';
 import V4CircuitBackground from './V4CircuitBackground';
 import V4Footer from './V4Footer';
 
@@ -247,6 +247,7 @@ export default function V4VideoPage() {
             />
           )}
           <VideoChannelButtons video={video} source="página" subscribeOnly={hasEnded && Boolean(nextVideo)} />
+          <RejectedCookiesNotice />
         </div>
 
         {/* Título y metadatos */}

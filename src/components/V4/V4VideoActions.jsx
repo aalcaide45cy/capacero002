@@ -1,6 +1,7 @@
-import React from 'react';
-import { Clock, Heart, Play, RotateCcw, X, Youtube } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Clock, Cookie, Heart, Play, RotateCcw, X, Youtube } from 'lucide-react';
 import { trackSocialClick, trackSubscribe } from '../../utils/analytics';
+import { getConsent, onConsentChange, setConsent } from '../../utils/cookieConsent';
 import { formatSecondsToTime } from '../../utils/courseProgress';
 import { getYouTubeWatchUrl } from '../../utils/recommendVideo';
 
@@ -118,5 +119,34 @@ export function ResumeNotice({ seconds, onRestart, onClose }) {
         </button>
       </div>
     </div>
+  );
+}
+
+/** Solo para quien rechazó las cookies: puede cambiar de opinión. El vídeo se ve igual en los dos casos. */
+export function RejectedCookiesNotice() {
+  const [isRejected, setIsRejected] = useState(() => getConsent() === 'rejected');
+  useEffect(() => onConsentChange((accepted) => setIsRejected(!accepted)), []);
+
+  if (!isRejected) return null;
+  return (
+    <aside
+      aria-label="Cookies rechazadas"
+      className="bg-zinc-950 border border-zinc-800 rounded-2xl px-3 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 text-left"
+    >
+      <p className="flex-1 basis-60 text-xs sm:text-sm text-zinc-400 leading-relaxed flex items-start gap-2">
+        <Cookie className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
+        <span>
+          Aceptar cookies ayuda a mantener esta web gratis: miden las visitas y personalizan los anuncios de los vídeos.{' '}
+          <a href="/politica-privacidad#cookies" className="text-zinc-300 underline hover:text-white">Más información</a>
+        </span>
+      </p>
+      <button
+        type="button"
+        onClick={() => setConsent(true)}
+        className="ml-auto bg-zinc-900 hover:bg-zinc-800 text-zinc-200 hover:text-white border border-zinc-700 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+      >
+        Aceptar cookies
+      </button>
+    </aside>
   );
 }
