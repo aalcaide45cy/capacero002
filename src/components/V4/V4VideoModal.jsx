@@ -16,7 +16,7 @@ import {
 } from '../../utils/courseProgress';
 import { extractCourseKey, getCourseVideos, getNextVideo, getYouTubeWatchUrl } from '../../utils/recommendVideo';
 import { useLessonPlayer } from './useLessonPlayer';
-import { NextVideoCard, ResumeNotice, VideoChannelButtons } from './V4VideoActions';
+import { NextVideoCard, RejectedCookiesNotice, ResumeNotice, VideoChannelButtons } from './V4VideoActions';
 
 // Formateador de fecha amigable en español (ej: 12 may 2024)
 function formatPublishedDate(dateStr) {
@@ -385,6 +385,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, allVideos 
                     />
                   )}
                   <VideoChannelButtons video={video} source="ventana" subscribeOnly={hasEnded && Boolean(nextVideo)} />
+                  <RejectedCookiesNotice />
                 </div>
 
                 {/* ================= METADATA BAR (LIMPIA, SIN SCROLLBAR HORIZONTAL Y SIN BOTÓN GUARDAR NI NIVEL) ================= */}
