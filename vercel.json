@@ -1,7 +1,11 @@
 {
     "functions": {
-        "api/admin.js": { "maxDuration": 60 },
-        "api/cron-sync.js": { "maxDuration": 60 }
+        "api/admin.js": {
+            "maxDuration": 60
+        },
+        "api/cron-sync.js": {
+            "maxDuration": 60
+        }
     },
     "redirects": [
         {
@@ -550,35 +554,125 @@
         }
     ],
     "crons": [
-        { "path": "/api/cron-sync", "schedule": "0 7 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 8 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 9 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 10 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 11 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 12 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 13 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 14 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 15 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 16 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 17 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 18 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 19 * * *" },
-        { "path": "/api/cron-sync", "schedule": "0 20 * * *" },
-        { "path": "/api/cron-sync", "schedule": "10 16 * * *" },
-        { "path": "/api/cron-sync", "schedule": "20 16 * * *" },
-        { "path": "/api/cron-sync", "schedule": "30 16 * * *" },
-        { "path": "/api/cron-sync", "schedule": "35 16 * * *" },
-        { "path": "/api/cron-sync", "schedule": "40 16 * * *" },
-        { "path": "/api/cron-sync", "schedule": "45 16 * * *" },
-        { "path": "/api/cron-sync", "schedule": "50 16 * * *" },
-        { "path": "/api/cron-sync", "schedule": "55 16 * * *" },
-        { "path": "/api/cron-sync", "schedule": "10 17 * * *" },
-        { "path": "/api/cron-sync", "schedule": "20 17 * * *" },
-        { "path": "/api/cron-sync", "schedule": "30 17 * * *" },
-        { "path": "/api/cron-sync", "schedule": "35 17 * * *" },
-        { "path": "/api/cron-sync", "schedule": "40 17 * * *" },
-        { "path": "/api/cron-sync", "schedule": "45 17 * * *" },
-        { "path": "/api/cron-sync", "schedule": "50 17 * * *" },
-        { "path": "/api/cron-sync", "schedule": "55 17 * * *" }
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 7 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 8 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 9 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 10 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 11 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 12 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 13 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 14 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 15 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 16 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 17 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 18 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 19 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "0 20 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "10 16 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "20 16 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "30 16 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "35 16 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "40 16 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "45 16 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "50 16 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "55 16 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "10 17 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "20 17 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "30 17 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "35 17 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "40 17 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "45 17 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "50 17 * * *"
+        },
+        {
+            "path": "/api/cron-sync",
+            "schedule": "55 17 * * *"
+        }
     ]
 }
