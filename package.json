@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "update-data": "node scripts/update-videos.js",
     "update-seo": "node scripts/update-seo-sitemap.js",
-    "prebuild": "node scripts/cloudflare-copy-secrets.js && node scripts/db/migrate.js --soft && npm run update-data && npm run update-seo",
+    "prebuild": "node scripts/db/migrate.js --soft && npm run update-data && npm run update-seo",
     "postbuild": "node scripts/prerender-videos.js && node scripts/prerender-tp.js && node scripts/seo-audit.js",
     "test": "node --test tests/dieta.test.js tests/qpush.test.js tests/access.test.js tests/sync.test.js tests/recommend.test.js tests/newsletter.test.js tests/cloudflare.test.js",
     "qpush:jsqr": "node scripts/qpush-bundle-jsqr.js",
