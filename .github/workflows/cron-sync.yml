@@ -15,7 +15,7 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           if [ -z "$CRON_SECRET" ]; then
-            echo "::notice::Sin secreto CRON_SECRET en GitHub: se omite (la búsqueda diaria la hace Vercel Cron)."
+            echo "::notice::Sin secreto CRON_SECRET en GitHub: se omite (la búsqueda la hace el horario de Cloudflare)."
             exit 0
           fi
           # El DNS del dominio falla a veces de forma transitoria ("Could not resolve host"),

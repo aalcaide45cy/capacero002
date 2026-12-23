@@ -17,8 +17,9 @@
   },
   "durable_objects": { "bindings": [{ "name": "API", "class_name": "ApiServer" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ApiServer"] }],
-  // Sin horarios hasta cambiar el dominio: con los de Vercel activos se harían dos veces las mismas tareas (docs/cloudflare.md).
-  "triggers": { "crons": [] },
+  // Tareas programadas (UTC): cada 30 minutos, y más seguido en la franja de envío de la newsletter. No poner horarios también en vercel.json.
+  // Más a menudo mantendría Neon despierta casi todo el día y podría agotar sus horas gratis.
+  "triggers": { "crons": ["*/30 * * * *", "10,20,35,40,45,50,55 16-17 * * *"] },
   "observability": { "enabled": true },
   "workers_dev": true,
   "preview_urls": false,

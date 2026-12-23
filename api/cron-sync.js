@@ -1,5 +1,5 @@
 // api/cron-sync.js - Busca vídeos nuevos del canal en YouTube y los guarda en Neon.
-// Protegido con CRON_SECRET (cabecera Authorization: Bearer ...). Lo llaman Vercel Cron y GitHub Actions.
+// Protegido con CRON_SECRET (cabecera Authorization: Bearer ...). Lo llaman los horarios de wrangler.jsonc (Cloudflare) y GitHub Actions.
 import { getPool } from './_lib/db.js';
 import { timingSafeCompare } from './_lib/auth.js';
 import { runSync } from './_lib/sync.js';
