@@ -8,6 +8,11 @@ const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../db
 const url = process.env.DATABASE_URL_MIGRATIONS;
 // Con --soft (compilación en Vercel) un fallo o la falta de credenciales no impide publicar la web.
 const soft = process.argv.includes('--soft');
+// Mientras Vercel y Cloudflare compilen a la vez, solo una de las dos aplica las migraciones.
+if (process.env.SKIP_MIGRATIONS === '1') {
+  console.log('Migraciones omitidas (SKIP_MIGRATIONS)');
+  process.exit(0);
+}
 if (!url) {
   console.error('Falta DATABASE_URL_MIGRATIONS');
   process.exit(soft ? 0 : 1);
