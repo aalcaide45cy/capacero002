@@ -3,6 +3,7 @@
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
 import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, readTrack, readUnsubToken } from './core.js';
+import { CONSENT_COPY } from '../../../src/utils/newsletterCopy.js';
 import { ORIGINS } from '../origins.js';
 
 const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
@@ -38,8 +39,8 @@ async function subscribe(pool, req, res) {
   const interests = INTERESTS.filter(i => Array.isArray(b.interests) && b.interests.includes(i));
   const token = randomToken(32);
   const { rows } = await pool.query(
-    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash]);
+    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true]);
   const base = origin === 'https://capacero3d.com' ? SITE : origin;
   try {
     await sendMail({ to: email, ...confirmEmail(`${base}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso') }) });
@@ -64,17 +65,19 @@ async function confirm(pool, req, res) {
   if (req.method !== 'POST') return html(res, 'Confirma tu suscripción', `<p>Vas a recibir las novedades de Capa Cero 3D en <b>${esc(r.email)}</b>.</p>${tokenForm('confirmar', token, 'Confirmar')}`);
   await pool.query(
     `WITH req AS (UPDATE newsletter_requests SET confirmed_at = now() WHERE id = $1 AND confirmed_at IS NULL RETURNING *)
-     INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at)
-     SELECT email, first_name, interests, source, 'active', true, 'Formulario web con confirmación por email', now() FROM req
+     INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, tracking_ok, tracking_note, tracking_at)
+     SELECT email, first_name, interests, source, 'active', true, $2, now(), tracking, CASE WHEN tracking THEN $3 END, CASE WHEN tracking THEN now() END FROM req
      ON CONFLICT (lower(email)) DO UPDATE SET status = 'active', consent_marketing = true, consent_note = EXCLUDED.consent_note, consent_at = now(), unsubscribed_at = NULL,
+       tracking_ok = EXCLUDED.tracking_ok, tracking_note = EXCLUDED.tracking_note, tracking_at = EXCLUDED.tracking_at,
        first_name = coalesce(subscribers.first_name, EXCLUDED.first_name),
-       interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests))`, [r.id]);
+       interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests))`,
+    [r.id, `Formulario web con confirmación por email: «${CONSENT_COPY}»`, `Formulario web: «${CONSENT_COPY}»`]);
   return html(res, '¡Listo, ya estás dentro!', '<p>Te escribiremos cuando haya novedades. Puedes darte de baja desde cualquier email.</p>');
 }
 
 /** La baja se apunta al último email recibido, para saber cuál la provocó. */
 const unsubscribeById = (db, id) => db.query(
-  `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id)
+  `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id)
    INSERT INTO email_events (delivery_id, type) SELECT d.id, 'unsub' FROM u JOIN email_deliveries d ON d.subscriber_id = u.id AND d.status = 'sent' ORDER BY d.attempted_at DESC LIMIT 1`, [id]);
 
 /** Enlace de un email de prueba: da de baja a un suscriptor inventado y lo deshace todo. ¿Ha funcionado? */
@@ -105,10 +108,19 @@ async function unsubscribe(pool, req, res) {
   return html(res, 'Baja hecha', '<p>No recibirás más emails. Puedes volver a apuntarte cuando quieras.</p>');
 }
 
+async function untrack(pool, req, res) {
+  const token = tokenOf(req);
+  const id = readUnsubToken(token);
+  if (!id) return html(res, 'Enlace no válido', '<p>Usa el enlace que aparece al final de nuestros emails.</p>', 404);
+  if (req.method !== 'POST') return html(res, 'No medir si abro los emails', `<p>Seguirás recibiendo los emails, pero sin que veamos si los abres ni qué pulsas.</p>${tokenForm('medicion', token, 'No medir')}`);
+  await pool.query(`UPDATE subscribers SET tracking_ok = false, tracking_at = now(), tracking_note = 'Retirado desde el enlace de un email' WHERE id = $1 AND tracking_ok`, [id]);
+  return html(res, 'Hecho', '<p>Ya no medimos si abres nuestros emails. Los seguirás recibiendo igual.</p>');
+}
+
 const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
-/** Se guarda como mucho un suceso igual por minuto y envío, para que nadie infle los datos recargando. */
+/** Solo si el permiso sigue en pie: un email ya enviado conserva su píxel aunque después se retire. Se guarda como mucho un suceso igual por minuto y envío, para que nadie infle los datos recargando. */
 const addEvent = (pool, id, type, url = null) => pool.query(
-  `INSERT INTO email_events (delivery_id, type, url) SELECT id, $2, $3 FROM email_deliveries WHERE id = $1
+  `INSERT INTO email_events (delivery_id, type, url) SELECT d.id, $2, $3 FROM email_deliveries d JOIN subscribers s ON s.id = d.subscriber_id AND s.tracking_ok WHERE d.id = $1
      AND NOT EXISTS (SELECT 1 FROM email_events WHERE delivery_id = $1 AND type = $2 AND url IS NOT DISTINCT FROM $3 AND at > now() - interval '1 minute')`, [id, type, url]);
 
 async function opened(pool, req, res) {
@@ -137,6 +149,7 @@ export async function newsletterHandler(req, res, route, { pool }) {
     if (sub === 'c') return await clicked(pool, req, res);
     if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
     if (sub === 'confirmar') return await confirm(pool, req, res);
+    if (sub === 'medicion') return await untrack(pool, req, res);
     if (sub === 'baja') return await unsubscribe(pool, req, res);
     return html(res, 'Página no encontrada', '', 404);
   } catch (err) {

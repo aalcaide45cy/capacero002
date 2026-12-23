@@ -3,7 +3,7 @@
 - **Buzón**: SMTP de IONOS (`api/_lib/mail.js`). Secretos del Worker en Cloudflare: `SMTP_USER` (dirección del buzón) y `SMTP_PASS`. Opcionales:
   `SMTP_HOST` (por defecto `smtp.ionos.es`), `SMTP_PORT` (465), `SMTP_FROM_NAME` y `COLLAB_TO`. Al guardarlas se aplican solas.
   Sin ellas no se envía nada. El formulario se muestra con la variable de compilación `NEWSLETTER_FORM=1` (sin ella, no aparece). Cambiar de proveedor es cambiar estas variables.
-- **Alta**: formulario del pie (`NewsletterForm.jsx`, enlace directo `/#newsletter`) → `/newsletter/alta` → email de confirmación → `/newsletter/confirmar`.
+- **Alta**: línea bajo el buscador de la portada (`NewsletterLine.jsx`, enlace directo `/#newsletter`) o ventana (`NewsletterPopup.jsx`; cuándo sale, en `src/utils/newsletterPopup.js`; textos de los dos, en `src/utils/newsletterCopy.js`) → `/newsletter/alta` → email de confirmación → `/newsletter/confirmar`.
   Solo al confirmar se crea o actualiza la fila de `subscribers` con consentimiento.
 - **Baja**: enlace firmado en cada email (`/newsletter/baja`) y botón de baja de Gmail/Outlook (`List-Unsubscribe`). En las pruebas y vistas previas el enlace hace la baja sobre un suscriptor inventado y la deshace: sirve para comprobar que funciona sin dar de baja a nadie.
 - **Envío**: `/admin/emails` (borrador, vista previa, prueba y envío). Solo a suscriptores activos con consentimiento.
@@ -17,7 +17,7 @@
 - **Plantillas** (`email_templates`, `/admin/emails/templates`): sin aprobar no se envían. Nuevas tandas: una migración con más filas `cola`, siguiendo `position`. El panel busca, filtra por estado y tema (`topic`) y aprueba o descarta en lote (`emails/template-bulk`); una descartada (`discarded`) se puede recuperar y no se envía nunca. Las filas nuevas deben llevar `topic`. La migración 022 dejó la cola en 120 posiciones: las siguientes empiezan en la 121.
   Marcas: `{nombre}`, `{video}` y, en las de vídeo, `{titulo}`, `{resumen}` y `{puntos}`, que `videoText.js` saca de la descripción de YouTube.
   Si falta un dato se quita su párrafo. Los vídeos con colaboración pagada llevan el aviso de publicidad.
-- **Estadísticas** (`email_events`, `/admin/emails/stats`): píxel `/newsletter/a` y enlaces firmados `/newsletter/c`. No se guarda la IP. Se puede apagar en el panel.
+- **Estadísticas** (`email_events`, `/admin/emails/stats`): píxel `/newsletter/a` y enlaces firmados `/newsletter/c`. Solo a quien lo aceptó en la casilla del formulario (`subscribers.tracking_ok`, con fecha y texto aceptado); los demás, también los importados, reciben el email sin píxel ni enlaces de seguimiento. Se retira en `/newsletter/medicion`. Motivo: art. 22.2 LSSI, informe AEPD 0011/2014 y Directrices 2/2023 del CEPD (píxeles y enlaces). No se guarda la IP. Se puede apagar en el panel.
 - **Importar contactos**: se pegan desde Excel en `/admin/emails`. Las listas de personas nunca se guardan en el repositorio.
 - **Colaboraciones**: el formulario manda copia a `colaboraciones@`; si el SMTP falla se usa `COLLAB_LEGACY_WEBHOOK`.
 - **Pruebas**: `npm test` y `TEST_DATABASE_URL=<postgres de PRUEBA> npm run test:integration` (borra esa base).
