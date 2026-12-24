@@ -71,8 +71,9 @@ test('importar contactos pegados desde Excel', () => {
 test('ilustración arriba y recuadro de miembros solo cuando el email no trata ya de eso', () => {
   const c = { subject: 'S', preheader: '', body: 'Hola', image: '/email/x.jpg' };
   const m = campaignEmail(c, null, 'https://x.es/baja', { members: true });
-  assert.match(m.html, /<img src="https:\/\/www\.capacero3d\.com\/email\/x\.jpg"/);
-  assert.match(m.html, />Hazte miembro</); assert.match(m.text, /Hazte miembro: https/);
+  assert.match(m.html, /<img src="https:\/\/capacero3d\.aalcaide45cy\.workers\.dev\/email\/x\.jpg"/);
+  assert.match(m.html, />Hazte miembro</); assert.match(m.text, /Hazte miembro: https.+\/join\b/);
+  assert.match(m.html, /\/channel\/[^"]+\/join"[^>]*>Hazte miembro</, 'el botón abre las suscripciones, no un vídeo');
   const own = campaignEmail({ ...c, image: null, body: '[[Ver]](https://www.youtube.com/watch?v=skuAHe8m0oQ)' }, null, 'https://x.es/baja', { members: true });
   assert.doesNotMatch(own.html, />Hazte miembro</); assert.doesNotMatch(own.html, /\/email\//);
   assert.doesNotMatch(campaignEmail(c, null, 'https://x.es/baja').html, />Hazte miembro</);

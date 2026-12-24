@@ -278,7 +278,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     await pool.query('UPDATE email_templates SET approved = true WHERE position = 2');
     await post('emails/auto', { every: '3', time: '18:30', max: '3', track: 'on', replace: 'on', members: 'on', ...ALL });
     await go('2027-02-20', 18);
-    assert.match(outbox.find(m => m.to === 'leo@x.es').html, /<a href="[^"]*newsletter\/c[^"]*"><img src="https:\/\/www\.capacero3d\.com\/email\/lleva-once-horas-imprimiendo\.jpg"/);
+    assert.match(outbox.find(m => m.to === 'leo@x.es').html, /<a href="[^"]*newsletter\/c[^"]*"><img src="https:\/\/capacero3d\.aalcaide45cy\.workers\.dev\/email\/lleva-once-horas-imprimiendo\.jpg"/);
     assert.doesNotMatch(outbox[0].html, />Hazte miembro</, 'la membresía se pide una sola vez');
     await pool.query('UPDATE email_templates SET approved = false WHERE position = 2');
 
