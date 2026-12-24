@@ -28,6 +28,8 @@ export const UNSUB_REASONS = {
 };
 export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
 /** Retira el permiso de medición sin darse de baja. Usa la misma firma que la baja. */
+/** Nota de quien se mide sin haberlo aceptado (importados y añadidos a mano). Nunca lleva fecha: no hubo aceptación. */
+export const ADMIN_TRACKING = 'Medido por decisión del administrador, sin aceptación de la persona';
 export const untrackUrl = (id, base = SITE) => `${base}/newsletter/medicion?t=${unsubToken(id)}`;
 /** Id de los emails de prueba y vistas previas: su enlace recorre toda la baja sin tocar a ningún suscriptor. */
 export const TEST_ID = '0';
@@ -108,7 +110,7 @@ const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) =
 
 /**
  * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
- * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics: solo si la persona lo aceptó, y con `untrack`, el enlace para retirarlo.
+ * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics: nunca a quien lo retiró, y con `untrack`, el enlace para retirarlo.
  * `members` añade al final un bloque sobre la membresía, salvo que el email ya trate de eso.
  * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía.
  */
