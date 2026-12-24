@@ -27,7 +27,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
 
   test('ventana, confirmación, guía, invitación y regalo a los que ya estaban', async (t) => {
     t.after(() => pool.end());
-    PACE.gapMs = 0;
+    PACE.gapMs = 0; PACE.hourly = PACE.guideHourly = 400;
     await pool.query(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;
       CREATE TABLE settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz);
       CREATE TABLE admin_users (id bigserial PRIMARY KEY, email text UNIQUE, password_hash text, totp_secret_enc text, last_login_at timestamptz);

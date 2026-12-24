@@ -27,7 +27,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
   test('alta, confirmación, envío y baja', async (t) => {
     t.after(() => pool.end());
     const ALL = { days: ['1', '2', '3', '4', '5', '6', '7'], v1: 'on', v2: 'on', v2days: '1', videoAny: 'on' };
-    PACE.gapMs = 0; // el ritmo se prueba aparte, abajo
+    PACE.gapMs = 0; PACE.hourly = PACE.guideHourly = 400; // el ritmo se prueba aparte, abajo
     // Las tablas del panel se crearon fuera de las migraciones: aquí basta con las columnas que se usan.
     await pool.query(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;
       CREATE TABLE settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz);
@@ -458,6 +458,10 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       assert.equal(new Set(times.map(x => x[0])).size, times.length, 'nadie dos veces');
       // Tope por hora: espera justo hasta que se libera el hueco
       PACE.gapMs = 0; PACE.hourly = 3; await post('emails/send-to', { id: tpl.id, ids }); { const r = await sendNext(pool); assert.equal(r.stopped, 'cupo'); assert.ok(r.wait > 3000000 && r.wait <= 3602000); } PACE.hourly = 400;
+      // Si el buzón llega a su cupo, nadie se pierde aunque se reintente muchas veces
+      setMailTransport(async () => { throw Object.assign(new Error('450 Mail send limit exceeded.'), { responseCode: 450 }); });
+      for (let i = 0; i < 40; i++) await sendNext(pool);
+      { const { rows: [r] } = await pool.query(`SELECT count(*) FILTER (WHERE status = 'failed')::int malos, max(attempts)::int veces FROM email_deliveries WHERE error LIKE '%limit exceeded%'`); assert.equal(r.malos, 0); assert.ok(r.veces > 3); }
       await pool.query(`DELETE FROM email_campaigns WHERE status = 'sending'; DELETE FROM subscribers WHERE source = 'ritmo'`);
       await post('emails/save', { subject: 'B1', body: 'x' }); await post('emails/save', { subject: 'B2', body: 'x' });
       { const { rows } = await pool.query(`SELECT id FROM email_campaigns WHERE status = 'draft'`); assert.match(await post('emails/delete', { ids: rows.map(r => String(r.id)) }), new RegExp(`${rows.length} borradores borrados`)); }

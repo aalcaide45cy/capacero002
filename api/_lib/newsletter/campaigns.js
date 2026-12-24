@@ -6,8 +6,9 @@ import { getConfig } from './config.js';
 import { reaches } from './schedule.js';
 import { isSponsored } from './videoText.js';
 
-// Pausa entre un email y el siguiente, y tope por hora: IONOS admite 500 por buzón y se deja margen para el correo normal.
-export const PACE = { gapMs: 5000, hourly: 400 };
+// Pausa entre un email y el siguiente, y topes por hora. IONOS admite 50 por hora con 0 a 7 días de contrato, 100 hasta el día 14, 400 hasta el 30 y 500 después.
+// Los envíos grandes dejan sitio a la guía, y los dos a los emails de confirmación, que salen al momento y sin pasar por aquí.
+export const PACE = { gapMs: 5000, hourly: 30, guideHourly: 40 };
 const RETRY_MS = 10 * 60000; // espera tras un «inténtalo más tarde» del servidor
 const MAX_ATTEMPTS = 3;
 
@@ -66,7 +67,7 @@ export async function sendNext(pool) {
   if (!c) return { wait: null };
   // Cupo por hora: si está lleno, se espera a que caduque el intento que lo libera.
   const { rows: [full] } = await pool.query(
-    `SELECT extract(epoch FROM attempted_at + interval '1 hour' - now())::float8 AS secs FROM email_deliveries WHERE attempted_at > now() - interval '1 hour' ORDER BY attempted_at DESC OFFSET $1 LIMIT 1`, [PACE.hourly - 1]);
+    `SELECT extract(epoch FROM attempted_at + interval '1 hour' - now())::float8 AS secs FROM email_deliveries WHERE attempted_at > now() - interval '1 hour' ORDER BY attempted_at DESC OFFSET $1 LIMIT 1`, [(c.kind === 'guia1' ? PACE.guideHourly : PACE.hourly) - 1]);
   if (full) return { wait: Math.ceil(full.secs * 1000) + 1000, stopped: 'cupo' };
   if (!await takeTurn(pool)) return { wait: PACE.gapMs };
   try {
@@ -93,8 +94,8 @@ async function deliver(pool, c) {
     const msg = String(err.message || err).slice(0, 300);
     if (retryable(err)) {
       // Un fallo de conexión o de contraseña no es culpa del destinatario: se conserva y se deja para la próxima tarea programada.
-      const ownFault = !err.responseCode || err.code === 'EAUTH';
-      await mark(!ownFault && d.attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', msg);
+      const ownFault = !err.responseCode || err.code === 'EAUTH', quota = /limit exceeded/i.test(msg); // el cupo del buzón tampoco es culpa suya
+      await mark(!ownFault && !quota && d.attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', msg);
       await pool.query('UPDATE email_campaigns SET last_error = $2 WHERE id = $1', [c.id, msg]);
       return { wait: ownFault ? null : RETRY_MS, stopped: 'error' };
     }
