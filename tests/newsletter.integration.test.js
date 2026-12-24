@@ -33,7 +33,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion']) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas']) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -41,10 +41,11 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     await pool.query(`INSERT INTO subscribers (email, source) VALUES ('vieja@x.es','antiguo'), ('ana@x.es','antiguo')`);
 
     // Alta: validaciones
-    const alta = (body, o) => call('POST', 'newsletter/alta', { body: { consent: true, name: 'Ana', ...body }, ...o });
+    const alta = (body, o) => call('POST', 'newsletter/alta', { body: { consent: true, name: 'Ana', elapsed: 5000, ...body }, ...o });
     assert.equal((await alta({ email: 'ana@x.es' }, { origin: 'https://evil.test' })).status, 403);
     assert.equal((await alta({ email: 'ana@x.es', consent: false })).status, 400);
     assert.equal((await alta({ email: 'ana@x.es', name: '' })).status, 400);
+    for (const elapsed of [undefined, 0, 'x']) assert.equal((await alta({ email: 'bot@x.es', elapsed })).status, 400, 'demasiado rápido');
     assert.equal((await alta({ email: 'bot@x.es', website: 'x' })).status, 200);
     assert.equal(outbox.length, 0);
     assert.equal((await alta({ email: 'Ana@x.es', interests: ['curso', 'otro'], tracking: true })).status, 200);
@@ -93,7 +94,8 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     {
       const before = await subs(), t0 = /baja\?t=([\w.-]+)/.exec(outbox[0].text)[1];
       assert.match((await call('GET', 'newsletter/baja', { query: { t: t0 } })).body, /<button>Darme de baja/);
-      assert.match((await call('POST', 'newsletter/baja', { body: { t: t0 } })).body, /La baja funciona/);
+      assert.match((await call('POST', 'newsletter/baja', { body: { t: t0, motivo: 'muchos', comentario: 'x' } })).body, /La baja funciona/);
+      assert.equal((await pool.query('SELECT count(*)::int n FROM newsletter_bajas')).rows[0].n, 0, 'la prueba no deja motivos guardados');
       assert.deepEqual(await subs(), before);
       assert.equal((await call('POST', 'newsletter/baja', { body: { t: '0.' + 'x'.repeat(43) } })).status, 404);
     }
@@ -111,6 +113,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match((await call('GET', 'newsletter/baja', { query: { t: t1 } })).body, /<button>Darme de baja/);
     assert.equal((await subs()).find(s => s.email === pend[0].email).c, true, 'abrir el enlace no da de baja');
     assert.match((await call('POST', 'newsletter/baja', { query: { t: t1 }, origin: undefined, body: { 'List-Unsubscribe': 'One-Click' } })).body, /Baja hecha/);
+    assert.equal((await pool.query('SELECT reason FROM newsletter_bajas')).rows[0].reason, null, 'la baja directa del correo no pide motivo');
     await processCampaigns(pool);
     const all = outbox.map(m => m.to);
     assert.equal(new Set(all).size, all.length, 'nadie lo recibe dos veces');
@@ -276,7 +279,9 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match((await call('POST', 'newsletter/medicion', { body: { t: out } })).body, /Ya no medimos/);
     assert.equal((await perm()).tracking_ok, false); assert.equal((await perm()).status, 'active');
     await pool.query(`UPDATE email_events SET at = at - interval '1 hour'`); await call('GET', 'newsletter/a', { query: px });
-    await call('POST', 'newsletter/baja', { query: { t: /baja\?t=([\w.-]+)/.exec(mail.text)[1] } });
+    await call('POST', 'newsletter/baja', { body: { t: /baja\?t=([\w.-]+)/.exec(mail.text)[1], motivo: 'muchos', comentario: 'Uno a la <b>semana</b>' } });
+    assert.deepEqual((await pool.query('SELECT reason, comment FROM newsletter_bajas ORDER BY id')).rows.at(-1), { reason: 'muchos', comment: 'Uno a la <b>semana</b>' });
+    { const { body } = await call('GET', 'emails/stats', { cookie }); assert.match(body, /Recibo demasiados emails/); assert.match(body, /Uno a la &lt;b&gt;/); }
     assert.deepEqual((await pool.query('SELECT type, count(*)::int n FROM email_events GROUP BY type ORDER BY type')).rows, [{ type: 'click', n: 1 }, { type: 'open', n: 1 }, { type: 'unsub', n: 1 }]);
     const camp = (await pool.query(`SELECT id FROM email_campaigns WHERE subject LIKE 'El curso%'`)).rows[0].id;
     for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /122 plantillas, 6 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 medidos · 1 abiertos \(100 %\)/], ['emails/export', {}, /email_id,subject/]]) {
