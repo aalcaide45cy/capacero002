@@ -233,7 +233,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   async function pageStats(pool, ctx) {
     if (ctx.query.id) return campaignStats(pool, ctx);
     if (ctx.query.persona) return personStats(pool, ctx);
-    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }, { rows: bounces }, box] = await Promise.all([
+    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }, { rows: bounces }, { rows: hooks }, box] = await Promise.all([
       pool.query(`SELECT ${SUMS} FROM (${DELIVERIES}) x`),
       pool.query(`SELECT c.id, c.subject, c.kind, c.started_at, ${SUMS} FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id GROUP BY c.id ORDER BY c.started_at DESC LIMIT 1000`),
       pool.query(`SELECT s.id, s.email, s.first_name, s.status, max(x.first_at) last_at, ${SUMS} FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id GROUP BY s.id ORDER BY clicked DESC, opened DESC, s.id LIMIT 3000`),
@@ -242,6 +242,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       pool.query('SELECT reason, count(*)::int n FROM newsletter_bajas GROUP BY reason ORDER BY reason IS NULL, n DESC'),
       pool.query('SELECT b.reason, b.comment, b.at, s.email FROM newsletter_bajas b JOIN subscribers s ON s.id = b.subscriber_id WHERE b.comment IS NOT NULL ORDER BY b.at DESC LIMIT 100'),
       pool.query(`SELECT x.status, x.bounce, count(*)::int n FROM (${DELIVERIES}) x WHERE x.status = 'failed' GROUP BY 1, 2 ORDER BY n DESC`),
+      pool.query('SELECT hook, signups FROM newsletter_hooks ORDER BY signups DESC, hook LIMIT 200'),
       bounceState(pool)
     ]);
     return `<h1>Estadísticas de emails</h1>${tabs(`${BACK}/stats`)}${flashBox(ctx.query)}
@@ -255,6 +256,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <form method="post" action="/admin/emails/bounces">${field(ctx)}<button class="sec">Leer ahora</button></form></div>
   <div class="card scroll"><h2>Motivos de baja</h2><table><tr><th>Motivo</th><th>Personas</th></tr>${reasons.map(r => `<tr><td>${esc(UNSUB_REASONS[r.reason] || 'Sin motivo')}</td><td>${num(r.n)}</td></tr>`).join('') || '<tr><td colspan="2" class="mut">Nadie se ha dado de baja.</td></tr>'}</table>
   ${comments.length ? `<table><tr><th>Comentario</th><th>Persona</th></tr>${comments.map(r => `<tr><td>${esc(r.comment)}<div class="mut">${esc(UNSUB_REASONS[r.reason] || 'Sin motivo')}</div></td><td>${esc(r.email)}<div class="mut">${fmtDate(r.at)}</div></td></tr>`).join('')}</table>` : ''}</div>
+  <div class="card scroll"><h2>Frases que traen más altas</h2><p class="mut">Es la frase que cambia bajo el buscador de la web. Cuenta las altas confirmadas.</p><table><tr><th>Frase</th><th>Altas</th></tr>${hooks.map(r => `<tr><td>${esc(r.hook)}</td><td>${num(r.signups)}</td></tr>`).join('') || '<tr><td colspan="2" class="mut">Todavía no hay altas.</td></tr>'}</table></div>
   <div class="card scroll"><h2>Enlaces más pulsados</h2><table><tr><th>Enlace</th><th>Clics</th><th>Personas</th></tr>${links.map(r => `<tr><td style="word-break:break-all">${esc(r.url)}</td><td>${num(r.n)}</td><td>${num(r.people)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Sin clics.</td></tr>'}</table>
   ${hours.length ? `<p>Horas en las que más se abren: ${hours.map(h => `${h.h}:00 (${num(h.n)})`).join(', ')}.</p>` : ''}</div>`;
   }
