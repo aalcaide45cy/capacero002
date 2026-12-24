@@ -1,6 +1,6 @@
 // api/_lib/newsletter/adminUi.js - /admin/emails: envíos y automatización, plantillas y estadísticas de la newsletter.
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
-import { ADMIN_TRACKING, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
+import { ADMIN_TRACKING, COURSE_TRACKING, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
 import { lastQueueDay, madrid, nextTemplate, sentThisWeek } from './auto.js';
 import { BOUNCES, bounceState, collectBounces } from './bounces.js';
 import { getConfig, saveConfig } from './config.js';
@@ -323,7 +323,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
              consent_at = CASE WHEN subscribers.consent_marketing THEN subscribers.consent_at ELSE EXCLUDED.consent_at END,
              tracking_ok = subscribers.tracking_ok OR (subscribers.tracking_at IS NULL AND subscribers.tracking_note IS NULL),
              tracking_note = CASE WHEN subscribers.tracking_at IS NULL THEN coalesce(subscribers.tracking_note, EXCLUDED.tracking_note) ELSE subscribers.tracking_note END
-           WHERE subscribers.status = 'active' AND subscribers.unsubscribed_at IS NULL`, [c.email, c.name, c.country, interests, note, ADMIN_TRACKING]);
+           WHERE subscribers.status = 'active' AND subscribers.unsubscribed_at IS NULL`, [c.email, c.name, c.country, interests, note, interests.length ? COURSE_TRACKING : ADMIN_TRACKING]);
         done += r.rowCount;
       }
       await audit(pool, ctx.session, 'subscribers_imported', { done, skipped: contacts.length - done, bad: bad.length }, ctx.ip);

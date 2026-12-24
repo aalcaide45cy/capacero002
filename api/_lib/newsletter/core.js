@@ -30,6 +30,8 @@ export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubT
 /** Retira el permiso de medición sin darse de baja. Usa la misma firma que la baja. */
 /** Nota de quien se mide sin haberlo aceptado (importados y añadidos a mano). Nunca lleva fecha: no hubo aceptación. */
 export const ADMIN_TRACKING = 'Medido por decisión del administrador, sin aceptación de la persona';
+/** Los de la lista del curso: aceptaron allí, no en la casilla de la web. */
+export const COURSE_TRACKING = 'Aceptó al apuntarse al curso, según Alfonso';
 export const untrackUrl = (id, base = SITE) => `${base}/newsletter/medicion?t=${unsubToken(id)}`;
 /** Id de los emails de prueba y vistas previas: su enlace recorre toda la baja sin tocar a ningún suscriptor. */
 export const TEST_ID = '0';
