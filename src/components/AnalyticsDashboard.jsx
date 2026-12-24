@@ -21,11 +21,36 @@ import {
 } from '../utils/analyticsStorage';
 import { loadV4Videos, getYouTubeThumbnail } from '../utils/loadV4Videos';
 
+/** ¿Hay un permiso guardado y sin caducar? (la firma la comprueba siempre el servidor) */
+function hasValidToken() {
+    try {
+        const payload = localStorage.getItem('capa_cero_stats_token').split('.')[0];
+        const { exp } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+        return exp > Date.now();
+    } catch {
+        return false;
+    }
+}
+
+async function getTokenFromAdminSession() {
+    try {
+        const res = await fetch('/api/auth-stats', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session: true })
+        });
+        return res.ok ? (await res.json()).token || null : null;
+    } catch {
+        return null;
+    }
+}
+
 export default function AnalyticsDashboard() {
     const [isAuthenticated, setIsAuthenticated] = useState(false);
     const [passwordInput, setPasswordInput] = useState('');
     const [error, setError] = useState(false);
     const [loginErrorMessage, setLoginErrorMessage] = useState('');
+    const [isCheckingSession, setIsCheckingSession] = useState(true);
     const [isNotConfigured, setIsNotConfigured] = useState(false);
 
     // Data Mode: 'live' (Datos Reales de la Web) vs 'demo' (Simulación)
@@ -81,11 +106,20 @@ export default function AnalyticsDashboard() {
         }
         metaRobots.content = "noindex, nofollow";
 
-        const savedToken = localStorage.getItem('capa_cero_stats_token');
-        if (savedToken) {
-            setIsAuthenticated(true);
-            fetchData(dataMode);
-        }
+        // Con la sesión de /admin abierta se entra sin contraseña; si no, vale el permiso guardado o el formulario
+        const enter = async () => {
+            if (!hasValidToken()) {
+                const token = await getTokenFromAdminSession();
+                if (token) localStorage.setItem('capa_cero_stats_token', token);
+                else localStorage.removeItem('capa_cero_stats_token');
+            }
+            if (localStorage.getItem('capa_cero_stats_token')) {
+                setIsAuthenticated(true);
+                fetchData(dataMode);
+            }
+            setIsCheckingSession(false);
+        };
+        enter();
 
         // Cargar metadatos de vídeos para vistas previas con miniaturas reales
         loadV4Videos().then(v => setVideosMetadata(v || []));
@@ -418,6 +452,8 @@ export default function AnalyticsDashboard() {
             </div>
         );
     }
+
+    if (isCheckingSession) return <div className="min-h-screen bg-black" />;
 
     // --- RENDER LOGIN ---
     if (!isAuthenticated) {

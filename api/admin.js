@@ -9,6 +9,8 @@ import {
   hashPassword, verifyPassword, newTotpSecret, verifyTotp, otpauthUrl, encrypt, decrypt,
   sha256, randomToken, csrfFor, safeEqual, signState, readState, parseCookies
 } from './_lib/adminSecurity.js';
+import { COOKIE, getSession, sameOrigin } from './_lib/adminSession.js';
+import { searchesWithoutResults } from './_lib/searchGaps.js';
 import { extractYoutubeId, fetchVideoById, insertVideo, triggerDeploy } from './_lib/youtube.js';
 import { runSync } from './_lib/sync.js';
 import { getDelayDays, releaseDueVideos, releaseVideo, MAX_DELAY_DAYS } from './_lib/delay.js';
@@ -25,7 +27,6 @@ import { joinRedirect } from './_lib/messages/join.js';
 import { MESSAGES_JS, makeMessagesAdmin } from './_lib/messages/adminUi.js';
 import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
 
-const COOKIE = '__Host-cc_admin';
 const SESSION_HOURS = 12;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtDate = (d) => d ? new Date(d).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'short', timeStyle: 'short' }) : '—';
@@ -175,29 +176,12 @@ async function audit(pool, session, action, detail, ip) {
   await pool.query('INSERT INTO audit_log (admin_id, action, detail, ip) VALUES ($1,$2,$3,$4)', [session?.adminId ?? null, action, JSON.stringify(detail || {}), ip]).catch(() => {});
 }
 
-async function getSession(pool, req) {
-  const token = parseCookies(req.headers.cookie)[COOKIE];
-  if (!token || token.length < 30) return null;
-  const { rows } = await pool.query(
-    `SELECT s.id, s.admin_id, u.email FROM admin_sessions s JOIN admin_users u ON u.id = s.admin_id
-     WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`, [sha256(token)]);
-  if (!rows[0]) return null;
-  return { id: rows[0].id, adminId: rows[0].admin_id, email: rows[0].email, token, csrf: csrfFor(token) };
-}
-
 async function startSession(pool, req, res, adminId) {
   const token = randomToken(32);
   await pool.query(
     `INSERT INTO admin_sessions (admin_id, token_hash, ip, user_agent, expires_at) VALUES ($1,$2,$3,$4, now() + ($5 || ' hours')::interval)`,
     [adminId, sha256(token), clientIp(req), String(req.headers['user-agent'] || '').slice(0, 300), String(SESSION_HOURS)]);
   res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}`);
-}
-
-function sameOrigin(req) {
-  const host = req.headers.host;
-  const src = req.headers.origin || req.headers.referer;
-  if (!src) return false;
-  try { return new URL(src).host === host; } catch { return false; }
 }
 
 async function tooManyAttempts(pool, ip, email) {
@@ -360,18 +344,30 @@ const setupConfirmHtml = (svg, secret, state, hidden, error) => `<div class="car
 
 // ---------- Páginas ----------
 async function pageDashboard(pool, ctx) {
-  const [v, s, n, r, d] = await Promise.all([
+  const [v, s, n, r, d, q, live] = await Promise.all([
     pool.query(`SELECT count(*) total, coalesce(sum(views) FILTER (WHERE NOT hidden AND yt_public),0) views, max(published_at) last,
       count(*) FILTER (WHERE NOT hidden AND NOT is_short AND yt_public AND NOT delay_hold) visible,
       count(*) FILTER (WHERE hidden) hidden,
       count(*) FILTER (WHERE NOT hidden AND NOT yt_public) nonpublic,
-      count(*) FILTER (WHERE NOT hidden AND yt_public AND delay_hold) held FROM videos`),
+      count(*) FILTER (WHERE NOT hidden AND yt_public AND delay_hold) held,
+      count(*) FILTER (WHERE NOT hidden AND NOT is_short AND yt_public AND coalesce(extra->>'category','') = '') uncategorized FROM videos`),
     pool.query(`SELECT count(*) FILTER (WHERE status='active') active FROM push_subscriptions`),
     pool.query(`SELECT count(*) FILTER (WHERE status='scheduled') pending, max(sent_at) last FROM notifications`),
     pool.query(`SELECT * FROM sync_runs ORDER BY id DESC LIMIT 1`),
-    pool.query(`SELECT count(*) c FROM visits WHERE ts > now() - interval '7 days'`)
+    pool.query(`SELECT count(*) c FROM visits WHERE ts > now() - interval '7 days'`),
+    pool.query(`SELECT lower(x) term, count(*)::int sessions FROM analytics_sessions, jsonb_array_elements_text(searches) x
+      WHERE ts > now() - interval '30 days' GROUP BY 1 ORDER BY 2 DESC LIMIT 200`),
+    pool.query(`SELECT title, description, slug, key_tip, extra->>'category' category FROM videos WHERE NOT hidden AND NOT is_short AND yt_public AND NOT delay_hold`)
   ]);
   const run = r.rows[0];
+  const { uncategorized, held } = v.rows[0];
+  const missing = searchesWithoutResults(q.rows, live.rows);
+  const plural = (c, one, many) => `${num(c)} ${Number(c) === 1 ? one : many}`;
+  const todo = [
+    Number(uncategorized) && `<a href="/admin/videos">${plural(uncategorized, 'vídeo sin categoría', 'vídeos sin categoría')}</a>: ponles una para que se sumen a su curso.`,
+    Number(held) && `<a href="/admin/videos">${plural(held, 'vídeo retenido', 'vídeos retenidos')}</a>: sale solo al cumplirse el retraso, o ya con «Publicar ya».`,
+    missing.length && `Lo buscan en la web y no hay vídeo (30 días): ${missing.map((m) => `<b>${esc(m.term)}</b> (${num(m.sessions)})`).join(', ')}.`
+  ].filter(Boolean);
   const checks = [
     ['Despliegue automático (Deploy Hook)', process.env.DEPLOY_HOOK_URL || process.env.VERCEL_DEPLOY_HOOK_URL],
     ['Notificaciones push (claves VAPID)', process.env.VAPID_PRIVATE_KEY && process.env.VAPID_PUBLIC_KEY],
@@ -386,6 +382,7 @@ async function pageDashboard(pool, ctx) {
     <div class="card"><div class="mut">Avisos pendientes</div><div class="big">${num(n.rows[0].pending)}</div><div class="mut">Último: ${fmtDate(n.rows[0].last)}</div></div>
     <div class="card"><div class="mut">Visitas 7 días</div><div class="big">${num(d.rows[0].c)}</div></div>
   </div>
+  <div class="card"><h2>Qué hacer</h2>${todo.length ? todo.map((t) => `<p>${t}</p>`).join('') : '<p class="ok">Nada pendiente.</p>'}</div>
   <div class="card"><h2>Última sincronización</h2>${run ? `<p>${fmtDate(run.started_at)} · <span class="${run.status === 'ok' ? 'ok' : 'bad'}">${esc(run.status)}</span> · ${run.new_videos ?? 0} nuevos · ${run.updated_videos ?? 0} actualizados ${run.error ? `<br><span class="bad">${esc(run.error)}</span>` : ''}</p>` : '<p class="mut">Aún no se ha ejecutado.</p>'}
   <p class="mut">Último vídeo publicado: ${fmtDate(v.rows[0].last)}</p></div>
   <div class="card"><h2>Estado de la configuración</h2>${checks.map(([l, ok]) => `<p>${ok ? '<span class="ok">✔</span>' : '<span class="bad">✖</span>'} ${esc(l)}</p>`).join('')}</div>`;
