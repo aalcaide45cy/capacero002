@@ -1,19 +1,15 @@
-// Cuándo sale la ventana de la newsletter. Se recuerda en el navegador: 'done' si ya se apuntó, o la fecha hasta la que no vuelve a salir.
+// Cuándo sale la ventana de la guía: en cada visita y cada vez que se actualiza la página, hasta que la persona se apunta. En el navegador solo se recuerda eso.
 const KEY = 'capacero_newsletter_popup';
-const REST_DAYS = 30;
 
-export function popupAllowed(now = Date.now()) {
+export function popupAllowed() {
   try {
-    const value = localStorage.getItem(KEY);
-    return value !== 'done' && !(Number(value) > now);
+    return localStorage.getItem(KEY) !== 'done';
   } catch {
-    return false; // sin almacenamiento saldría en todas las páginas
+    return false; // sin almacenamiento también saldría a quien ya se ha apuntado
   }
 }
 
-const save = (value) => { try { localStorage.setItem(KEY, value); } catch { /* sin almacenamiento no se muestra */ } };
-export const restPopup = (now = Date.now()) => save(String(now + REST_DAYS * 86400000));
-export const stopPopup = () => save('done');
+export const stopPopup = () => { try { localStorage.setItem(KEY, 'done'); } catch { /* sin almacenamiento no se muestra */ } };
 
-/** Tras 40 segundos, o tras 10 si ya ha bajado hasta la mitad de la página. Nunca al entrar. */
-export const popupDue = (seconds, scrolled) => seconds >= 40 || (seconds >= 10 && scrolled >= 0.5);
+/** Segundos en la página antes de que salga. Nunca al entrar: Google penaliza las ventanas que tapan la página nada más llegar. */
+export const POPUP_AFTER = 8;

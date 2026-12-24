@@ -3,13 +3,13 @@ import { mailConfigured, sendMail } from '../mail.js';
 import { CAN_RECEIVE, MEMBERS_VIDEO, campaignEmail, unsubUrl } from './core.js';
 import { classifyBounce, retireIfDead } from './bounces.js';
 import { getConfig } from './config.js';
+import { reaches } from './schedule.js';
 import { isSponsored } from './videoText.js';
 
 // Pausa entre un email y el siguiente, y tope por hora: IONOS admite 500 por buzón y se deja margen para el correo normal.
 export const PACE = { gapMs: 5000, hourly: 400 };
 const RETRY_MS = 10 * 60000; // espera tras un «inténtalo más tarde» del servidor
 const MAX_ATTEMPTS = 3;
-export const audienceSql = `${CAN_RECEIVE} AND (c.audience = 'all' OR c.audience = ANY(s.interests))`;
 
 export async function campaignVideo(pool, youtubeId) {
   if (!youtubeId) return null;
@@ -23,9 +23,9 @@ export async function campaignVideo(pool, youtubeId) {
 export async function startCampaign(pool, id) {
   const { rows } = await pool.query(
     `WITH c AS (UPDATE email_campaigns SET status = 'sending', started_at = now(), last_error = NULL WHERE id = $1 AND status = 'draft'
-                  AND EXISTS (SELECT 1 FROM subscribers s WHERE ${CAN_RECEIVE} AND (email_campaigns.audience = 'all' OR email_campaigns.audience = ANY(s.interests)))
-                RETURNING id, audience),
-          d AS (INSERT INTO email_deliveries (campaign_id, subscriber_id) SELECT c.id, s.id FROM c JOIN subscribers s ON ${audienceSql} RETURNING 1)
+                  AND EXISTS (SELECT 1 FROM subscribers s WHERE ${reaches('email_campaigns.audience', 'email_campaigns.auto_day')})
+                RETURNING id, audience, auto_day),
+          d AS (INSERT INTO email_deliveries (campaign_id, subscriber_id) SELECT c.id, s.id FROM c JOIN subscribers s ON ${reaches('c.audience', 'c.auto_day')} RETURNING 1)
      SELECT (SELECT count(*)::int FROM c) started, (SELECT count(*)::int FROM d) total`, [id]);
   return rows[0].started ? rows[0].total : null;
 }
@@ -62,7 +62,7 @@ export async function sendNext(pool) {
   await pool.query(`UPDATE email_deliveries SET status = 'failed', error = 'Envío interrumpido' WHERE status = 'sending' AND attempted_at < now() - interval '10 minutes'`);
   await finish(pool);
   const { rows: [c] } = await pool.query(
-    `SELECT * FROM email_campaigns c WHERE status = 'sending' AND EXISTS (SELECT 1 FROM email_deliveries WHERE campaign_id = c.id AND status = 'pending') ORDER BY started_at, id LIMIT 1`);
+    `SELECT * FROM email_campaigns c WHERE status = 'sending' AND EXISTS (SELECT 1 FROM email_deliveries WHERE campaign_id = c.id AND status = 'pending') ORDER BY kind = 'guia1' DESC, started_at, id LIMIT 1`); // la guía se adelanta: quien acaba de confirmar la está esperando
   if (!c) return { wait: null };
   // Cupo por hora: si está lleno, se espera a que caduque el intento que lo libera.
   const { rows: [full] } = await pool.query(
@@ -113,6 +113,9 @@ async function deliver(pool, c) {
 let waker = null;
 /** Cloudflare registra aquí su alarma (cloudflare/worker.js), que llama a sendNext de uno en uno aunque nadie tenga el panel abierto. */
 export function setWaker(fn) { waker = fn; }
+
+/** Avisa a la alarma, si la hay. Sin ella, lo pendiente sale con la tarea programada. */
+export const wake = async () => { if (waker) await waker(); };
 
 /** Pone en marcha lo pendiente: con alarma, vuelve al momento; sin ella (en local), envía aquí mismo hasta agotar el tiempo. */
 export async function dispatch(pool, budgetMs) {

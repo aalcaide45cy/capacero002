@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useEmailHint } from './EmailHint';
 import { X, Mail, Send, CheckCircle2, Loader2, ShieldCheck, AlertCircle, RefreshCw } from 'lucide-react';
 
 const PENDING_STORAGE_KEY = "capacero_pending_collabs";
@@ -22,7 +23,7 @@ async function sendCollaboration(payload, maxRetries = 3) {
 
             if (res.ok) return true;
             // Un rechazo por datos no válidos o por exceso de envíos no mejora reintentando.
-            if (res.status === 400 || res.status === 429) throw Object.assign(new Error('Rechazado ' + res.status), { final: true });
+            if (res.status === 400 || res.status === 429) throw Object.assign(new Error('Rechazado ' + res.status), { final: true, reason: (await res.json().catch(() => null))?.error });
             throw new Error('HTTP ' + res.status);
         } catch (err) {
             console.warn(`Intento ${attempt}/${maxRetries} fallido enviando colaboración:`, err);
@@ -44,6 +45,7 @@ export default function CollaborationModal({ onClose }) {
     const [captchaInput, setCaptchaInput] = useState('');
     const [captchaError, setCaptchaError] = useState(false);
     const [honeypot, setHoneypot] = useState('');
+    const { hint, leave, stop } = useEmailHint(email, setEmail);
 
     // Generar números aleatorios para el reto anti-spam
     const captchaChallenge = useMemo(() => {
@@ -113,6 +115,8 @@ export default function CollaborationModal({ onClose }) {
             return;
         }
 
+        if (stop()) return;
+
         // Validación Captcha
         if (parseInt(captchaInput.trim(), 10) !== captchaChallenge.answer) {
             setCaptchaError(true);
@@ -161,7 +165,7 @@ export default function CollaborationModal({ onClose }) {
         } catch (err) {
             console.error('Fallaron los 3 reintentos de envío:', err);
             setStatus('error');
-            setErrorMessage('Hubo un problema de conexión temporal. Tu mensaje ha quedado guardado de forma segura en tu dispositivo. Haz clic en reintentar para volver a enviarlo.');
+            setErrorMessage(err.reason === 'email' ? 'Ese email no existe. Revisa lo que va detrás de la @ y vuelve a enviarlo.' : 'Hubo un problema de conexión temporal. Tu mensaje ha quedado guardado de forma segura en tu dispositivo. Haz clic en reintentar para volver a enviarlo.');
         }
     };
 
@@ -251,9 +255,11 @@ export default function CollaborationModal({ onClose }) {
                                 required
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
+                                onBlur={leave}
                                 placeholder="contacto@empresa.com"
                                 className="w-full max-w-full box-border bg-zinc-950 border border-zinc-800 text-white text-[16px] sm:text-sm rounded-xl px-3.5 py-2.5 sm:px-4 sm:py-3 focus:border-capaBlue focus:outline-none transition-colors"
                             />
+                            {hint && <div className="mt-2">{hint}</div>}
                         </div>
 
                         <div>

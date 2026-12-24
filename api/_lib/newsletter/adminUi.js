@@ -1,20 +1,21 @@
 // api/_lib/newsletter/adminUi.js - /admin/emails: envíos y automatización, plantillas y estadísticas de la newsletter.
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
-import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
+import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, guideLink, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
 import { makeCalendarAdmin, upcoming } from './calendarUi.js';
 import { fillYear, nextYearly } from './schedule.js';
 import { madrid } from './auto.js';
 import { BOUNCES, bounceState, collectBounces } from './bounces.js';
 import { getConfig } from './config.js';
+import { guideStats } from './guide.js';
 import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
 import { PACE, campaignVideo, dispatch, startCampaign, startSelected } from './campaigns.js';
 
 const BACK = '/admin/emails', TPL = '/admin/emails/templates', CAL = '/admin/emails/calendar', PAGE = 25;
 const AUDIENCES = { all: 'Todos los suscriptores', curso: 'Solo la lista de espera del curso' };
-const audienceName = (a) => a === 'sel' ? 'Personas elegidas' : AUDIENCES[a];
-const KINDS = { cola: 'Emails de cada pocos días', video1: 'Vídeo nuevo: el día que se publica', video2: 'Vídeo nuevo: al día siguiente' };
-const ORIGIN = { cola: 'automático', video1: 'vídeo nuevo', video2: 'vídeo, 2.º aviso' };
+const audienceName = (a) => a === 'sel' ? 'Personas elegidas' : a === 'sin_guia' ? 'Quien no ha pedido la guía en la web' : AUDIENCES[a];
+const KINDS = { cola: 'Emails de cada pocos días', video1: 'Vídeo nuevo: el día que se publica', video2: 'Vídeo nuevo: al día siguiente', guia1: 'Guía: al confirmar el alta', guia2: 'Guía: a los dos días' };
+const ORIGIN = { cola: 'automático', video1: 'vídeo nuevo', video2: 'vídeo, 2.º aviso', guia1: 'guía', guia2: 'guía, invitación' };
 const STATUS = { draft: 'borrador', sending: 'enviando', paused: 'parado', sent: 'enviado' };
 
 /** Marcar todas, contar las marcadas y pedir confirmación si se actúa sobre toda la búsqueda. */
@@ -183,7 +184,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <label for="ts">Asunto</label><input id="ts" name="subject" required maxlength="150" value="${esc(edit.subject)}">
     <label for="tp">Vista previa</label><input id="tp" name="preheader" maxlength="150" value="${esc(edit.preheader)}">
     <label for="tb">Mensaje</label><textarea id="tb" name="body" rows="18" required maxlength="20000">${esc(edit.body)}</textarea>
-    <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.yearly ? ' · <code>{año}</code> año del envío · <code>{año_nuevo}</code> el siguiente · <code>{solo 2026}</code>…<code>{/solo}</code> texto que sale solo si se envía ese año' : ''}${edit.kind === 'cola' ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}</p>
+    <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.yearly ? ' · <code>{año}</code> año del envío · <code>{año_nuevo}</code> el siguiente · <code>{solo 2026}</code>…<code>{/solo}</code> texto que sale solo si se envía ese año' : ''}${!edit.kind.startsWith('video') ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}</p>
     <p><button>Guardar</button> <a href="${esc(tplUrl(f, { pg }))}" style="color:var(--mut)">cancelar</a></p></form></div>` : ''}
   <form method="get" action="${TPL}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar en el asunto o el texto" aria-label="Buscar">
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
@@ -193,7 +194,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <select name="scope" aria-label="A cuáles"><option value="sel" data-label="Marcadas">Marcadas</option><option value="all">Las ${num(found)} de esta búsqueda</option></select>
     ${out ? '<button name="act" value="back" class="go">Recuperar</button>' : '<button name="act" value="on" class="go">Aprobar</button><button name="act" value="off">Quitar aprobación</button><button name="act" value="out" class="del">Descartar</button>'}</form>
   <div class="card scroll"><table class="rows"><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th><th>Email</th><th>Estado</th><th></th></tr>
-  ${rows.map(t => `<tr><td class="pick"><input type="checkbox" name="ids" value="${t.id}" form="bulk" aria-label="Marcar ${esc(t.subject)}"></td><td><b>${esc(t.subject)}</b><div class="mut">${t.yearly ? `Felicitación: sale sola cada ${t.yearly.split('-').reverse().join('/')}` : t.kind === 'cola' ? `n.º ${t.position}${t.topic ? ` · ${esc(t.topic)}` : ''}` : KINDS[t.kind]}${t.audience === 'curso' ? ' · solo lista del curso' : ''}</div></td>
+  ${rows.map(t => `<tr><td class="pick"><input type="checkbox" name="ids" value="${t.id}" form="bulk" aria-label="Marcar ${esc(t.subject)}"></td><td><b>${esc(t.subject)}</b><div class="mut">${t.yearly ? `Felicitación: sale sola cada ${t.yearly.split('-').reverse().join('/')}` : t.kind === 'cola' ? `n.º ${t.position}${t.topic ? ` · ${esc(t.topic)}` : ''}` : KINDS[t.kind]}${t.audience === 'curso' ? ' · solo lista del curso' : t.audience === 'sin_guia' ? ' · solo quien no la ha pedido en la web' : ''}</div></td>
     <td>${t.discarded ? '<span class="tag">Descartada</span>' : t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}${t.kind === 'cola' && !t.spent && !t.yearly ? ', otra vez en la cola' : ''}</div>` : ''}</td>
     <td><div class="acts wrap"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${esc(tplUrl(f, { pg, edit: t.id }))}">Editar</a>
       <form method="post" action="/admin/emails/template-test">${field(ctx, t.id)}${filterFields(f, pg)}<button>Enviarme una prueba</button></form>
@@ -248,7 +249,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     return `<div class="card scroll" id="captacion"><h2>Cómo se apunta la gente en la web</h2>
   <p>${[[0, 'Todo'], [7, '7 días'], [30, '30 días'], [90, '90 días']].map(([d, l]) => d === days ? `<b>${l}</b>` : `<a href="${BACK}/stats?dias=${d}#captacion">${l}</a>`).join(' · ')}</p>
   <table><tr><th>Dónde</th><th>La ven</th><th>La abren</th><th>Empiezan a escribir</th><th>Envían el formulario</th><th>Confirman</th><th>La cierran</th></tr>
-  ${[['linea', 'Línea del buscador'], ['ventana', 'Ventana']].map(([k, l]) => { const r = sum(k); return `<tr><td>${l}</td><td>${num(r.view)}</td>${['open', 'fill', 'sent', 'confirm', 'close'].map(s => cell(r, s)).join('')}</tr>`; }).join('')}</table>
+  ${[['linea', 'Línea del buscador'], ['ventana', 'Ventana'], ['enlace', 'Enlace de la guía (YouTube)']].map(([k, l]) => { const r = sum(k); return `<tr><td>${l}</td><td>${num(r.view)}</td>${['open', 'fill', 'sent', 'confirm', 'close'].map(s => cell(r, s)).join('')}</tr>`; }).join('')}</table>
   <p>Altas confirmadas en total: <b>${num(total)}</b></p>
   <p class="mut">La tabla solo cuenta a quien aceptó las cookies, sin guardar quién es. El total incluye a todos.</p></div>
   <div class="card scroll"><h2>Por frase</h2><p class="mut">Con pocas visitas, el porcentaje engaña: compara frases cuando cada una se haya visto al menos 100 veces.</p>
@@ -256,11 +257,15 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   ${hooks.map(r => `<tr${row(r.view >= 100 ? 'muchas' : 'pocas', r.total ? 'si' : 'no')}><td>${esc(r.hook)}</td><td>${num(r.view)}</td>${['open', 'sent', 'confirm'].map(s => cell(r, s)).join('')}<td>${num(r.total)}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no hay datos.</td></tr>'}</table></div>`;
   }
 
+  const guideCard = (g) => `<div class="card scroll" id="guia"><h2>La guía</h2><table><tr><th>Paso</th><th>Personas</th></tr>
+  ${[['Les llegó la guía', g.sent, g.sent], ['Abrieron ese email', g.opened, g.sent], ['La descargaron', g.got, g.sent], ['Recibieron la invitación al Taller', g.invited, g.sent], ['Abrieron la invitación', g.invite_opened, g.invited], ['Fueron a ver los niveles', g.levels, g.invited]].map(([l, n, of], i) => `<tr><td>${l}</td><td>${num(n)}${i ? ` <span class="mut">${pct(n, of)}</span>` : ''}</td></tr>`).join('')}</table>
+  <p>Descargas en total: <b>${num(g.downloads)}</b> <span class="mut">Incluye a quien la descarga varias veces, a quien la abre desde un email reenviado y a los filtros de correo que visitan los enlaces.</span></p></div>`;
+
   async function pageStats(pool, ctx) {
     if (ctx.query.id) return campaignStats(pool, ctx);
     if (ctx.query.persona) return personStats(pool, ctx);
     const days = [7, 30, 90].includes(Number(ctx.query.dias)) ? Number(ctx.query.dias) : 0;
-    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }, { rows: bounces }, { rows: signup }, box] = await Promise.all([
+    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }, { rows: bounces }, { rows: signup }, box, g] = await Promise.all([
       pool.query(`SELECT ${SUMS} FROM (${DELIVERIES}) x`),
       pool.query(`SELECT c.id, c.subject, c.kind, c.started_at, ${SUMS} FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id GROUP BY c.id ORDER BY c.started_at DESC LIMIT 1000`),
       pool.query(`SELECT s.id, s.email, s.first_name, s.status, max(x.first_at) last_at, ${SUMS} FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id GROUP BY s.id ORDER BY clicked DESC, opened DESC, s.id LIMIT 3000`),
@@ -270,13 +275,15 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       pool.query('SELECT b.reason, b.comment, b.at, s.email FROM newsletter_bajas b JOIN subscribers s ON s.id = b.subscriber_id WHERE b.comment IS NOT NULL ORDER BY b.at DESC LIMIT 100'),
       pool.query(`SELECT x.status, x.bounce, count(*)::int n FROM (${DELIVERIES}) x WHERE x.status = 'failed' GROUP BY 1, 2 ORDER BY n DESC`),
       signupCounts(pool, days),
-      bounceState(pool)
+      bounceState(pool),
+      guideStats(pool, guideLink())
     ]);
     return `<h1>Estadísticas de emails</h1>${tabs(`${BACK}/stats`)}${flashBox(ctx.query)}
   <div class="grid">${[['Enviados', num(t.sent)], ['Medidos', num(t.measured)], ['Abiertos', `${num(t.opened)} · ${pct(t.opened, t.measured)}`], ['Con clic', `${num(t.clicked)} · ${pct(t.clicked, t.measured)}`], ['Bajas', num(t.unsub)], ['No llegaron', num(t.failed)], ['Por spam', num(t.spam)]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${v}</div></div>`).join('')}</div>${NOTE}
   ${signupCards(signup, days)}
-  <div class="card scroll"><h2>Por email</h2>${listBar('bymail', 'Buscar por asunto', [['Tipo', 'Todos los tipos', { manual: 'Manuales', cola: 'Automáticos', video: 'Vídeo nuevo' }], ['Resultado', 'Todos', { abierto: 'Con aperturas', cero: 'Sin aperturas', clic: 'Con clics', baja: 'Con bajas', fallo: 'Con fallos' }]])}<table id="bymail"><tr><th>Email</th><th>Enviados</th><th>Abiertos</th><th>Clic</th><th>Bajas</th><th>No llegaron</th></tr>
-  ${byMail.map(r => `<tr${row(r.kind.startsWith('video') ? 'video' : r.kind, r.opened ? 'abierto' : 'cero', r.clicked && 'clic', r.unsub && 'baja', r.failed && 'fallo')}><td><a href="/admin/emails/stats?id=${r.id}">${esc(r.subject)}</a><div class="mut">${ORIGIN[r.kind] || 'manual'} · ${fmtDate(r.started_at)}</div></td><td>${num(r.sent)}</td><td>${num(r.opened)} <span class="mut">${pct(r.opened, r.measured)}</span></td><td>${num(r.clicked)} <span class="mut">${pct(r.clicked, r.measured)}</span></td><td>${num(r.unsub)}</td><td>${num(r.failed)}${r.spam ? `<div class="mut">${num(r.spam)} por spam</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se ha enviado ninguno.</td></tr>'}</table></div>
+  ${guideCard(g)}
+  <div class="card scroll"><h2>Por email</h2>${listBar('bymail', 'Buscar por asunto', [['Tipo', 'Todos los tipos', { manual: 'Manuales', cola: 'Automáticos', video: 'Vídeo nuevo', guia: 'Guía' }], ['Resultado', 'Todos', { abierto: 'Con aperturas', cero: 'Sin aperturas', clic: 'Con clics', baja: 'Con bajas', fallo: 'Con fallos' }]])}<table id="bymail"><tr><th>Email</th><th>Enviados</th><th>Abiertos</th><th>Clic</th><th>Bajas</th><th>No llegaron</th></tr>
+  ${byMail.map(r => `<tr${row(r.kind.replace(/\d$/, ''), r.opened ? 'abierto' : 'cero', r.clicked && 'clic', r.unsub && 'baja', r.failed && 'fallo')}><td><a href="/admin/emails/stats?id=${r.id}">${esc(r.subject)}</a><div class="mut">${ORIGIN[r.kind] || 'manual'} · ${fmtDate(r.started_at)}</div></td><td>${num(r.sent)}</td><td>${num(r.opened)} <span class="mut">${pct(r.opened, r.measured)}</span></td><td>${num(r.clicked)} <span class="mut">${pct(r.clicked, r.measured)}</span></td><td>${num(r.unsub)}</td><td>${num(r.failed)}${r.spam ? `<div class="mut">${num(r.spam)} por spam</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se ha enviado ninguno.</td></tr>'}</table></div>
   <div class="card scroll"><h2>Por persona</h2><p><a style="color:var(--acc)" href="/admin/emails/export">Descargar todos los datos (CSV)</a></p>${listBar('people', 'Buscar por email o nombre', [['Resultado', 'Todas', { abierto: 'Abren', cero: 'No abren', clic: 'Pulsan enlaces', fallo: 'No les llega', baja: 'Se dieron de baja' }]])}<table id="people"><tr><th>Persona</th><th>Enviados</th><th>Abiertos</th><th>Con clic</th><th>No llegaron</th><th>Última vez</th></tr>
   ${people.map(r => `<tr${row(r.opened ? 'abierto' : 'cero', r.clicked && 'clic', r.failed && 'fallo', r.status === 'unsubscribed' && 'baja')}><td><a href="${personUrl(r.id)}">${esc(r.email)}</a><div class="mut">${esc(r.first_name || '')}${r.status === 'active' ? '' : ` ${r.status === 'unsubscribed' ? 'baja' : 'no llega'}`}</div></td><td>${num(r.sent)}</td><td>${r.opened ? num(r.opened) : `<span class="mut">${r.measured ? 'ninguno' : 'sin medir'}</span>`}</td><td>${r.measured ? num(r.clicked) : '—'}</td><td>${num(r.failed)}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin datos.</td></tr>'}</table></div>
   <div class="card scroll"><h2>Por qué no llegaron</h2><table><tr><th>Motivo</th><th>Emails</th></tr>${bounces.map(r => `<tr><td>${esc(why(r))}</td><td>${num(r.n)}</td></tr>`).join('') || '<tr><td colspan="2" class="mut">Ninguno ha fallado.</td></tr>'}</table>
@@ -340,9 +347,10 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   /** Las de vídeo nuevo se rellenan con el último vídeo publicado. */
   async function fillTemplate(pool, t) {
     let id = t.youtube_id;
-    if (t.kind !== 'cola') id = (await pool.query(`SELECT youtube_id FROM videos WHERE NOT hidden AND yt_public AND NOT is_short AND NOT is_scheduled ORDER BY published_at DESC NULLS LAST LIMIT 1`)).rows[0]?.youtube_id;
+    const isVideo = t.kind.startsWith('video');
+    if (isVideo) id = (await pool.query(`SELECT youtube_id FROM videos WHERE NOT hidden AND yt_public AND NOT is_short AND NOT is_scheduled ORDER BY published_at DESC NULLS LAST LIMIT 1`)).rows[0]?.youtube_id;
     const video = await campaignVideo(pool, id);
-    const fill = (s) => t.kind !== 'cola' && video ? fillVideo(s, videoFields(video)) : t.yearly ? fillYear(s, nextYearly(t.yearly, madrid().day)) : s;
+    const fill = (s) => isVideo && video ? fillVideo(s, videoFields(video)) : t.yearly ? fillYear(s, nextYearly(t.yearly, madrid().day)) : s;
     return { video, mail: { subject: oneLine(fill(t.subject), 150), preheader: fill(t.preheader), body: fill(t.body), image: t.image, youtube_id: id || null, template_id: t.id } };
   }
   async function renderTemplate(pool, t) {

@@ -19,7 +19,7 @@
   3. `cola`: siguiente plantilla aprobada, cada N días (3). Con «ocupan el turno», los días se cuentan también desde los emails de vídeo.
 - **Felicitaciones** (`yearly` en `email_templates`, 'MM-DD'): salen solas ese día todos los años y mandan sobre pausas, lo fijado, vídeos y cola. Solo se quitan descartándolas, quitándoles la aprobación o con «No enviar nada este día». `{año}` es el año del envío y `{año_nuevo}`, el siguiente. Lo escrito entre `{solo 2026}` y `{/solo}` sale solo si se envía ese año: así va la oferta de los 100 primeros miembros. Imagen en `public/email/fiestas-*.jpg`, sin año dibujado y sin enlace.
 - **Calendario** (`calendarUi.js`, `/admin/emails/calendar`): enseña qué plantilla sale cada día y permite moverla, cambiarla, fijarla o dejar un día sin envío (`email_plan`: una fila por día; sin plantilla, no sale nada). Las reglas están solo en `schedule.js`, que usan el calendario y el envío real. Debajo están los ajustes: cada cuántos días, hora, días de la semana, tope, pausas entre fechas y avisos de vídeo. Fijar una plantilla la aprueba.
-- **Plantillas** (`email_templates`, `/admin/emails/templates`): sin aprobar no se envían. Nuevas tandas: una migración con más filas `cola`, siguiendo `position`. El panel busca, filtra por estado y tema (`topic`) y aprueba o descarta en lote (`emails/template-bulk`); una descartada (`discarded`) se puede recuperar y no se envía nunca. Las filas nuevas deben llevar `topic`. Las tandas nuevas van en `0NN_newsletter_tandaN.sql` (la última es la 043, hasta la posición 517; la siguiente empieza en la 518); la prueba de integración las aplica sola y comprueba que no se repiten posición, asunto, texto ni imagen.
+- **Plantillas** (`email_templates`, `/admin/emails/templates`): sin aprobar no se envían. Nuevas tandas: una migración con más filas `cola`, siguiendo `position`. El panel busca, filtra por estado y tema (`topic`) y aprueba o descarta en lote (`emails/template-bulk`); una descartada (`discarded`) se puede recuperar y no se envía nunca. Las filas nuevas deben llevar `topic`. Las tandas nuevas van en `0NN_newsletter_tandaN.sql` (la última es la 043, hasta la posición 517; la 518 es el regalo de la guía, así que la siguiente empieza en la 519); la prueba de integración las aplica sola y comprueba que no se repiten posición, asunto, texto ni imagen.
   Marcas: `{nombre}`, `{video}` y, en las de vídeo, `{titulo}`, `{resumen}` y `{puntos}`, que `videoText.js` saca de la descripción de YouTube.
   Si falta un dato se quita su párrafo. Los vídeos con colaboración pagada llevan el aviso de publicidad.
 - **Estadísticas** (`email_events`, `/admin/emails/stats`): píxel `/newsletter/a` y enlaces firmados `/newsletter/c`. Se mide a todos los que tengan `subscribers.tracking_ok`: quien lo aceptó en el formulario (con fecha y texto aceptado) y, por decisión del administrador (migración 027), los importados y añadidos a mano. Los del curso llevan `COURSE_TRACKING` en `tracking_note` (aceptaron al apuntarse, según Alfonso; migración 028) y el resto `ADMIN_TRACKING`; en ambos `tracking_at` va vacío, porque no aceptaron en la web. Quien lo retiró o se dio de baja no se mide, tampoco si se le vuelve a importar. El pie de los emails solo lleva «Darme de baja» y «Privacidad» (decidido por Alfonso); la medición termina con la baja. Referencias: art. 22.2 LSSI, informe AEPD 0011/2014 y Directrices 2/2023 del CEPD (píxeles y enlaces). No se guarda la IP. Se puede apagar en el panel.
@@ -29,6 +29,21 @@
 - **Importar contactos**: se pegan desde Excel en `/admin/emails`. Las listas de personas nunca se guardan en el repositorio.
 - **Colaboraciones**: el formulario manda copia a `colaboraciones@`; si el SMTP falla se usa `COLLAB_LEGACY_WEBHOOK`.
 - **Pruebas**: `npm test` y `TEST_DATABASE_URL=<postgres de PRUEBA> npm run test:integration` (borra esa base).
+
+## Emails mal escritos
+
+`src/utils/emailCheck.js` detecta errores como «.con» o «gmial.com» en todos los formularios de la web (`useEmailHint` en `EmailHint.jsx`), en el servidor y en el panel. Lo que seguro está mal no se envía y se ofrece la corrección; lo dudoso («gmail.co») solo avisa. El servidor comprueba además que el dominio exista (`api/_lib/emailDomain.js`, DNS público de Cloudflare; solo se consulta el dominio). Si esa consulta falla, el email se acepta.
+
+## Guía gratis («¿Por qué ha fallado?»)
+
+Es el gancho de la ventana (`POPUP_COPY`; sale a los 8 segundos en cada visita y cada vez que se actualiza, decidido por Alfonso, hasta que la persona se apunta) y de la página `/guia` (`GuidePage.jsx`), el enlace corto para YouTube: https://www.capacero3d.com/guia. La línea del buscador no la ofrece, pero quien se apunta ahí también la recibe. Código en `api/_lib/newsletter/guide.js`, migración 047.
+
+1. Quien se apunta desde la ventana o desde `/guia` recibe la confirmación en su versión con guía. Al confirmar se le envía `guia1` enseguida, por delante de otros envíos, y se apunta `subscribers.guide_at`.
+2. Dos días después, a la hora de los envíos, recibe `guia2`, que invita a hacerse miembro. Solo con el envío automático encendido. No se retrasa por las pausas del calendario; si pasan más de 7 días, ya no sale.
+3. Mientras dura esa bienvenida (`WELCOME_DAYS`) no recibe los emails automáticos, para no juntar dos.
+4. Quien ya estaba en la lista la recibe con la plantilla 518 (`audience = 'sin_guia'`), fijada el 8-1-2027 en el calendario.
+
+El PDF está en `public/guia/` (sin indexar) y no va adjunto: el botón apunta a `/newsletter/guia?k=…`, que cuenta la descarga y lleva al PDF. Sin esa clave (`guideLink` y `guideKeyOk` en `core.js`), tanto el enlace como el PDF llevan al formulario de `/guia`; lo comprueba `cloudflare/worker.js`. Quien reenvíe su email sí comparte la guía. El recuento está en `/admin/emails/stats`, «La guía». Son aperturas del enlace, no personas distintas.
 
 ## Membresía y vídeos «primero para miembros»
 
@@ -42,4 +57,4 @@ La parte en negrita cambia en cada visita. Las 150 frases están en `LINE_HOOKS`
 
 ## Recuentos de captación
 
-`newsletter_stats` guarda, por día, sitio (línea o ventana) y frase, cuántas veces se ve, se abre, se empieza a escribir, se envía, se confirma y se cierra. El navegador lo junta en memoria (`src/utils/signupStats.js`) y viaja dentro del envío de la sesión a `/api/track`, así que no añade peticiones y solo cuenta con permiso de cookies. `confirm` usa la misma población que los demás pasos; `total` son todas las altas confirmadas. Se ve en `/admin/emails/stats`.
+`newsletter_stats` guarda, por día, sitio (línea, ventana o enlace de la guía) y frase, cuántas veces se ve, se abre, se empieza a escribir, se envía, se confirma y se cierra. El navegador lo junta en memoria (`src/utils/signupStats.js`) y viaja dentro del envío de la sesión a `/api/track`, así que no añade peticiones y solo cuenta con permiso de cookies. `confirm` usa la misma población que los demás pasos; `total` son todas las altas confirmadas. Se ve en `/admin/emails/stats`.

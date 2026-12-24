@@ -3,9 +3,12 @@
 import crypto from 'node:crypto';
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
-import { INTERESTS, MAIL_BASE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, UNSUB_REASONS, readTrack, readUnsubToken } from './core.js';
+import { GUIDE_FILE, guideKeyOk, guideLink, INTERESTS, MAIL_BASE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, UNSUB_REASONS, readTrack, readUnsubToken } from './core.js';
 import { addCounts, placeOf } from './signupStats.js';
-import { CONSENT_COPY, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
+import { wake } from './campaigns.js';
+import { enqueue } from './guide.js';
+import { badEmail } from '../emailDomain.js';
+import { CONSENT_COPY, GUIDE_LINK_SOURCE, GUIDE_SOURCE, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
 import { ORIGINS } from '../origins.js';
 
 const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
@@ -70,13 +73,15 @@ async function subscribe(pool, req, res) {
   // Tope por dirección para que nadie use el formulario para llenar el buzón de otro. La respuesta no lo revela.
   if (recent[0].by_email >= 3) return res.status(200).json({ ok: true });
 
+  if (await badEmail(email)) return res.status(400).json({ ok: false, error: 'email' });
+
   const interests = INTERESTS.filter(i => Array.isArray(b.interests) && b.interests.includes(i));
   const token = randomToken(32);
   const { rows } = await pool.query(
     `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
     [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true]);
   try {
-    await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso') }) });
+    await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso'), guide: [GUIDE_SOURCE, GUIDE_LINK_SOURCE].includes(b.source) }) });
   } catch (err) {
     console.error('newsletter confirm mail error:', err.message);
     await pool.query('DELETE FROM newsletter_requests WHERE id = $1', [rows[0].id]);
@@ -96,17 +101,24 @@ async function confirm(pool, req, res) {
   if (!r) return html(res, 'Enlace caducado', '<p>Este enlace ya no vale. Vuelve a apuntarte desde la web y te enviaremos otro.</p>', 404);
   if (r.confirmed_at) return html(res, 'Suscripción confirmada', '<p>Ya habías confirmado este correo. No tienes que hacer nada más.</p>');
   if (req.method !== 'POST') return html(res, 'Confirmando tu suscripción…', `<p>Vas a recibir las novedades de Capa Cero 3D en <b>${esc(r.email)}</b>.</p><p>Si esta página no cambia sola, pulsa el botón.</p>${tokenForm('confirmar', token, 'Confirmar')}`, 200, AUTO_SUBMIT);
-  await pool.query(
+  const { rows: [s] } = await pool.query(
     `WITH req AS (UPDATE newsletter_requests SET confirmed_at = now() WHERE id = $1 AND confirmed_at IS NULL RETURNING *)
-     INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, tracking_ok, tracking_note, tracking_at)
-     SELECT email, first_name, interests, source, 'active', true, $2, now(), tracking, CASE WHEN tracking THEN $3 END, CASE WHEN tracking THEN now() END FROM req
-     ON CONFLICT (lower(email)) DO UPDATE SET status = 'active', receives = true, consent_marketing = true, consent_note = EXCLUDED.consent_note, consent_at = now(), unsubscribed_at = NULL,
+     INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, guide_at, tracking_ok, tracking_note, tracking_at)
+     SELECT email, first_name, interests, source, 'active', true, $2, now(), now(), tracking, CASE WHEN tracking THEN $3 END, CASE WHEN tracking THEN now() END FROM req
+     ON CONFLICT (lower(email)) DO UPDATE SET status = 'active', receives = true, consent_marketing = true, consent_note = EXCLUDED.consent_note, consent_at = now(), unsubscribed_at = NULL, guide_at = coalesce(subscribers.guide_at, now()),
        tracking_ok = EXCLUDED.tracking_ok, tracking_note = EXCLUDED.tracking_note, tracking_at = EXCLUDED.tracking_at,
        first_name = coalesce(subscribers.first_name, EXCLUDED.first_name),
-       interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests))`,
+       interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests))
+     RETURNING id`,
     [r.id, `Formulario web con confirmación por email: «${CONSENT_COPY}»`, `Formulario web: «${CONSENT_COPY}»`]);
   const place = placeOf(r.source), hook = r.hook || '';
   await addCounts(pool, ['total', ...(r.counted ? ['confirm'] : [])].map(step => ({ place, step, hook }))).catch(err => console.error('newsletter stats error:', err.message));
+  // Si algo falla aquí, el alta ya está hecha: la tarea programada retoma lo que quede en cola.
+  const guide = s && await enqueue(pool, 'guia1', [s.id]).catch(err => { console.error('newsletter guide error:', err); return 0; });
+  if (guide) {
+    await wake().catch(err => console.error('newsletter wake error:', err));
+    return html(res, '¡Listo! La guía va de camino', '<p>Te llega por email en un par de minutos. ¿No la ves? Mira en la carpeta de spam.</p>');
+  }
   return html(res, '¡Listo, ya estás dentro!', '<p>Te escribiremos cuando haya novedades. Puedes darte de baja desde cualquier email.</p>');
 }
 
@@ -169,7 +181,15 @@ async function clicked(pool, req, res) {
   if (!id || !url.startsWith('https://')) return html(res, 'Enlace no válido', '', 404);
   // Si la base de datos falla, la persona llega igual a su enlace.
   if (req.method === 'GET') await addEvent(pool, id, 'click', url.slice(0, 500)).catch(err => console.error('newsletter click error:', err.message));
-  return res.status(302).setHeader('Location', url).end();
+  // La descarga desde un email de prueba se avisa, para que no cuente.
+  return res.status(302).setHeader('Location', id === TEST_ID && url === guideLink() ? `${url}&prueba=1` : url).end();
+}
+
+/** Descarga de la guía. El total cuenta todas; qué persona la descarga se sabe por el clic de su email. */
+async function guide(pool, req, res) {
+  if (!guideKeyOk(req.query.k)) return res.status(302).setHeader('Location', '/guia').end();
+  if (req.method === 'GET' && !req.query.prueba) await addCounts(pool, [{ place: 'guia', step: 'download', hook: '' }]).catch(err => console.error('newsletter guide error:', err.message));
+  return res.status(302).setHeader('Location', `${GUIDE_FILE}?k=${req.query.k}`).end();
 }
 
 export async function newsletterHandler(req, res, route, { pool }) {
@@ -181,6 +201,7 @@ export async function newsletterHandler(req, res, route, { pool }) {
     if (sub === 'alta') return await subscribe(pool, req, res);
     if (sub === 'a') return await opened(pool, req, res);
     if (sub === 'c') return await clicked(pool, req, res);
+    if (sub === 'guia') return await guide(pool, req, res);
     if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
     if (sub === 'confirmar') return await confirm(pool, req, res);
     if (sub === 'baja') return await unsubscribe(pool, req, res);

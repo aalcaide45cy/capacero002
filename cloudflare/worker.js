@@ -20,6 +20,7 @@ import vault from '../api/vault.js';
 import youtubeAnalytics from '../api/youtube-analytics.js';
 
 import { getPool } from '../api/_lib/db.js';
+import { GUIDE_FILE, guideKeyOk } from '../api/_lib/newsletter/core.js';
 import { sendNext, setWaker } from '../api/_lib/newsletter/campaigns.js';
 
 const HANDLERS = {
@@ -80,6 +81,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === 'capacero3d.com') return Response.redirect(SITE + url.pathname + url.search, 308);
+    // El PDF de la guía solo se abre desde el email; sin su clave, al formulario.
+    if (url.pathname === GUIDE_FILE) return guideKeyOk(url.searchParams.get('k')) ? env.ASSETS.fetch(request) : new Response(null, { status: 302, headers: { Location: '/guia', 'Cache-Control': 'no-store' } });
     const to = route(url.pathname);
     let res;
     if (to.type === 'redirect') {

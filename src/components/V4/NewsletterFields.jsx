@@ -5,6 +5,7 @@ import { CONSENT_COPY } from '../../utils/newsletterCopy';
 import { stopPopup } from '../../utils/newsletterPopup';
 import { countSignup } from '../../utils/signupStats';
 import { hasConsent } from '../../utils/cookieConsent';
+import { useEmailHint } from '../EmailHint';
 
 const ERRORS = {
   400: 'Revisa el nombre y el correo, y marca la casilla de consentimiento.',
@@ -17,7 +18,7 @@ const ASK_SUM = false;
 const MIN_MS = 2000;
 
 /** Alta en la newsletter. La suscripción no cuenta hasta que se confirma desde el email que recibe la persona. */
-export default function NewsletterFields({ source, hook, button = 'Apúntame', compact = false }) {
+export default function NewsletterFields({ source, hook, button = 'Apúntame', goal = 'para terminar', compact = false }) {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [answer, setAnswer] = useState('');
@@ -26,6 +27,8 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', c
   const [status, setStatus] = useState('idle'); // 'idle' | 'sending' | 'done'
   const [error, setError] = useState('');
 
+  const { hint, leave, stop } = useEmailHint(email, setEmail);
+
   const openedAt = useRef(performance.now());
 
   // Misma suma sencilla que en el formulario de colaboraciones.
@@ -33,6 +36,7 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', c
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (stop()) return;
     if (ASK_SUM && Number(answer) !== sum.a + sum.b) { setError('La suma no es correcta. Inténtalo de nuevo.'); return; }
     setError('');
     setStatus('sending');
@@ -46,7 +50,8 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', c
         signal: AbortSignal.timeout(25000),
       });
       if (!res.ok) {
-        setError(ERRORS[res.status] || 'No hemos podido enviarte el correo. Inténtalo en unos minutos.');
+        const why = res.status === 400 && (await res.json().catch(() => null))?.error;
+        setError(why === 'email' ? 'Ese email no existe. Revisa lo que va detrás de la @.' : ERRORS[res.status] || 'No hemos podido enviarte el correo. Inténtalo en unos minutos.');
         setStatus('idle');
         return;
       }
@@ -65,7 +70,7 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', c
       <div role="status" className="space-y-3">
         <div className="flex items-start gap-3 text-sm text-zinc-200">
           <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" aria-hidden="true" />
-          <p>Te hemos enviado un email a <strong className="text-white break-all">{email}</strong>. Ábrelo y pulsa el botón para terminar.</p>
+          <p>Te hemos enviado un email a <strong className="text-white break-all">{email}</strong>. Ábrelo y pulsa el botón {goal}.</p>
         </div>
         <p className="flex items-center gap-3 rounded-xl border-2 border-amber-400 bg-amber-400/15 px-4 py-3 text-base font-bold text-amber-200">
           <AlertTriangle className="w-6 h-6 text-amber-400 shrink-0" aria-hidden="true" />
@@ -101,9 +106,11 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', c
           placeholder="tu@correo.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
+          onBlur={leave}
           className="flex-1 min-w-0 bg-zinc-950 border border-zinc-700 text-white text-base rounded-xl px-4 py-3 focus:border-cyan-400 focus:outline-none"
         />
       </div>
+      {hint}
       <label className="flex items-start gap-2.5 text-sm text-zinc-300 cursor-pointer">
         <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 w-4 h-4 shrink-0 accent-cyan-500" />
         <span>{CONSENT_COPY.split('política')[0]}<a href="/politica-privacidad#newsletter" className="underline hover:text-cyan-300">política de privacidad</a></span>
