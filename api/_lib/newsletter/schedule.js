@@ -7,8 +7,8 @@ export const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) 
 export const weekday = (day) => new Date(`${day}T12:00:00Z`).getUTCDay() || 7;
 export const isPaused = (cfg, day) => cfg.pauses.some(p => p.from <= day && day <= p.to);
 
-/** Años de una felicitación: {año} es el del envío y {año_nuevo}, el siguiente. */
-export const fillYear = (text, day) => String(text).replaceAll('{año_nuevo}', Number(day.slice(0, 4)) + 1).replaceAll('{año}', day.slice(0, 4));
+/** Años de una felicitación: {año} es el del envío y {año_nuevo}, el siguiente. Lo que va entre {solo 2026} y {/solo} sale solo si se envía ese año. */
+export const fillYear = (text, day) => String(text).replace(/\{solo (\d{4})\}([\s\S]*?)\{\/solo\}/g, (_, y, t) => y === day.slice(0, 4) ? t : '').replaceAll('{año_nuevo}', Number(day.slice(0, 4)) + 1).replaceAll('{año}', day.slice(0, 4));
 /** Próxima vez que toca una felicitación ('MM-DD'), contando hoy. */
 export const nextYearly = (md, today) => `${Number(today.slice(0, 4)) + (md < today.slice(5) ? 1 : 0)}-${md}`;
 /** Felicitación que toca ese día, si no se ha quitado a mano. Manda sobre todo lo demás: pausas, lo fijado, los vídeos y la cola. */

@@ -183,7 +183,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <label for="ts">Asunto</label><input id="ts" name="subject" required maxlength="150" value="${esc(edit.subject)}">
     <label for="tp">Vista previa</label><input id="tp" name="preheader" maxlength="150" value="${esc(edit.preheader)}">
     <label for="tb">Mensaje</label><textarea id="tb" name="body" rows="18" required maxlength="20000">${esc(edit.body)}</textarea>
-    <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.yearly ? ' · <code>{año}</code> año del envío · <code>{año_nuevo}</code> el siguiente' : ''}${edit.kind === 'cola' ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}</p>
+    <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.yearly ? ' · <code>{año}</code> año del envío · <code>{año_nuevo}</code> el siguiente · <code>{solo 2026}</code>…<code>{/solo}</code> texto que sale solo si se envía ese año' : ''}${edit.kind === 'cola' ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}</p>
     <p><button>Guardar</button> <a href="${esc(tplUrl(f, { pg }))}" style="color:var(--mut)">cancelar</a></p></form></div>` : ''}
   <form method="get" action="${TPL}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar en el asunto o el texto" aria-label="Buscar">
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>

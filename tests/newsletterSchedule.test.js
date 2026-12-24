@@ -37,6 +37,7 @@ test('felicitaciones: cada año en su día, por encima de pausas y de lo fijado'
   assert.equal(new Set(all.map(e => e.day)).size, all.length);
   assert.deepEqual(project(cfg, plan({ greetings, skips: new Set(['2026-12-24']) }), [], '2026-12-24', '2026-12-31').map(e => e.t.id), ['F'], 'se puede quitar un día');
   assert.equal(fillYear('{año} y {año_nuevo}', '2026-12-31'), '2026 y 2027');
+  assert.equal(fillYear('Hola{solo 2026}, oferta de {año}{/solo}.{solo 2027} Otra{/solo}', '2026-12-24'), 'Hola, oferta de 2026.'); assert.equal(fillYear('Hola{solo 2026}, oferta{/solo}.', '2027-12-24'), 'Hola.');
   assert.deepEqual([nextYearly('12-24', '2026-12-24'), nextYearly('01-05', '2026-12-24')], ['2026-12-24', '2027-01-05']);
 });
 
