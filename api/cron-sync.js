@@ -7,6 +7,7 @@ import { releaseDueVideos } from './_lib/delay.js';
 import { processDueNotifications } from './_lib/push.js';
 import { processCampaigns } from './_lib/newsletter/campaigns.js';
 import { runAuto } from './_lib/newsletter/auto.js';
+import { collectBounces } from './_lib/newsletter/bounces.js';
 import { getConfig } from './_lib/newsletter/config.js';
 import { purgeRequests } from './_lib/newsletter/handler.js';
 import { syncMembersIfDue } from './_lib/access/members.js';
@@ -26,9 +27,11 @@ export default async function handler(req, res) {
     const members = await syncMembersIfDue(pool, 20).catch(err => { console.error('members sync error:', err); return { error: 'fallo' }; });
     // Newsletter: va al final, para que un vídeo recién encontrado salga hoy. Usa el tiempo que quede de los 60 s de la función.
     const newsletter = async () => {
+      // Antes de enviar se recogen los rebotes: a una dirección que no existe no se le insiste.
+      const bounces = await collectBounces(pool).catch(err => { console.error('newsletter bounces error:', err); return null; });
       const auto = await runAuto(pool).catch(err => { console.error('newsletter auto error:', err); return null; });
       const sent = await processCampaigns(pool, Math.max(5000, 45000 - (Date.now() - started))).catch(err => { console.error('newsletter error:', err); return null; });
-      return { auto, sent };
+      return { bounces, auto, sent };
     };
     const newsletterOn = await getConfig(pool).then(c => c.on).catch(() => false);
     await purgeRequests(pool).catch(err => console.error('newsletter purge error:', err));
