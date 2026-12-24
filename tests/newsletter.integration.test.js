@@ -299,13 +299,12 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     const go2 = await call('GET', 'newsletter/c', { query: ck });
     assert.equal(go2.status, 302); assert.equal(go2.headers.location, 'https://www.youtube.com/watch?v=hVCS-uyGflk');
     assert.equal((await call('GET', 'newsletter/c', { query: { ...ck, u: 'https://malo.es' } })).status, 404);
-    // Sin permiso no hay píxel ni enlaces de seguimiento, y se puede retirar sin darse de baja
-    const out = /medicion\?t=([\w.-]+)/.exec(mail.text)[1], perm = async () => (await pool.query('SELECT status, tracking_ok, tracking_note FROM subscribers WHERE email = $1', [mail.to])).rows[0];
-    assert.match((await call('GET', 'newsletter/medicion', { query: { t: out } })).body, /<button>No medir/); assert.equal((await perm()).tracking_ok, true);
-    assert.match((await call('POST', 'newsletter/medicion', { body: { t: out } })).body, /Ya no medimos/);
-    assert.equal((await perm()).tracking_ok, false); assert.equal((await perm()).status, 'active');
-    await pool.query(`UPDATE email_events SET at = at - interval '1 hour'`); await call('GET', 'newsletter/a', { query: px });
+    // Al pie, solo la baja y la privacidad
+    assert.doesNotMatch(mail.html + mail.text, /[Nn]o medir|medicion/); assert.match(mail.html, /Darme de baja<\/a> · <a [^>]*>Privacidad<\/a><\//);
+    assert.equal((await call('GET', 'newsletter/medicion', {})).status, 404);
     await call('POST', 'newsletter/baja', { body: { t: /baja\?t=([\w.-]+)/.exec(mail.text)[1], motivo: 'muchos', comentario: 'Uno a la <b>semana</b>' } });
+    // Tras la baja, el píxel de un email ya enviado no cuenta
+    await pool.query(`UPDATE email_events SET at = at - interval '1 hour'`); await call('GET', 'newsletter/a', { query: px });
     assert.deepEqual((await pool.query('SELECT reason, comment FROM newsletter_bajas ORDER BY id')).rows.at(-1), { reason: 'muchos', comment: 'Uno a la <b>semana</b>' });
     { const { body } = await call('GET', 'emails/stats', { cookie }); assert.match(body, /Recibo demasiados emails/); assert.match(body, /Uno a la &lt;b&gt;/); }
     assert.deepEqual((await pool.query('SELECT type, count(*)::int n FROM email_events GROUP BY type ORDER BY type')).rows, [{ type: 'click', n: 1 }, { type: 'open', n: 1 }, { type: 'unsub', n: 1 }]);

@@ -29,14 +29,12 @@ export const UNSUB_REASONS = {
   otro: 'Otro motivo'
 };
 export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
-/** Retira el permiso de medición sin darse de baja. Usa la misma firma que la baja. */
 /** Quién recibe emails: activo, con permiso y con el interruptor del panel encendido. */
 export const CAN_RECEIVE = `s.status = 'active' AND s.consent_marketing AND s.receives`;
 /** Nota de quien se mide sin haberlo aceptado (importados y añadidos a mano). Nunca lleva fecha: no hubo aceptación. */
 export const ADMIN_TRACKING = 'Medido por decisión del administrador, sin aceptación de la persona';
 /** Los de la lista del curso: aceptaron allí, no en la casilla de la web. */
 export const COURSE_TRACKING = 'Aceptó al apuntarse al curso, según Alfonso';
-export const untrackUrl = (id, base = SITE) => `${base}/newsletter/medicion?t=${unsubToken(id)}`;
 /** Id de los emails de prueba y vistas previas: su enlace recorre toda la baja sin tocar a ningún suscriptor. */
 export const TEST_ID = '0';
 
@@ -117,11 +115,11 @@ const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) =
 
 /**
  * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
- * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics: nunca a quien lo retiró, y con `untrack`, el enlace para retirarlo.
+ * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics: nunca a quien lo retiró.
  * `members` añade al final un bloque sobre la membresía, salvo que el email ya trate de eso.
  * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía.
  */
-export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, untrack = '', members = false } = {}) {
+export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
   const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) ? membersBox(campaign.subject) : null;
   const membersUrl = youtubeUrl(MEMBERS_VIDEO.youtube_id);
   const fill = (t) => fillName(t, name);
@@ -145,9 +143,9 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
     subject: oneLine(fill(campaign.subject), 200),
     html: layout({
       preheader: fill(campaign.preheader), hero, content,
-      footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad</a>${untrack ? ` · <a href="${esc(untrack)}" style="color:#6b7280">No medir si abro los emails</a>` : ''}`
+      footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad</a>`
     }),
-    text: `${[bodyToText(before), cardText, bodyToText(after), mention && `${mention[0]}\n${mention[1]}\nHazte miembro: ${membersUrl}`].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}${untrack ? `\nNo medir si abro los emails: ${untrack}` : ''}`
+    text: `${[bodyToText(before), cardText, bodyToText(after), mention && `${mention[0]}\n${mention[1]}\nHazte miembro: ${membersUrl}`].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
   };
 }
 

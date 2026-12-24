@@ -1,6 +1,6 @@
 // api/_lib/newsletter/campaigns.js - Envío de campañas por tandas. Lo llaman el panel (/admin/emails) y el cron.
 import { mailConfigured, sendMail } from '../mail.js';
-import { CAN_RECEIVE, MEMBERS_VIDEO, campaignEmail, unsubUrl, untrackUrl } from './core.js';
+import { CAN_RECEIVE, MEMBERS_VIDEO, campaignEmail, unsubUrl } from './core.js';
 import { classifyBounce, retireIfDead } from './bounces.js';
 import { getConfig } from './config.js';
 import { isSponsored } from './videoText.js';
@@ -68,7 +68,7 @@ export async function processCampaigns(pool, budgetMs = 20000) {
       if (!d.ok) { await mark('skipped'); continue; } // se dio de baja mientras se enviaba
       const url = unsubUrl(d.subscriber_id), measured = track && d.tracking_ok;
       try {
-        await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: measured ? d.id : null, untrack: measured ? untrackUrl(d.subscriber_id) : '', members: members && (c.kind !== 'manual' || c.template_id) }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+        await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: measured ? d.id : null, members: members && (c.kind !== 'manual' || c.template_id) }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
       } catch (err) {
         const msg = String(err.message || err).slice(0, 300);
         if (retryable(err)) {

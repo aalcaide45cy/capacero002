@@ -149,15 +149,6 @@ async function unsubscribe(pool, req, res) {
   return html(res, 'Baja hecha', `<p>No recibirás más emails.${reason || comment ? ' Gracias por contarme el motivo.' : ''} Puedes volver a apuntarte cuando quieras.</p>`);
 }
 
-async function untrack(pool, req, res) {
-  const token = tokenOf(req);
-  const id = readUnsubToken(token);
-  if (!id) return html(res, 'Enlace no válido', '<p>Usa el enlace que aparece al final de nuestros emails.</p>', 404);
-  if (req.method !== 'POST') return html(res, 'No medir si abro los emails', `<p>Seguirás recibiendo los emails, pero sin que veamos si los abres ni qué pulsas.</p>${tokenForm('medicion', token, 'No medir')}`);
-  await pool.query(`UPDATE subscribers SET tracking_ok = false, tracking_at = now(), tracking_note = 'Retirado desde el enlace de un email' WHERE id = $1 AND tracking_ok`, [id]);
-  return html(res, 'Hecho', '<p>Ya no medimos si abres nuestros emails. Los seguirás recibiendo igual.</p>');
-}
-
 const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 /** Solo si el permiso sigue en pie: un email ya enviado conserva su píxel aunque después se retire. Se guarda como mucho un suceso igual por minuto y envío, para que nadie infle los datos recargando. */
 const addEvent = (pool, id, type, url = null) => pool.query(
@@ -190,7 +181,6 @@ export async function newsletterHandler(req, res, route, { pool }) {
     if (sub === 'c') return await clicked(pool, req, res);
     if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
     if (sub === 'confirmar') return await confirm(pool, req, res);
-    if (sub === 'medicion') return await untrack(pool, req, res);
     if (sub === 'baja') return await unsubscribe(pool, req, res);
     return html(res, 'Página no encontrada', '', 404);
   } catch (err) {
