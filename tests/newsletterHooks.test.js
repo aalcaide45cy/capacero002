@@ -6,7 +6,7 @@ import { nextHook } from '../src/utils/newsletterHooks.js';
 test('hay 150 frases distintas, cortas y sin punto final', () => {
   assert.equal(LINE_HOOKS.length, 150);
   assert.equal(new Set(LINE_HOOKS.map((h) => h.toLowerCase())).size, 150);
-  for (const h of LINE_HOOKS) { assert.ok(h.length <= 29, h); assert.doesNotMatch(h, /[.!]$/); }
+  for (const h of LINE_HOOKS) { assert.ok(h.length <= 23, h); assert.doesNotMatch(h, /[.!]$/); }
 });
 
 test('no se repite ninguna frase hasta haberlas visto todas', () => {

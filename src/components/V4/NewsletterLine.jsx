@@ -32,12 +32,12 @@ export default function NewsletterLine() {
           <NewsletterFields source="web: portada" hook={hook} />
         </div>
       ) : (
-        <button type="button" onClick={() => setOpen(true)} aria-expanded="false" className="w-full min-h-11 pl-4 pr-1.5 py-1.5 flex items-center gap-2.5 text-left text-[13px] sm:text-sm text-zinc-100 cursor-pointer">
+        <button type="button" onClick={() => setOpen(true)} aria-expanded="false" className="w-full min-h-11 pl-4 pr-1.5 py-1.5 flex items-center gap-2.5 max-[400px]:pl-3 max-[400px]:gap-2 text-left text-[13px] sm:text-sm text-zinc-100 cursor-pointer">
           <Mail className="w-4 h-4 text-cyan-300 shrink-0" aria-hidden="true" />
           <span className="flex-1 leading-tight">
             <strong className="text-white">{hook}{hook.endsWith('?') ? '' : '.'}</strong> {LINE_COPY.line}
           </span>
-          <span className="shrink-0 rounded-full bg-[#2575c4] px-4 py-2 text-[13px] font-bold text-white">{LINE_COPY.button}</span>
+          <span className="shrink-0 rounded-full bg-[#2575c4] px-4 max-[400px]:px-3 py-2 text-[13px] font-bold text-white">{LINE_COPY.button}</span>
         </button>
       )}
     </section>
