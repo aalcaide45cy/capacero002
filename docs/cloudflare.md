@@ -33,7 +33,11 @@ En el Worker, como secretos, las mismas de la tabla del README. Cambian o se añ
 - `STAGING_ORIGIN`: solo durante las pruebas, la dirección `https://capacero3d.<cuenta>.workers.dev`. Se quita al terminar.
 - `ADMIN_ENC_KEY` tiene que ser la misma que en Vercel. Con otra dejan de valer el código de acceso al panel y los enlaces de baja de los emails.
 
-En la compilación hacen falta `DATABASE_URL`, `DATABASE_URL_MIGRATIONS`, `YOUTUBE_API_KEY` y `NEWSLETTER_FORM=1` (muestra el formulario de la newsletter). `SKIP_MIGRATIONS=1` evita que las dos plataformas apliquen migraciones a la vez: se quita el día del cambio. La API de Workers Builds solo acepta tokens personales (My Profile > API Tokens): uno de la cuenta da 401.
+En la compilación hacen falta `DATABASE_URL`, `DATABASE_URL_MIGRATIONS`, `YOUTUBE_API_KEY` y `NEWSLETTER_FORM=1` (muestra el formulario de la newsletter). La API de Workers Builds solo acepta tokens personales (My Profile > API Tokens): uno de la cuenta da 401.
+
+## Migraciones
+
+Las de `db/migrations` se aplican solas al fusionar en `main`, al principio de la compilación de Cloudflare. Vercel, las demás ramas y las compilaciones locales no las aplican. Si una falla, se deshace, la compilación se para y la web publicada no cambia. Mientras siga en marcha la versión anterior del código, la base ya tiene la estructura nueva: añadir columnas y tablas, no quitar ni renombrar lo que aún se usa.
 
 ## Dominio
 
@@ -41,4 +45,4 @@ En la compilación hacen falta `DATABASE_URL`, `DATABASE_URL_MIGRATIONS`, `YOUTU
 - Los registros de correo (MX, SPF, DKIM, DMARC, autodiscover) y los de verificación van sin proxy.
 - `www.capacero3d.com` y `capacero3d.com` son dominios del Worker; la raíz redirige a www.
 - Los horarios de `api/cron-sync` están en `wrangler.jsonc`. No ponerlos también en `vercel.json`: se harían dos veces las mismas tareas.
-- Para volver a Vercel: quitar esos dos dominios del Worker, crear `A @ 216.198.79.1` y el CNAME de www hacia Vercel sin proxy, y pasar los horarios a `vercel.json`.
+- Para volver a Vercel: quitar esos dos dominios del Worker, crear `A @ 216.198.79.1` y el CNAME de www hacia Vercel sin proxy, pasar los horarios a `vercel.json` y cambiar en `scripts/db/migrate.js` dónde se aplican las migraciones.
