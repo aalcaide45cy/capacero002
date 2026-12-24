@@ -123,9 +123,9 @@ const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) =
  * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía, salvo en las felicitaciones (`/email/fiestas-…`).
  */
 export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
-  // Una felicitación es solo eso: su imagen no enlaza y el recuadro de miembros es siempre el más neutro.
+  // Una felicitación es solo eso: su imagen no enlaza y el recuadro de miembros es siempre el más neutro, o ninguno si ya lleva su propia oferta.
   const greeting = String(campaign.image || '').startsWith('/email/fiestas-');
-  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) ? (greeting ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
+  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) && !(greeting && campaign.body.includes(JOIN_URL)) ? (greeting ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
   const membersUrl = youtubeUrl(MEMBERS_VIDEO.youtube_id);
   const fill = (t) => fillName(t, name);
   const url = video && youtubeUrl(video.youtube_id);
