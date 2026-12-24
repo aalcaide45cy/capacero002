@@ -2,6 +2,8 @@
 import { hmac, safeEqual } from '../adminSecurity.js';
 
 export const SITE = 'https://www.capacero3d.com';
+// Las ilustraciones se piden a la dirección propia de Cloudflare: mientras se reparte el cambio de DNS, a parte de la gente www aún le lleva a la copia de Vercel, que no tiene las nuevas.
+export const IMAGES = 'https://capacero3d.aalcaide45cy.workers.dev';
 export const INTERESTS = ['curso'];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -133,7 +135,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const [before, ...rest] = fill(campaign.body).replace(/\r\n?/g, '\n').split(/^\s*\{video\}\s*$/m);
   const after = rest.join('\n\n');
   let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention ? `<div style="margin:28px 0 0;padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(membersUrl)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '');
-  const picture = campaign.image ? `<img src="${esc(absolute(campaign.image))}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
+  const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? IMAGES + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
   let hero = picture && !greeting ? `<a href="${esc(membersUrl)}">${picture}</a>` : picture;
   if (delivery) {
     const unesc = (u) => u.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
