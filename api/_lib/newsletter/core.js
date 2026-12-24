@@ -1,4 +1,5 @@
 // api/_lib/newsletter/core.js - Piezas puras de la newsletter: validación, enlaces de baja y plantilla de los emails.
+import { JOIN_URL } from '../access/core.js';
 import { hmac, safeEqual } from '../adminSecurity.js';
 
 export const SITE = 'https://www.capacero3d.com';
@@ -134,7 +135,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const cardText = video ? `${video.title}\n${url}${video.sponsored ? `\n${ad}` : ''}` : '';
   const [before, ...rest] = fill(campaign.body).replace(/\r\n?/g, '\n').split(/^\s*\{video\}\s*$/m);
   const after = rest.join('\n\n');
-  let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention ? `<div style="margin:28px 0 0;padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(membersUrl)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '');
+  let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention ? `<div style="margin:28px 0 0;padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(JOIN_URL)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '');
   const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? IMAGES + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
   let hero = picture && !greeting ? `<a href="${esc(membersUrl)}">${picture}</a>` : picture;
   if (delivery) {
@@ -150,7 +151,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
       preheader: fill(campaign.preheader), hero, content,
       footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad</a>`
     }),
-    text: `${[bodyToText(before), cardText, bodyToText(after), mention && `${mention[0]}\n${mention[1]}\nHazte miembro: ${membersUrl}`].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
+    text: `${[bodyToText(before), cardText, bodyToText(after), mention && `${mention[0]}\n${mention[1]}\nHazte miembro: ${JOIN_URL}`].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
   };
 }
 
