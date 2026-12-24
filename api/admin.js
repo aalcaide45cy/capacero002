@@ -18,8 +18,9 @@ import { makeAccessAdmin, MEMBERS_JS } from './_lib/access/adminUi.js';
 import { googleConfigured } from './_lib/access/google.js';
 import { checkTool, loadAccessContext } from './_lib/access/core.js';
 import { mailConfigured } from './_lib/mail.js';
-import { TEMPLATES_JS, makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
-import { ADMIN_TRACKING } from './_lib/newsletter/core.js';
+import { makeSubscribersAdmin } from './_lib/newsletter/subscribersUi.js';
+import { SEND_JS, TEMPLATES_JS, makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
+import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
 
 const COOKIE = '__Host-cc_admin';
 const SESSION_HOURS = 12;
@@ -100,11 +101,11 @@ form.inline{display:inline}
 .acts button.del{color:var(--bad)}
 .filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0}.filters input{flex:1 1 240px;width:auto}.filters select{flex:0 1 190px;width:auto}
 .bulk{justify-content:flex-start;margin:0 0 14px}.bulk select{width:auto;height:34px;padding:0 10px;font-size:13px}.pager{justify-content:center;margin-top:16px}.pick{width:34px}.pick input{margin:0}
-.rows td{vertical-align:middle}.rows .acts{min-width:max-content;flex-wrap:nowrap}
+.rows td{vertical-align:middle}.rows .acts{min-width:max-content;flex-wrap:nowrap}.rows .acts.wrap{min-width:340px;flex-wrap:wrap}
 .tabs{display:inline-flex;gap:4px;padding:4px;margin:0 0 18px;border-radius:12px;background:var(--sec);box-shadow:inset 0 0 0 1px var(--line)}
 .tabs a{padding:8px 16px;border-radius:9px;color:var(--mut);text-decoration:none;font-size:14px;font-weight:600}.tabs a:hover{color:var(--text)}.tabs a.on{background:var(--card2);color:var(--text);box-shadow:0 1px 4px var(--shadow)}
 .tag{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap;color:var(--mut);box-shadow:inset 0 0 0 1px var(--line)}.tag.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);box-shadow:none}
-@media(max-width:700px){.rows tr{display:block;padding:14px 0;border-bottom:1px solid var(--line)}.rows tr:first-child{display:none}.rows tr:last-child{border-bottom:0}.rows td{display:block;border:0;padding:4px 0;width:auto}.rows .acts{min-width:0;flex-wrap:wrap;justify-content:flex-start;margin-top:8px}}
+@media(max-width:700px){.rows tr{display:block;padding:14px 0;border-bottom:1px solid var(--line)}.rows tr:first-child{display:none}.rows tr:last-child{border-bottom:0}.rows td{display:block;border:0;padding:4px 0;width:auto}.rows .acts,.rows .acts.wrap{min-width:0;flex-wrap:wrap;justify-content:flex-start;margin-top:8px}}
 .row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1 1 200px}
 .qr svg{width:200px;height:200px;background:#fff;padding:8px;border-radius:12px}
 code{background:var(--input);border:1px solid var(--line);padding:2px 7px;border-radius:6px;word-break:break-all;font-size:13px}
@@ -520,29 +521,6 @@ async function pageModels(pool, ctx) {
   </table></div>`;
 }
 
-async function pageSubscribers(pool, ctx) {
-  const q = String(ctx.query.q || '').trim().slice(0, 80);
-  const [tot, list] = await Promise.all([
-    pool.query(`SELECT count(*) total, count(*) FILTER (WHERE status='active') active, count(*) FILTER (WHERE status='active' AND consent_marketing) consent, count(*) FILTER (WHERE status IN ('unsubscribed','bounced','invalid')) out FROM subscribers`),
-    pool.query(`SELECT * FROM subscribers WHERE ($1 = '' OR email ILIKE '%' || $1 || '%' OR coalesce(first_name,'') ILIKE '%' || $1 || '%' OR coalesce(last_name,'') ILIKE '%' || $1 || '%') ORDER BY created_at DESC, id DESC LIMIT 300`, [q])
-  ]);
-  const csrf = esc(ctx.session.csrf);
-  const t = tot.rows[0];
-  return `<h1>Suscriptores de email</h1>${flashBox(ctx.query)}
-  <div class="grid"><div class="card"><div class="mut">Total</div><div class="big">${num(t.total)}</div></div><div class="card"><div class="mut">Activos</div><div class="big">${num(t.active)}</div></div>
-  <div class="card"><div class="mut">Con consentimiento</div><div class="big">${num(t.consent)}</div></div><div class="card"><div class="mut">Baja / inválidos</div><div class="big">${num(t.out)}</div></div></div>
-  <div class="card"><h2>Añadir suscriptor</h2><form method="post" action="/admin/subscribers/add"><input type="hidden" name="csrf" value="${csrf}">
-    <div class="row"><div><label>Email</label><input name="email" type="email" required></div><div><label>Nombre</label><input name="first_name" maxlength="80"></div><div><label>Origen</label><input name="source" value="manual" maxlength="60"></div></div>
-    <div class="chk"><input type="checkbox" name="consent" id="c"><label for="c" style="margin:0;color:inherit">Ha dado su consentimiento para recibir emails</label></div><button>Añadir</button></form>
-    <p class="mut" style="margin-top:12px"><a style="color:var(--acc)" href="/admin/subscribers/export">Descargar CSV</a> (solo activos con consentimiento).</p></div>
-  <div class="card scroll"><form method="get" action="/admin/subscribers" style="margin-bottom:10px"><input name="q" placeholder="Buscar por email o nombre" value="${esc(q)}"></form>
-  <table><tr><th>Email</th><th>Nombre</th><th>País</th><th>Origen</th><th>Estado</th><th></th></tr>
-  ${list.rows.map(r => `<tr><td>${esc(r.email)}</td><td>${esc([r.first_name, r.last_name].filter(Boolean).join(' '))}</td><td>${esc(r.country || '')}</td><td class="mut">${esc(r.source)}<div>${esc(r.consent_note || '')}</div></td>
-    <td>${esc(r.status)}${r.consent_marketing ? ' · <span class="ok">consentimiento</span>' : ' · <span class="mut">sin consentimiento marketing</span>'}</td>
-    <td style="white-space:nowrap"><form class="inline" method="post" action="/admin/subscribers/status"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${r.id}"><input type="hidden" name="status" value="${r.status === 'active' ? 'unsubscribed' : 'active'}"><button class="sec">${r.status === 'active' ? 'Dar de baja' : 'Reactivar'}</button></form></td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin resultados.</td></tr>'}
-  </table></div>`;
-}
-
 async function pageCollaborations(pool, ctx) {
   const show = ['new', 'read', 'archived'].includes(ctx.query.s) ? ctx.query.s : 'new';
   const [counts, list] = await Promise.all([
@@ -592,10 +570,12 @@ async function addVideo(pool, ctx) {
 
 const ACCESS = makeAccessAdmin({ esc, fmtDate, num, flashBox, audit });
 const NEWSLETTER = makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit });
+const SUBSCRIBERS = makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit });
 
 const POST_ACTIONS = {
   ...ACCESS.actions,
   ...NEWSLETTER.actions,
+  ...SUBSCRIBERS.actions,
   async 'collaborations/status'(pool, ctx) {
     const back = `/admin/collaborations?s=${['new', 'read', 'archived'].includes(ctx.body.s) ? ctx.body.s : 'new'}`;
     const id = parseInt(ctx.body.id, 10);
@@ -698,12 +678,6 @@ const POST_ACTIONS = {
       [email, String(ctx.body.first_name || '').slice(0, 80) || null, String(ctx.body.source || 'manual').slice(0, 60), consent, consent ? new Date() : null, consent ? 'Marcado manualmente en el panel' : null, ADMIN_TRACKING]);
     await audit(pool, ctx.session, 'subscriber_added', { added: r.rowCount }, ctx.ip);
     return ['/admin/subscribers', r.rowCount ? 'm' : 'e', r.rowCount ? 'Suscriptor añadido.' : 'Ese email ya existe.'];
-  },
-  async 'subscribers/status'(pool, ctx) {
-    const status = ctx.body.status === 'active' ? 'active' : 'unsubscribed';
-    await pool.query(`UPDATE subscribers SET status = $2, unsubscribed_at = CASE WHEN $2 = 'unsubscribed' THEN now() ELSE NULL END WHERE id = $1`, [parseInt(ctx.body.id, 10) || 0, status]);
-    await audit(pool, ctx.session, 'subscriber_status', { id: ctx.body.id, status }, ctx.ip);
-    return ['/admin/subscribers', 'm', 'Guardado.'];
   },
   async settings(pool, ctx) {
     await setSetting(pool, 'notifications_enabled', ctx.body.notifications_enabled === 'on');
@@ -840,7 +814,7 @@ export default async function handler(req, res) {
     }
 
     if (route === 'subscribers/export' && req.method === 'GET') {
-      const { rows } = await pool.query(`SELECT email, first_name, last_name, country, source, consent_at FROM subscribers WHERE status = 'active' AND consent_marketing ORDER BY id`);
+      const { rows } = await pool.query(`SELECT email, first_name, last_name, country, source, consent_at FROM subscribers s WHERE ${CAN_RECEIVE} ORDER BY id`);
       // Los campos que empiezan por = + - @ se neutralizan para que Excel no los ejecute como fórmulas.
       const cell = (v) => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
       const csv = ['email,first_name,last_name,country,source,consent_at', ...rows.map(r => [r.email, r.first_name, r.last_name, r.country, r.source, r.consent_at ? new Date(r.consent_at).toISOString() : ''].map(cell).join(','))].join('\n');
@@ -854,10 +828,10 @@ export default async function handler(req, res) {
     if (route === 'emails/export' && req.method === 'GET') return await NEWSLETTER.exportStats(pool, ctx, res);
     if (route === 'emails/preview' && req.method === 'GET') return await NEWSLETTER.preview(pool, req, res);
 
-    const views = { ...ACCESS.views, ...NEWSLETTER.views, '': pageDashboard, videos: pageVideos, models: pageModels, subscribers: pageSubscribers, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
+    const views = { ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     if (!(route in views)) return page(res, 'No encontrado', '<h1>No encontrado</h1>', { nonce, session, status: 404, route });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'emails/templates' ? TEMPLATES_JS : '';
+    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'emails/templates' && ctx.query.enviar ? SEND_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
     return page(res, route || 'Inicio', body, { nonce, session, script, route });
   } catch (err) {
     console.error('admin error:', err);

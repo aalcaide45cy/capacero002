@@ -76,7 +76,7 @@ async function confirm(pool, req, res) {
     `WITH req AS (UPDATE newsletter_requests SET confirmed_at = now() WHERE id = $1 AND confirmed_at IS NULL RETURNING *)
      INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, tracking_ok, tracking_note, tracking_at)
      SELECT email, first_name, interests, source, 'active', true, $2, now(), tracking, CASE WHEN tracking THEN $3 END, CASE WHEN tracking THEN now() END FROM req
-     ON CONFLICT (lower(email)) DO UPDATE SET status = 'active', consent_marketing = true, consent_note = EXCLUDED.consent_note, consent_at = now(), unsubscribed_at = NULL,
+     ON CONFLICT (lower(email)) DO UPDATE SET status = 'active', receives = true, consent_marketing = true, consent_note = EXCLUDED.consent_note, consent_at = now(), unsubscribed_at = NULL,
        tracking_ok = EXCLUDED.tracking_ok, tracking_note = EXCLUDED.tracking_note, tracking_at = EXCLUDED.tracking_at,
        first_name = coalesce(subscribers.first_name, EXCLUDED.first_name),
        interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests))`,

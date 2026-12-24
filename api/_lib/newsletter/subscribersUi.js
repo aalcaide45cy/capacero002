@@ -1,0 +1,91 @@
+// api/_lib/newsletter/subscribersUi.js - /admin/subscribers: quién recibe los emails, con buscador, filtros y cambios en lote.
+import { CAN_RECEIVE, COURSE_TRACKING, oneLine } from './core.js';
+
+const PAGE = 50, URL_BASE = '/admin/subscribers';
+const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', baja: 'Bajas y direcciones que fallan' };
+const OUT = { unsubscribed: 'Baja', bounced: 'No le llegan', invalid: 'Dirección mal escrita' };
+// Se puede activar a quien ya aceptó, y a los del curso, que aceptaron al apuntarse. Nunca a quien se dio de baja alguna vez y no ha vuelto a apuntarse.
+const CAN_ENABLE = `s.status = 'active' AND (s.consent_marketing OR (s.source LIKE 'lista-espera-curso%' AND s.unsubscribed_at IS NULL AND NOT EXISTS (SELECT 1 FROM newsletter_bajas b WHERE b.subscriber_id = s.id)))`;
+
+export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
+  function readFilter(src = {}) {
+    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', o: oneLine(src.o, 60) };
+    const params = [], where = ['true'];
+    if (f.q) { params.push(`%${f.q.replace(/[\\%_]/g, '\\$&')}%`); where.push(`(s.email ILIKE $1 OR concat_ws(' ', s.first_name, s.last_name) ILIKE $1)`); }
+    if (f.o) { params.push(f.o); where.push(`s.source = $${params.length}`); }
+    if (f.st === 'si') where.push(CAN_RECEIVE);
+    if (f.st === 'no') where.push(`s.status = 'active' AND NOT (${CAN_RECEIVE})`);
+    if (f.st === 'baja') where.push(`s.status <> 'active'`);
+    return { ...f, params, where: where.join(' AND ') };
+  }
+  const listUrl = (f, pg) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, o: f.o, pg: pg > 1 ? pg : '' }).filter(([, v]) => v)); return `${URL_BASE}${u.size ? `?${u}` : ''}`; };
+
+  async function page(pool, ctx) {
+    const f = readFilter(ctx.query);
+    const [{ rows: [t] }, { rows: [{ n: found }] }, { rows: sources }] = await Promise.all([
+      pool.query(`SELECT count(*)::int total, count(*) FILTER (WHERE ${CAN_RECEIVE})::int yes, count(*) FILTER (WHERE s.status = 'active' AND NOT (${CAN_RECEIVE}))::int no, count(*) FILTER (WHERE s.status <> 'active')::int out FROM subscribers s`),
+      pool.query(`SELECT count(*)::int n FROM subscribers s WHERE ${f.where}`, f.params),
+      pool.query('SELECT source, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC')
+    ]);
+    const pages = Math.max(1, Math.ceil(found / PAGE)), pg = Math.min(pages, Math.max(1, parseInt(ctx.query.pg, 10) || 1));
+    const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can FROM subscribers s WHERE ${f.where} ORDER BY s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
+    const csrf = `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">`;
+    const keep = csrf + Object.entries({ q: f.q, st: f.st, o: f.o, pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
+    const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
+    const state = (r) => r.status !== 'active' ? `<span class="tag">${OUT[r.status] || esc(r.status)}</span>` : r.gets ? '<span class="tag ok">Recibe emails</span>' : `<span class="tag">No recibe</span>${r.can ? '' : '<div class="mut">sin permiso</div>'}`;
+    const one = (r, act, label, cls = '') => `<form method="post" action="${URL_BASE}/receive">${keep}<input type="hidden" name="scope" value="sel"><input type="hidden" name="ids" value="${r.id}"><button name="act" value="${act}"${cls}>${label}</button></form>`;
+    return `<h1>Suscriptores</h1>${flashBox(ctx.query)}
+  <div class="grid">${[['Total', t.total], ['Reciben emails', t.yes], ['No reciben', t.no], ['Bajas y fallidos', t.out]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${num(v)}</div></div>`).join('')}</div>
+  <p class="mut">Desactivar no es dar de baja: puedes volver a activar a esa persona cuando quieras. Quien se dio de baja no se puede activar. Para dar de baja a alguien, entra en su ficha.</p>
+  <form method="get" action="${URL_BASE}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar por email o nombre" aria-label="Buscar">
+    <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
+    <select name="o" aria-label="Origen">${opt('', 'Todos los orígenes', !f.o)}${sources.map(s => opt(s.source, `${s.source} (${s.n})`, s.source === f.o)).join('')}</select>
+    <button class="sec">Buscar</button>${f.q || f.st || f.o ? `<a href="${URL_BASE}">Quitar filtros</a>` : ''}</form>
+  <form method="post" action="${URL_BASE}/receive" id="bulk" class="acts bulk">${keep}<input type="hidden" name="expect" value="${found}">
+    <select name="scope" aria-label="A cuáles"><option value="sel">Marcadas</option><option value="all">Las ${num(found)} de esta búsqueda</option></select>
+    <button name="act" value="on" class="go">Activar</button><button name="act" value="off">Desactivar</button></form>
+  <div class="card scroll"><table class="rows"><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th><th>Persona</th><th>Origen</th><th>Estado</th><th></th></tr>
+  ${rows.map(r => `<tr><td class="pick"><input type="checkbox" name="ids" value="${r.id}" form="bulk" aria-label="Marcar ${esc(r.email)}"></td>
+    <td><a href="/admin/emails/stats?persona=${r.id}">${esc(r.email)}</a><div class="mut">${esc([[r.first_name, r.last_name].filter(Boolean).join(' '), r.country].filter(Boolean).join(' · '))}</div></td>
+    <td class="mut">${esc(r.source)}<div>${fmtDate(r.created_at)}</div></td><td>${state(r)}</td>
+    <td><div class="acts">${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="5" class="mut">Sin resultados.</td></tr>'}
+  </table>${pages > 1 ? `<div class="acts pager">${pg > 1 ? `<a href="${esc(listUrl(f, pg - 1))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(listUrl(f, pg + 1))}">Siguiente</a>` : ''}</div>` : ''}</div>
+  <div class="card"><h2>Añadir suscriptor</h2><form method="post" action="${URL_BASE}/add">${csrf}
+    <div class="row"><div><label>Email</label><input name="email" type="email" required></div><div><label>Nombre</label><input name="first_name" maxlength="80"></div><div><label>Origen</label><input name="source" value="manual" maxlength="60"></div></div>
+    <div class="chk"><input type="checkbox" name="consent" id="c"><label for="c" style="margin:0;color:inherit">Ha dado su consentimiento para recibir emails</label></div><button>Añadir</button></form>
+    <p class="mut" style="margin-top:12px"><a style="color:var(--acc)" href="${URL_BASE}/export">Descargar CSV</a> (solo quienes reciben emails).</p></div>`;
+  }
+
+  const back = (b) => listUrl(readFilter(b), parseInt(b.pg, 10) || 1);
+  const actions = {
+    /** Activa o desactiva a las marcadas o a todas las de la búsqueda. */
+    async 'subscribers/receive'(pool, ctx) {
+      const b = ctx.body, f = readFilter(b), to = back(b), all = b.scope === 'all', on = b.act === 'on';
+      const ids = [].concat(b.ids || []).map(v => parseInt(v, 10)).filter(v => v > 0);
+      if (!on && b.act !== 'off') return [to, 'e', 'Elige qué hacer.'];
+      if (!all && !ids.length) return [to, 'e', 'Marca al menos una persona.'];
+      const scope = all ? f.where : 's.id = ANY($1::bigint[])', params = all ? f.params : [ids];
+      const { rows: [{ n }] } = await pool.query(`SELECT count(*)::int n FROM subscribers s WHERE ${scope}`, params);
+      if (all && n !== Number(b.expect)) return [to, 'e', 'La lista ha cambiado desde que la abriste. Revísala y vuelve a pulsar.'];
+      const course = `s.source LIKE 'lista-espera-curso%'`;
+      const { rowCount } = on
+        // A los del curso se les anota de dónde viene el permiso, sin inventar una fecha de aceptación en la web.
+        ? await pool.query(`UPDATE subscribers s SET receives = true, consent_marketing = true,
+            consent_note = CASE WHEN s.consent_marketing THEN s.consent_note ELSE '${COURSE_TRACKING}. Activado en el panel.' || coalesce(' ' || s.consent_note, '') END,
+            interests = CASE WHEN ${course} AND NOT 'curso' = ANY(s.interests) THEN s.interests || '{curso}'::text[] ELSE s.interests END
+            WHERE ${scope} AND ${CAN_ENABLE}`, params)
+        : await pool.query(`UPDATE subscribers s SET receives = false WHERE ${scope} AND s.status = 'active'`, params);
+      await audit(pool, ctx.session, on ? 'subscribers_on' : 'subscribers_off', { n: rowCount, ...(all ? { q: f.q, st: f.st, o: f.o } : { ids: ids.slice(0, 100) }) }, ctx.ip);
+      const skipped = n - rowCount, s = rowCount === 1 ? '' : 's';
+      return [to, 'm', `${rowCount} persona${s} ${on ? 'activada' : 'desactivada'}${s}.${skipped ? ` ${skipped} sin cambiar: ${on ? 'se dieron de baja, su dirección falla o no han dado permiso' : 'ya estaban de baja o su dirección falla'}.` : ''}`];
+    },
+    async 'subscribers/status'(pool, ctx) {
+      // Dar de baja a alguien desde el panel es definitivo, como si lo hubiera pedido: solo vuelve si se apunta otra vez.
+      if (ctx.body.status !== 'unsubscribed') return [back(ctx.body), 'e', 'Una baja no se puede deshacer desde el panel.'];
+      await pool.query(`UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, unsubscribed_at = now() WHERE id = $1 AND status = 'active'`, [parseInt(ctx.body.id, 10) || 0]);
+      await audit(pool, ctx.session, 'subscriber_status', { id: ctx.body.id, status: 'unsubscribed' }, ctx.ip);
+      return [back(ctx.body), 'm', 'Dado de baja.'];
+    }
+  };
+  return { views: { subscribers: page }, actions };
+}
