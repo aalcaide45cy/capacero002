@@ -117,7 +117,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
         return [to, 'm', 'Hecho. Vuelve a recibir emails.'];
       }
       if (ctx.body.status !== 'unsubscribed') return [to, 'e', 'Elige qué hacer.'];
-      await pool.query(`UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, unsubscribed_at = now() WHERE id = $1 AND status = 'active'`, [id]);
+      await pool.query(`UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, visit = NULL, unsubscribed_at = now() WHERE id = $1 AND status = 'active'`, [id]);
       await audit(pool, ctx.session, 'subscriber_status', { id, status: 'unsubscribed' }, ctx.ip);
       return [to, 'm', 'Dado de baja.'];
     }
