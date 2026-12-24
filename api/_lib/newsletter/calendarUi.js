@@ -3,7 +3,7 @@ import { mailConfigured } from '../mail.js';
 import { DAY_END, madrid } from './auto.js';
 import { getConfig, saveConfig } from './config.js';
 import { oneLine } from './core.js';
-import { addDays, daysBetween, isPaused, loadPlan, project, queueBlock, queueList, sentInWeek, weekday } from './schedule.js';
+import { addDays, daysBetween, greetingOn, isPaused, loadPlan, project, queueBlock, queueList, sentInWeek, weekday } from './schedule.js';
 
 const CAL = '/admin/emails/calendar', TPL = '/admin/emails/templates', PICKS = 20, MAX_AHEAD = 3660;
 const WEEK = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -54,7 +54,7 @@ export function makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field }) {
       ${check('track', 'at', cfg.track, 'Medir quién abre y quién pulsa')}
       ${check('members', 'ab', cfg.members, 'Añadir al final un recuadro «Hazte miembro»')}
       <p><button>Guardar ajustes</button></p></form></div>
-    <div class="card"><h2>Pausas</h2><p class="mut">Entre esas fechas no sale ningún email automático, tampoco de vídeos.</p>
+    <div class="card"><h2>Pausas</h2><p class="mut">Entre esas fechas no sale ningún email automático, tampoco de vídeos. Las felicitaciones de cada año sí salen.</p>
       ${cfg.pauses.map(p => `<form method="post" action="/admin/emails/pause-del" class="acts" style="justify-content:flex-start;margin:8px 0">${field(ctx)}<input type="hidden" name="from" value="${p.from}"><input type="hidden" name="to" value="${p.to}"><span>Del ${es(p.from)} al ${es(p.to)}</span><button>Quitar pausa</button></form>`).join('')}
       <form method="post" action="/admin/emails/pause-add">${field(ctx)}<div class="row"><div><label for="pf">Desde</label><input id="pf" type="date" name="from" min="${madrid().day}" required></div><div><label for="pt">Hasta</label><input id="pt" type="date" name="to" min="${madrid().day}" required></div></div><p><button class="sec">Añadir pausa</button></p></form></div>`;
   }
@@ -65,10 +65,13 @@ export function makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field }) {
     const head = `<div class="card" id="dia"><h2>${longDay(day)}</h2>`;
     const sentList = sent.map(c => `<p><b>${esc(c.subject)}</b> <span class="mut">${ORIGIN[c.kind]}</span></p><div class="acts" style="justify-content:flex-start"><a href="/admin/emails/stats?id=${c.id}">Estadísticas</a><a href="/admin/emails/preview?id=${c.id}" target="_blank" rel="noopener">Leer</a></div>`).join('');
     if (past) return `${head}${sentList || '<p class="mut">Ese día no salió ningún email.</p>'}<p><a href="${back}">Cerrar</a></p></div>`;
-    if (isPaused(cfg, day)) return `${head}${sentList}<p>Este día está en pausa: no sale nada. Quita la pausa en los ajustes de abajo.</p><p><a href="${back}">Cerrar</a></p></div>`;
+    if (isPaused(cfg, day) && !entry && !plan.skips.has(day)) return `${head}${sentList}<p>Este día está en pausa: no sale nada. Quita la pausa en los ajustes de abajo.</p><p><a href="${back}">Cerrar</a></p></div>`;
     const act = (action, label, extra = '', cls = '') => `<form method="post" action="/admin/emails/${action}">${hidden}<input type="hidden" name="day" value="${day}">${extra}<button${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
     const t = entry?.t;
-    const now = t
+    const now = entry?.greeting
+      ? `<p><b>${esc(t.subject)}</b> <span class="tag ok">Felicitación</span></p><p class="mut">Sale sola todos los años este día, aunque haya una pausa.</p>
+        <div class="acts" style="justify-content:flex-start"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${TPL}?edit=${t.id}">Editar</a>${act('plan-skip', 'No enviar nada este día', '', 'del')}</div>`
+      : t
       ? `<p><b>${esc(t.subject)}</b> <span class="mut">${esc(t.topic || '')}</span>${entry.pinned ? ' <span class="tag ok">Fijado</span>' : ''}${t.approved ? '' : ' <span class="tag">Sin aprobar: no saldrá</span>'}</p>
         <div class="acts" style="justify-content:flex-start"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${TPL}?edit=${t.id}">Editar</a>
           ${entry.pinned ? act('plan-clear', 'Soltar') : act('plan-pin', 'Fijar este día', `<input type="hidden" name="template" value="${t.id}">`, 'go')}
@@ -76,12 +79,13 @@ export function makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field }) {
           ${t.approved ? act('plan-out', 'Sacar de la cola', `<input type="hidden" name="template" value="${t.id}">`, 'del') : ''}</div>
         <form method="post" action="/admin/emails/plan-pin" class="filters">${hidden}<input type="hidden" name="template" value="${t.id}"><input type="hidden" name="from" value="${day}"><label for="mv" style="margin:0">Mover al</label><input id="mv" type="date" name="day" min="${first}" required style="flex:0 1 180px"><button class="sec">Mover</button></form>`
       : `<p class="mut">No sale ningún email. ${BLOCKS[queueBlock(cfg, plan, day)] || 'No quedan plantillas en la cola.'}</p>${plan.skips.has(day) ? `<div class="acts" style="justify-content:flex-start">${act('plan-clear', 'Volver a permitir este día', '', 'go')}</div>` : ''}`;
+    if (entry?.greeting) return `${head}${sentList}${now}<p><a href="${back}">Cerrar</a></p></div>`;
     const q = oneLine(ctx.query.q, 80), topic = oneLine(ctx.query.topic, 40), params = [q ? `%${q.replace(/[\\%_]/g, '\\$&')}%` : null, topic || null];
     const [{ rows: found }, { rows: topics }] = await Promise.all([
       pool.query(`SELECT t.id, t.subject, t.topic, t.approved, count(*) OVER ()::int total, (SELECT to_char(max(p.day), 'YYYY-MM-DD') FROM email_plan p WHERE p.template_id = t.id AND p.day >= current_date) pinned,
           EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola') used FROM email_templates t
-        WHERE t.kind = 'cola' AND NOT t.discarded AND ($1::text IS NULL OR t.subject ILIKE $1 OR t.preheader ILIKE $1 OR t.body ILIKE $1) AND ($2::text IS NULL OR t.topic = $2) ORDER BY used, t.position LIMIT ${PICKS}`, params),
-      pool.query(`SELECT topic, count(*)::int n FROM email_templates WHERE kind = 'cola' AND topic <> '' AND NOT discarded GROUP BY 1 ORDER BY 1`)
+        WHERE t.kind = 'cola' AND t.yearly IS NULL AND NOT t.discarded AND ($1::text IS NULL OR t.subject ILIKE $1 OR t.preheader ILIKE $1 OR t.body ILIKE $1) AND ($2::text IS NULL OR t.topic = $2) ORDER BY used, t.position LIMIT ${PICKS}`, params),
+      pool.query(`SELECT topic, count(*)::int n FROM email_templates WHERE kind = 'cola' AND yearly IS NULL AND topic <> '' AND NOT discarded GROUP BY 1 ORDER BY 1`)
     ]);
     return `${head}${sentList}${now}
       <details${q || topic || !t ? ' open' : ''}><summary style="cursor:pointer;margin:14px 0"><b>${t ? 'Cambiar por otra plantilla' : 'Poner un email este día'}</b></summary>
@@ -112,9 +116,9 @@ export function makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field }) {
     const cells = [];
     for (let day = grid; day <= gridEnd; day = addDays(day, 1)) {
       const e = byDay.get(day), done = sent.filter(c => c.day === day), off = day < first, pause = isPaused(cfg, day), url = esc(`${calUrl({ ...keep, dia: day })}#dia`);
-      const items = done.map(c => `<a class="ev done" href="${url}">${esc(c.subject)}</a>`).join('') + (e ? `<a class="ev${e.pinned ? ' pin' : ''}${e.t.approved ? '' : ' no'}" draggable="true" data-t="${e.t.id}" href="${url}">${esc(e.t.subject)}</a>` : '');
-      const note = pause ? 'En pausa' : plan.skips.has(day) && day >= first ? 'Sin envío' : '';
-      cells.push(`<div class="day${day.slice(0, 7) !== month ? ' out' : ''}${day === today ? ' today' : ''}${pause ? ' paused' : ''}${day === dia ? ' sel' : ''}${items || note ? '' : ' empty'}" data-day="${day}"${off || pause ? '' : ' data-drop'}><a class="n" href="${url}" aria-label="${longDay(day)}">${Number(day.slice(8))}<span> ${WEEK[weekday(day) - 1].toLowerCase()}</span></a>${items}${note ? `<span class="mut">${note}</span>` : ''}</div>`);
+      const items = done.map(c => `<a class="ev done" href="${url}">${esc(c.subject)}</a>`).join('') + (e ? `<a class="ev${e.pinned || e.greeting ? ' pin' : ''}${e.t.approved ? '' : ' no'}" ${e.greeting ? 'draggable="false"' : `draggable="true" data-t="${e.t.id}"`} href="${url}">${esc(e.t.subject)}</a>` : '');
+      const note = pause && !e ? 'En pausa' : plan.skips.has(day) && day >= first ? 'Sin envío' : '';
+      cells.push(`<div class="day${day.slice(0, 7) !== month ? ' out' : ''}${day === today ? ' today' : ''}${pause && !e ? ' paused' : ''}${day === dia ? ' sel' : ''}${items || note ? '' : ' empty'}" data-day="${day}"${off || pause || e?.greeting ? '' : ' data-drop'}><a class="n" href="${url}" aria-label="${longDay(day)}">${Number(day.slice(8))}<span> ${WEEK[weekday(day) - 1].toLowerCase()}</span></a>${items}${note ? `<span class="mut">${note}</span>` : ''}</div>`);
     }
     const move = (n) => { const d = new Date(`${month}-15T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
     const card = dia ? await dayCard(pool, ctx, { cfg, plan: { ...plan, last: [plan.last, ...all.filter(e => e.day < dia).map(e => e.day)].filter(Boolean).sort().at(-1), sent: [...plan.sent, ...all.filter(e => e.day < dia).map(e => e.day)] }, day: dia, first, entry: byDay.get(dia) || project(cfg, plan, queue, first, dia).find(e => e.day === dia), sent: sent.filter(c => c.day === dia), keep }) : '';
@@ -135,11 +139,13 @@ export function makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field }) {
   const intId = (v) => parseInt(v, 10) || 0;
   /** Vuelve al día tocado; al arrastrar, al mes que se estaba viendo. */
   const to = (b, day) => b.mes ? calUrl({ mes: /^\d{4}-\d\d$/.test(b.mes) ? b.mes : '', todas: b.todas === '1' ? '1' : '' }) : calUrl({ dia: day, todas: b.todas === '1' ? '1' : '' });
-  const queueTemplate = async (pool, id) => (await pool.query(`SELECT id, subject, approved FROM email_templates WHERE id = $1 AND kind = 'cola' AND NOT discarded`, [intId(id)])).rows[0];
-  async function badDay(pool, cfg, day) {
+  const queueTemplate = async (pool, id) => (await pool.query(`SELECT id, subject, approved, yearly FROM email_templates WHERE id = $1 AND kind = 'cola' AND NOT discarded`, [intId(id)])).rows[0];
+  async function badDay(pool, cfg, day, skip = false) {
     if (!isDay(day)) return 'Elige una fecha.';
     if (day < await firstDay(pool, cfg)) return 'Ese día ya ha pasado o ya ha salido un email.';
     if (day > addDays(madrid().day, MAX_AHEAD)) return 'Esa fecha está demasiado lejos.';
+    if (skip) return null;
+    if (greetingOn(await loadPlan(pool, cfg, day), day)) return 'Ese día sale una felicitación. Quítala antes si quieres poner otro email.';
     return isPaused(cfg, day) ? 'Ese día está en pausa.' : null;
   }
 
@@ -179,6 +185,7 @@ export function makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field }) {
     async 'emails/plan-pin'(pool, ctx) {
       const b = ctx.body, cfg = await getConfig(pool), t = await queueTemplate(pool, b.template), back = to(b, isDay(b.from) ? b.from : isDay(b.day) ? b.day : '');
       if (!t) return [back, 'e', 'Esa plantilla no existe o está descartada.'];
+      if (t.yearly) return [back, 'e', 'Las felicitaciones salen solas en su día. No se pueden mover.'];
       const bad = await badDay(pool, cfg, b.day);
       if (bad) return [back, 'e', bad];
       const swap = isDay(b.from) && b.from !== b.day && !await badDay(pool, cfg, b.from) ? b.from : null;
@@ -196,7 +203,7 @@ export function makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field }) {
       return [to(b, b.day), 'm', `«${t.subject}» saldrá el ${es(b.day)}.${t.approved ? '' : ' Queda aprobada.'}`];
     },
     async 'emails/plan-skip'(pool, ctx) {
-      const b = ctx.body, bad = await badDay(pool, await getConfig(pool), b.day);
+      const b = ctx.body, bad = await badDay(pool, await getConfig(pool), b.day, true);
       if (bad) return [to(b, isDay(b.day) ? b.day : ''), 'e', bad];
       await pool.query('INSERT INTO email_plan (day) VALUES ($1) ON CONFLICT (day) DO UPDATE SET template_id = NULL', [b.day]);
       await audit(pool, ctx.session, 'email_plan_skip', { day: b.day }, ctx.ip);

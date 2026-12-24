@@ -2,6 +2,8 @@
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
 import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
 import { makeCalendarAdmin, upcoming } from './calendarUi.js';
+import { fillYear, nextYearly } from './schedule.js';
+import { madrid } from './auto.js';
 import { BOUNCES, bounceState, collectBounces } from './bounces.js';
 import { getConfig } from './config.js';
 import { parseContacts } from './importContacts.js';
@@ -181,7 +183,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <label for="ts">Asunto</label><input id="ts" name="subject" required maxlength="150" value="${esc(edit.subject)}">
     <label for="tp">Vista previa</label><input id="tp" name="preheader" maxlength="150" value="${esc(edit.preheader)}">
     <label for="tb">Mensaje</label><textarea id="tb" name="body" rows="18" required maxlength="20000">${esc(edit.body)}</textarea>
-    <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.kind === 'cola' ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}</p>
+    <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.yearly ? ' · <code>{año}</code> año del envío · <code>{año_nuevo}</code> el siguiente' : ''}${edit.kind === 'cola' ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}</p>
     <p><button>Guardar</button> <a href="${esc(tplUrl(f, { pg }))}" style="color:var(--mut)">cancelar</a></p></form></div>` : ''}
   <form method="get" action="${TPL}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar en el asunto o el texto" aria-label="Buscar">
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
@@ -191,12 +193,12 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <select name="scope" aria-label="A cuáles"><option value="sel" data-label="Marcadas">Marcadas</option><option value="all">Las ${num(found)} de esta búsqueda</option></select>
     ${out ? '<button name="act" value="back" class="go">Recuperar</button>' : '<button name="act" value="on" class="go">Aprobar</button><button name="act" value="off">Quitar aprobación</button><button name="act" value="out" class="del">Descartar</button>'}</form>
   <div class="card scroll"><table class="rows"><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th><th>Email</th><th>Estado</th><th></th></tr>
-  ${rows.map(t => `<tr><td class="pick"><input type="checkbox" name="ids" value="${t.id}" form="bulk" aria-label="Marcar ${esc(t.subject)}"></td><td><b>${esc(t.subject)}</b><div class="mut">${t.kind === 'cola' ? `n.º ${t.position}${t.topic ? ` · ${esc(t.topic)}` : ''}` : KINDS[t.kind]}${t.audience === 'curso' ? ' · solo lista del curso' : ''}</div></td>
-    <td>${t.discarded ? '<span class="tag">Descartada</span>' : t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}${t.kind === 'cola' && !t.spent ? ', otra vez en la cola' : ''}</div>` : ''}</td>
+  ${rows.map(t => `<tr><td class="pick"><input type="checkbox" name="ids" value="${t.id}" form="bulk" aria-label="Marcar ${esc(t.subject)}"></td><td><b>${esc(t.subject)}</b><div class="mut">${t.yearly ? `Felicitación: sale sola cada ${t.yearly.split('-').reverse().join('/')}` : t.kind === 'cola' ? `n.º ${t.position}${t.topic ? ` · ${esc(t.topic)}` : ''}` : KINDS[t.kind]}${t.audience === 'curso' ? ' · solo lista del curso' : ''}</div></td>
+    <td>${t.discarded ? '<span class="tag">Descartada</span>' : t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}${t.kind === 'cola' && !t.spent && !t.yearly ? ', otra vez en la cola' : ''}</div>` : ''}</td>
     <td><div class="acts wrap"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${esc(tplUrl(f, { pg, edit: t.id }))}">Editar</a>
       <form method="post" action="/admin/emails/template-test">${field(ctx, t.id)}${filterFields(f, pg)}<button>Enviarme una prueba</button></form>
       <a href="${TPL}?enviar=${t.id}">Enviar a quien elija</a>
-      ${t.spent && !t.discarded ? `<form method="post" action="/admin/emails/template-requeue">${field(ctx, t.id)}${filterFields(f, pg)}<button>Volver a la cola</button></form>` : ''}
+      ${t.spent && !t.discarded && !t.yearly ? `<form method="post" action="/admin/emails/template-requeue">${field(ctx, t.id)}${filterFields(f, pg)}<button>Volver a la cola</button></form>` : ''}
       ${t.discarded ? '' : `<form method="post" action="/admin/emails/template-approve">${field(ctx, t.id)}${filterFields(f, pg)}<input type="hidden" name="on" value="${t.approved ? '' : '1'}"><button${t.approved ? '' : ' class="go"'}>${t.approved ? 'Quitar aprobación' : 'Aprobar'}</button></form>`}</div></td></tr>`).join('') || '<tr><td colspan="4" class="mut">No hay plantillas con ese filtro.</td></tr>'}
   </table>${pages > 1 ? `<div class="acts pager">${pg > 2 ? `<a href="${esc(tplUrl(f))}">Primera</a>` : ''}${pg > 1 ? `<a href="${esc(tplUrl(f, { pg: pg - 1 }))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(tplUrl(f, { pg: pg + 1 }))}">Siguiente</a>` : ''}${pg < pages - 1 ? `<a href="${esc(tplUrl(f, { pg: pages }))}">Última</a>` : ''}</div>` : ''}</div>`;
   }
@@ -340,7 +342,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     let id = t.youtube_id;
     if (t.kind !== 'cola') id = (await pool.query(`SELECT youtube_id FROM videos WHERE NOT hidden AND yt_public AND NOT is_short AND NOT is_scheduled ORDER BY published_at DESC NULLS LAST LIMIT 1`)).rows[0]?.youtube_id;
     const video = await campaignVideo(pool, id);
-    const fill = (s) => t.kind !== 'cola' && video ? fillVideo(s, videoFields(video)) : s;
+    const fill = (s) => t.kind !== 'cola' && video ? fillVideo(s, videoFields(video)) : t.yearly ? fillYear(s, nextYearly(t.yearly, madrid().day)) : s;
     return { video, mail: { subject: oneLine(fill(t.subject), 150), preheader: fill(t.preheader), body: fill(t.body), image: t.image, youtube_id: id || null, template_id: t.id } };
   }
   async function renderTemplate(pool, t) {
@@ -377,7 +379,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       return [backTo(ctx.body), 'm', on ? 'Plantilla aprobada.' : 'Aprobación quitada.'];
     },
     async 'emails/template-requeue'(pool, ctx) {
-      const { rowCount } = await pool.query(`UPDATE email_templates t SET requeued_at = now(), updated_at = now() WHERE t.id = $1 AND t.kind = 'cola' AND NOT t.discarded AND EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola')`, [parseInt(ctx.body.id, 10) || 0]);
+      const { rowCount } = await pool.query(`UPDATE email_templates t SET requeued_at = now(), updated_at = now() WHERE t.id = $1 AND t.kind = 'cola' AND t.yearly IS NULL AND NOT t.discarded AND EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola')`, [parseInt(ctx.body.id, 10) || 0]);
       if (rowCount) await audit(pool, ctx.session, 'email_template_requeued', { id: ctx.body.id }, ctx.ip);
       return [backTo(ctx.body), rowCount ? 'm' : 'e', rowCount ? 'Vuelve a estar en la cola, al final.' : 'Esa plantilla todavía no se ha enviado.'];
     },

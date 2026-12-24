@@ -117,10 +117,12 @@ const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) =
  * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
  * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics: nunca a quien lo retiró.
  * `members` añade al final un bloque sobre la membresía, salvo que el email ya trate de eso.
- * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía.
+ * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía, salvo en las felicitaciones (`/email/fiestas-…`).
  */
 export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
-  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) ? membersBox(campaign.subject) : null;
+  // Una felicitación es solo eso: su imagen no enlaza y el recuadro de miembros es siempre el más neutro.
+  const greeting = String(campaign.image || '').startsWith('/email/fiestas-');
+  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) ? (greeting ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
   const membersUrl = youtubeUrl(MEMBERS_VIDEO.youtube_id);
   const fill = (t) => fillName(t, name);
   const url = video && youtubeUrl(video.youtube_id);
@@ -131,7 +133,8 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const [before, ...rest] = fill(campaign.body).replace(/\r\n?/g, '\n').split(/^\s*\{video\}\s*$/m);
   const after = rest.join('\n\n');
   let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention ? `<div style="margin:28px 0 0;padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(membersUrl)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '');
-  let hero = campaign.image ? `<a href="${esc(membersUrl)}"><img src="${esc(absolute(campaign.image))}" width="600" alt="Qué tienes si te haces miembro" style="display:block;width:100%;max-width:600px;height:auto;border:0"></a>` : '';
+  const picture = campaign.image ? `<img src="${esc(absolute(campaign.image))}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
+  let hero = picture && !greeting ? `<a href="${esc(membersUrl)}">${picture}</a>` : picture;
   if (delivery) {
     const unesc = (u) => u.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     const tracked = (html) => html.replace(/href="(https:[^"]+)"/g, (_, u) => `href="${esc(clickUrl(delivery, unesc(u)))}"`);

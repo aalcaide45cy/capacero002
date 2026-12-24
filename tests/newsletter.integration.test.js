@@ -37,7 +37,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
     const tandas = fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => /^0[4-9]\d_newsletter_tanda/.test(f)).sort().map(f => f.replace('.sql', '')); // las tandas de plantillas se añaden solas
-    for (const f of ['001_init', '003_models_subscribers', '006_sheets_migration', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas', '026_newsletter_rebotes', '026_newsletter_rebotes', '027_newsletter_medir_todos', '029_newsletter_elegir_personas', '029_newsletter_elegir_personas', '031_newsletter_reactivar', '031_newsletter_reactivar', '032_newsletter_parar', '032_newsletter_parar', '033_newsletter_calendario', '033_newsletter_calendario', '034_newsletter_frases', '034_newsletter_frases', '035_newsletter_captacion', '035_newsletter_captacion', ...tandas, ...tandas]) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '006_sheets_migration', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas', '026_newsletter_rebotes', '026_newsletter_rebotes', '027_newsletter_medir_todos', '029_newsletter_elegir_personas', '029_newsletter_elegir_personas', '031_newsletter_reactivar', '031_newsletter_reactivar', '032_newsletter_parar', '032_newsletter_parar', '033_newsletter_calendario', '033_newsletter_calendario', '034_newsletter_frases', '034_newsletter_frases', '035_newsletter_captacion', '035_newsletter_captacion', '036_newsletter_fiestas', '036_newsletter_fiestas', ...tandas, ...tandas]) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -231,9 +231,9 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     for (const t of tpls) { assert.doesNotMatch(t.body, /responde (a este|y)|escríbeme|déjala en los comentarios/i, t.subject); assert.doesNotMatch(t.body, /\{\{|\}\}/); assert.doesNotMatch(t.body, /\/join\)/); 
       // Cada email pide una cosa: suscribirse (vídeos nuevos y bienvenida del curso) o la membresía (los demás; los que llevan otro vídeo, con el recuadro final)
       assert.equal(t.body.includes('sub_confirmation'), t.kind !== 'cola' || t.position === 1, t.subject);
-      if (!t.youtube_id && t.kind === 'cola') { assert.ok(t.body.includes('skuAHe8m0oQ'), t.subject); assert.match(t.body, /Taller Pro/, t.subject); assert.ok(t.topic, t.subject); } }
-    const cola = tpls.filter(t => t.kind === 'cola');
-    assert.deepEqual(cola.map(t => t.position).sort((a, b) => a - b), Array.from({ length: cola.length }, (_, i) => i + 1)); assert.ok(cola.length >= 120);
+      if (!t.youtube_id && t.kind === 'cola' && !t.yearly) { assert.ok(t.body.includes('skuAHe8m0oQ'), t.subject); assert.match(t.body, /Taller Pro/, t.subject); assert.ok(t.topic, t.subject); } }
+    const cola = tpls.filter(t => t.kind === 'cola'), enCola = cola.filter(t => !t.yearly);
+    assert.deepEqual(enCola.map(t => t.position).sort((a, b) => a - b), Array.from({ length: enCola.length }, (_, i) => i + 1)); assert.ok(cola.length >= 120);
     assert.equal(new Set(cola.map(t => t.subject.toLowerCase())).size, cola.length, 'asuntos repetidos');
     assert.equal(new Set(cola.map(t => t.body)).size, cola.length, 'textos repetidos');
     assert.equal(cola.filter(t => t.approved && t.position > 120).length, 0, 'las tandas nuevas entran sin aprobar');
@@ -408,6 +408,30 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       await post('emails/plan-pin', { template: a, day: D(40) }); assert.match(await post('emails/plan-out', { template: a, day: D(40) }), /sale de la cola/); assert.equal((await pins()).some(([d]) => d === D(40)), false);
       assert.match(await post('emails/plan-clear', { day: D(13) }), /vuelve a contar/); assert.match(await post('emails/pause-del', { from: D(17), to: D(20) }), /quitada/); assert.deepEqual((await getConfig(pool)).pauses, []);
       await pool.query('DELETE FROM email_plan'); await pool.query('UPDATE email_templates SET approved = id = ANY($1)', [saved]); await pool.query(`DELETE FROM videos WHERE youtube_id = 'nuevonuevo9'`); outbox = []; }
+
+    // Felicitaciones: salen cada año en su día, con el año que toca, aunque haya pausa, otro email fijado o un vídeo nuevo; nunca entran en la cola
+    { const { project, loadPlan, queueList } = await import('../api/_lib/newsletter/schedule.js'), { getConfig, saveConfig } = await import('../api/_lib/newsletter/config.js');
+      const before = await getConfig(pool), saved = (await pool.query('SELECT id FROM email_templates WHERE approved')).rows.map(x => x.id), id = async (pos) => String((await pool.query(`SELECT id FROM email_templates WHERE position = $1 AND kind = 'cola'`, [pos])).rows[0].id);
+      const tpl = async (w) => (await pool.query('SELECT 1 FROM email_templates t WHERE t.approved AND ' + w)).rowCount;
+      await pool.query(`UPDATE email_campaigns SET auto_day = NULL, started_at = now() - interval '30 days'; UPDATE videos SET published_at = '2026-01-01'; UPDATE email_templates SET approved = kind = 'cola' AND youtube_id IS NULL`); assert.equal(await tpl('t.yearly IS NOT NULL'), 3);
+      await saveConfig(pool, { on: true, since: '2027-12-01T00:00:00Z', every: 3, max: 3, days: [1, 2, 3, 4, 5, 6, 7], time: '18:30', pauses: [{ from: '2027-12-24', to: '2028-01-01' }] });
+      const course = await id(51), other = await id(50);
+      await pool.query(`INSERT INTO email_plan (day, template_id) VALUES ('2028-01-02', $1), ('2028-01-05', $2)`, [course, other]);
+      const cfg = await getConfig(pool), want = project(cfg, await loadPlan(pool, cfg, '2027-12-24'), await queueList(pool, { day: '2027-12-24' }), '2027-12-24', '2028-01-12').map(e => [e.day, e.t.subject]);
+      const run = async (days) => { const got = []; for (const d of days) { const r = await go(d, 18); if (r.campaign) got.push([d, r.subject]); } return got; };
+      const days = Array.from({ length: 20 }, (_, i) => new Date(Date.parse('2027-12-24T12:00:00Z') + i * 864e5).toISOString().slice(0, 10)), got = await run(days);
+      assert.deepEqual(got.map(g => g[0]), ['2027-12-24', '2027-12-31', '2028-01-02', '2028-01-05', '2028-01-08', '2028-01-11']); assert.deepEqual(got, want);
+      assert.deepEqual([0, 1, 3].map(i => got[i][1]), ['Feliz Navidad', 'Feliz 2028', 'Esta noche vienen los Reyes']);
+      assert.deepEqual(await run(days), [], 'el mismo día no sale otro');
+      const { rows: [nye] } = await pool.query(`SELECT body FROM email_campaigns WHERE auto_day = '2027-12-31'`); assert.match(nye.body, /se quedan en 2027/); assert.match(nye.body, /Para 2028/); assert.doesNotMatch(nye.body, /\{año/);
+      await saveConfig(pool, { pauses: [] }); assert.equal((await run(['2028-12-31']))[0][1], 'Feliz 2029', 'al año siguiente vuelve a salir');
+      assert.equal((await queueList(pool, { day: '2028-02-01', all: true })).some(t => /Navidad|Feliz|Reyes/.test(t.subject)), false);
+      assert.match(await post('emails/plan-pin', { template: await id(9001), day: '2029-01-10' }), /salen solas/); assert.match(await post('emails/plan-pin', { template: other, day: '2029-01-05' }), /sale una felicitación/);
+      const page = async (dia) => (await call('GET', 'emails/calendar', { cookie, query: { dia } })).body; assert.match(await page('2029-01-05'), /todos los años/);
+      await post('emails/plan-skip', { day: '2029-01-05' }); assert.match(await page('2029-01-05'), /Volver a permitir/);
+      assert.match((await call('GET', 'emails/templates', { cookie, query: { q: 'uvas' } })).body, /cada 31\/12/);
+      const prev = (await call('GET', 'emails/preview', { cookie, query: { t: await id(9002) } })).body; assert.doesNotMatch(prev, /\{año/); assert.match(prev, /Únete al taller/);
+      await pool.query('DELETE FROM email_plan'); await pool.query(`UPDATE email_campaigns SET auto_day = NULL, started_at = now() - interval '30 days'`); await pool.query('UPDATE email_templates SET approved = id = ANY($1)', [saved]); await saveConfig(pool, before); outbox = []; }
 
     // Ritmo: de uno en uno, con pausa, aunque dos procesos lo intenten a la vez; se puede parar, seguir y cancelar
     { await pool.query(`INSERT INTO subscribers (email, first_name, source, consent_marketing) SELECT 'r' || g || '@x.es', 'R', 'ritmo', true FROM generate_series(1, 6) g`);
