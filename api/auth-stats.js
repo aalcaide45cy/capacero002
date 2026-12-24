@@ -1,9 +1,12 @@
 import { timingSafeCompare, signToken } from './_lib/auth.js';
+import { getPool } from './_lib/db.js';
+import { getSession, sameOrigin } from './_lib/adminSession.js';
 
 // En-memoria rate limiting por IP (10 intentos cada 15 minutos)
 const rateLimits = new Map();
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 10;
+const SESSION_TOKEN_MS = 12 * 60 * 60 * 1000;
 
 function cleanOldRateLimits() {
   const now = Date.now();
@@ -37,6 +40,30 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'method_not_allowed' });
   }
 
+  // Parsear body
+  let body = req.body;
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      body = {};
+    }
+  }
+
+  // Quien ya ha entrado en /admin no necesita otra contraseña. Permiso corto: se renueva solo mientras dure esa sesión.
+  if (body?.session === true) {
+    let session = null;
+    try {
+      if (sameOrigin(req)) session = await getSession(getPool(), req);
+    } catch (err) {
+      console.error('auth-stats: no se pudo comprobar la sesión del panel:', err.message);
+    }
+    if (!session) return res.status(200).json({ success: false });
+    const token = signToken({ sub: 'capacero-admin', iat: Date.now(), exp: Date.now() + SESSION_TOKEN_MS }, STATS_SECRET);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).json({ success: true, token });
+  }
+
   // Obtener IP del cliente
   const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown';
 
@@ -56,15 +83,6 @@ export default async function handler(req, res) {
     });
   }
 
-  // Parsear password del body
-  let body = req.body;
-  if (typeof body === 'string') {
-    try {
-      body = JSON.parse(body);
-    } catch {
-      body = {};
-    }
-  }
   const password = body?.password;
 
   if (!password || typeof password !== 'string') {

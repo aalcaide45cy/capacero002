@@ -31,9 +31,16 @@ function formatPublishedDate(dateStr) {
   }
 }
 
+// Google enlaza cada capítulo como /video/<slug>#t=<segundos>: el vídeo queda preparado en ese punto
+function getLinkedSecond() {
+  const match = typeof window !== 'undefined' && /^#t=(\d{1,5})$/.exec(window.location.hash);
+  return match ? Number(match[1]) : null;
+}
+
 export default function V4VideoPage() {
   const [videos, setVideos] = useState(() => getInitialV4Videos());
-  const [isResumeNoticeClosed, setIsResumeNoticeClosed] = useState(false);
+  // El aviso de «seguir donde lo dejaste» no aplica a quien llega con un enlace a un capítulo
+  const [isResumeNoticeClosed, setIsResumeNoticeClosed] = useState(() => getLinkedSecond() !== null);
 
   // Extraer slug de la URL actual: /video/<slug>
   const pathSlug = typeof window !== 'undefined'
@@ -91,7 +98,7 @@ export default function V4VideoPage() {
   // Si se entró por el código de YouTube o por el número interno, pasar a la URL con slug
   useEffect(() => {
     if (video && video.slug && video.slug.toLowerCase() !== pathSlug) {
-      window.history.replaceState({}, '', `/video/${video.slug}`);
+      window.history.replaceState({}, '', `/video/${video.slug}${window.location.hash}`);
     }
   }, [video, pathSlug]);
 
@@ -134,6 +141,8 @@ export default function V4VideoPage() {
 
   const initialStartSecond = useMemo(() => {
     if (!video) return 0;
+    const linked = getLinkedSecond();
+    if (linked !== null) return linked;
     const saved = getVideoPlaybackTime(video.youtubeId, video.id);
     if (saved > 10) {
       return Math.floor(saved - 5);

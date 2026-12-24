@@ -9,10 +9,6 @@ import {
 import V4VideoCard from './V4VideoCard';
 import V4MakerWorldGrid from './V4MakerWorldGrid';
 import { getInitialMakerWorldModels } from '../../utils/loadMakerWorldModels';
-import NotesSearchModal from './NotesSearchModal';
-import BackupModal from './BackupModal';
-import RestoreModal from './RestoreModal';
-import QRSyncModal from './QRSyncModal';
 import { 
   getCourseProgress, 
   getAllCoursesProgress, 
@@ -23,6 +19,12 @@ import {
   getAllStudyNotes
 } from '../../utils/courseProgress';
 import { filterVideos } from '../../utils/videoFilter';
+import { lazyModal, preloadModals } from './LazyModal';
+
+const NotesSearchModal = lazyModal(() => import('./NotesSearchModal'));
+const BackupModal = lazyModal(() => import('./BackupModal'));
+const RestoreModal = lazyModal(() => import('./RestoreModal'));
+const QRSyncModal = lazyModal(() => import('./QRSyncModal'));
 
 function formatCounter(num) {
   if (num === undefined || num === null || isNaN(num) || num <= 0) return '0';
@@ -88,6 +90,8 @@ export default function V4VideoGrid({
   const [selectedCourseName, setSelectedCourseName] = useState(null);
   const [progressTick, setProgressTick] = useState(0);
   const [backupMessage, setBackupMessage] = useState(null);
+  useEffect(() => preloadModals(), []);
+
   const [isNotesModalOpen, setIsNotesModalOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);

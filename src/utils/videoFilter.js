@@ -16,6 +16,24 @@ export function normalizeSearchString(str) {
     .trim();
 }
 
+// Palabras que la gente usa para lo mismo (en singular, plural o inglés), ya normalizadas: sin tildes ni mayúsculas
+const SYNONYMS = [
+  ['stringing', 'hilo', 'hilos', 'retraccion', 'retracciones'],
+  ['boquilla', 'boquillas', 'nozzle', 'nozzles'],
+  ['atasco', 'atascos', 'atascado', 'atascada'],
+  ['soporte', 'soportes', 'support', 'supports'],
+  ['laminador', 'laminar', 'laminado', 'slicer'],
+  ['relleno', 'rellenos', 'infill'],
+  ['planchado', 'alisado', 'ironing'],
+  ['calibrar', 'calibracion', 'calibrado', 'calibration'],
+  ['tolerancia', 'tolerancias', 'holgura', 'holguras'],
+  ['rosca', 'roscas', 'tornillo', 'tornillos'],
+  ['humedad', 'secar', 'secado', 'secador'],
+  ['litofania', 'litofanias', 'lithophane'],
+  ['regalo', 'regalos', 'regalar', 'navidad'],
+  ['purga', 'desperdicio', 'poop']
+];
+
 /**
  * Expande o normaliza un token de búsqueda con equivalencias técnicas conocidas
  */
@@ -62,6 +80,8 @@ function getEquivalentTerms(token) {
     equivalents.add('warping');
   }
 
+  SYNONYMS.filter((group) => group.includes(norm)).forEach((group) => group.forEach((term) => equivalents.add(term)));
+
   return Array.from(equivalents);
 }
 
@@ -77,7 +97,8 @@ export function filterVideos(videos = [], {
 
   const rawQuery = (searchQuery || '').trim();
   const normQuery = normalizeSearchString(rawQuery);
-  const queryTokens = normQuery ? normQuery.split(' ').filter(Boolean) : [];
+  // «A1 mini» busca también los vídeos de la A1: es la misma familia
+  const queryTokens = normQuery ? normQuery.replace(/\ba1 mini\b/, 'a1').split(' ').filter(Boolean) : [];
 
   let result = videos.filter((video) => {
     if (!normQuery || queryTokens.length === 0) return true;
