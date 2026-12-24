@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { compile, makeRouter } from '../cloudflare/router.js';
 import { runHandler, toReq } from '../cloudflare/node-adapter.js';
 
@@ -68,4 +70,13 @@ test('respuesta: varias cookies, 204 sin cuerpo y errores controlados', async (t
   t.mock.method(console, 'error', () => {});
   assert.equal((await runHandler(() => { throw new Error('x'); }, request('/'))).status, 500);
   assert.equal((await runHandler(() => {}, request('/'))).status, 500);
+});
+
+test('migraciones: al compilar solo se aplican en main de Cloudflare', () => {
+  const run = (env) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/db/migrate.js', import.meta.url)), '--build'], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+  const skipped = [{}, { VERCEL: '1', VERCEL_ENV: 'production' }, { WORKERS_CI: '1' }, { WORKERS_CI: '1', WORKERS_CI_BRANCH: 'claude/prueba' }, { WORKERS_CI_BRANCH: 'main' }];
+  for (const env of skipped) { const r = run({ ...env, DATABASE_URL_MIGRATIONS: 'postgres://x@127.0.0.1:1/x' }); assert.equal(r.status, 0); assert.match(r.stdout, /omitidas/); }
+  // En main sí se intenta: sin la clave, la compilación se detiene.
+  const main = run({ WORKERS_CI: '1', WORKERS_CI_BRANCH: 'main' });
+  assert.equal(main.status, 1); assert.match(main.stderr, /DATABASE_URL_MIGRATIONS/);
 });

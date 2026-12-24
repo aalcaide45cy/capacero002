@@ -3,7 +3,7 @@
 Postgres en Neon, región Frankfurt. Ramas: `production` (web real) y `dev` (pruebas / vistas previas de Vercel).
 
 - `DATABASE_URL`: rol `app_web` con pooler (solo leer/escribir datos). Lo usan la web, `api/cron-sync.js` y la compilación.
-- `DATABASE_URL_MIGRATIONS`: rol `migrator` (cambiar estructura). Solo para `npm run db:migrate` y `npm run db:import`.
+- `DATABASE_URL_MIGRATIONS`: rol `migrator` (cambiar estructura). Solo para `npm run db:migrate`, `npm run db:import` y la compilación de `main` en Cloudflare, que aplica las migraciones (docs/cloudflare.md).
 - Ambas variables están en Vercel como sensibles (producción -> rama `production`, preview -> rama `dev`). Nunca van en el repo.
 
 ## Búsqueda automática de vídeos nuevos
