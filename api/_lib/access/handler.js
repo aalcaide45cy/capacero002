@@ -7,6 +7,7 @@ import {
 import {
   JOIN_URL, safeNext, addCookie, siteCookie, loadAccessContext, createSiteSession, revokeSession
 } from './core.js';
+import { getDiscord, discordReady, discordRedirectUri, buildDiscordAuthUrl, fetchDiscordUser, lookupMember, saveMember } from './discord.js';
 import { checkMemberLive, fetchOwnChannelId, saveOwnerConnection, syncMembers } from './members.js';
 
 const OAUTH_COOKIE = '__Host-cc_oauth';
@@ -93,7 +94,7 @@ async function callback(req, res, deps) {
   const st = readState(parseCookies(req.headers.cookie)[OAUTH_COOKIE]);
   addCookie(res, oauthCookie('', 0));
   const q = req.query || {};
-  if (!st || !q.state || String(q.state) !== st.s) return errorPage(res, 'El intento de acceso caducó o no es válido. Vuelve a empezar.');
+  if (!st || st.ph === 'discord' || !q.state || String(q.state) !== st.s) return errorPage(res, 'El intento de acceso caducó o no es válido. Vuelve a empezar.');
   if (q.error) return errorPage(res, q.error === 'access_denied' ? 'Has cancelado el acceso con Google.' : `Google respondió: ${String(q.error).slice(0, 80)}`);
   if (!q.code) return errorPage(res, 'Falta el código de Google.');
 
@@ -142,6 +143,48 @@ async function callback(req, res, deps) {
   return finishLogin(pool, req, res, user, st, deps, ownerInfo);
 }
 
+// ---------- Entrar con Discord ----------
+async function startDiscord(req, res, pool) {
+  const cfg = await getDiscord(pool);
+  if (!discordReady(cfg)) return errorPage(res, 'La entrada con Discord aún no está disponible.', 503);
+  const { verifier, challenge } = pkcePair();
+  const state = randomToken(16);
+  addCookie(res, oauthCookie(signState({ s: state, v: verifier, ph: 'discord', next: safeNext(req.query?.next, '/') }, 10 * 60000), 600));
+  res.status(302).setHeader('Location', buildDiscordAuthUrl({ clientId: cfg.client_id, redirectUri: discordRedirectUri(redirectUri(req)), state, challenge })).end();
+}
+
+async function discordCallback(req, res, deps) {
+  const pool = deps.pool;
+  const st = readState(parseCookies(req.headers.cookie)[OAUTH_COOKIE]);
+  addCookie(res, oauthCookie('', 0));
+  const q = req.query || {};
+  if (!st || st.ph !== 'discord' || !q.state || String(q.state) !== st.s) return errorPage(res, 'El intento de acceso caducó o no es válido. Vuelve a empezar.');
+  if (q.error) return errorPage(res, q.error === 'access_denied' ? 'Has cancelado el acceso con Discord.' : `Discord respondió: ${String(q.error).slice(0, 80)}`);
+  if (!q.code) return errorPage(res, 'Falta el código de Discord.');
+  const cfg = await getDiscord(pool);
+  if (!discordReady(cfg)) return errorPage(res, 'La entrada con Discord aún no está disponible.', 503);
+
+  let account, found;
+  try {
+    account = await fetchDiscordUser({ clientId: cfg.client_id, code: String(q.code), verifier: st.v, redirectUri: discordRedirectUri(redirectUri(req)) });
+    found = await lookupMember(cfg, account.id);
+  } catch (err) {
+    console.error('discord callback:', err.message);
+    return errorPage(res, 'Discord no ha respondido bien. Inténtalo de nuevo en un momento.', 502);
+  }
+  await saveMember(pool, account.id, account.name, found.member);
+  // A quien no es miembro no se le abre sesión ni se le guarda la cuenta.
+  if (!found.member) {
+    return errorPage(res, found.inGuild
+      ? `Tu cuenta de Discord (${account.name}) está en el servidor, pero no tiene el rol de miembro. Si acabas de hacerte miembro, espera unos minutos y vuelve a entrar.`
+      : `Tu cuenta de Discord (${account.name}) no está en el servidor del canal. En Discord, abre Ajustes > Conexiones, conecta tu YouTube y únete al servidor.`, 403);
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO site_users (discord_id, name, is_owner, last_login_at) VALUES ($1,$2,false,now())
+     ON CONFLICT (discord_id) DO UPDATE SET name = EXCLUDED.name, last_login_at = now() RETURNING *`, [account.id, account.name]);
+  return finishLogin(pool, req, res, rows[0], st, deps, null);
+}
+
 export async function accessHandler(req, res, route, deps) {
   const sub = route.replace(/^auth\/?/, '');
   res.setHeader('Cache-Control', 'no-store');
@@ -149,11 +192,12 @@ export async function accessHandler(req, res, route, deps) {
     if (sub === 'me' && req.method === 'GET') {
       if (!googleConfigured()) return res.status(200).json({ ok: true, configured: false, enforced: false, loggedIn: false, tools: [], joinUrl: JOIN_URL });
       const ctx = await loadAccessContext(deps.pool, req);
+      const discord = ctx ? false : discordReady(await getDiscord(deps.pool));
       // Sin sesión solo se ven las herramientas públicas (las que no piden entrar).
       const pub = ctx ? [] : (await deps.pool.query(`SELECT slug, name, path, access FROM access_tools WHERE enabled AND access = 'public' ORDER BY sort_order, slug`)).rows;
       return res.status(200).json({
-        ok: true, configured: true, enforced: true, loggedIn: Boolean(ctx), isOwner: Boolean(ctx?.isOwner), via: ctx?.via || null, joinUrl: JOIN_URL,
-        user: ctx ? { name: ctx.user.name, email: ctx.user.email, picture: ctx.user.picture } : null,
+        ok: true, configured: true, enforced: true, loggedIn: Boolean(ctx), isOwner: Boolean(ctx?.isOwner), via: ctx?.via || null, joinUrl: JOIN_URL, discord,
+        user: ctx ? { name: ctx.user.name, email: ctx.user.email, picture: ctx.user.picture, provider: ctx.user.discord_id ? 'discord' : 'google', level: ctx.member?.highest_level_name || null } : null,
         tools: ctx ? ctx.tools.filter(t => t.enabled).map(t => ({ slug: t.slug, name: t.name, path: t.path, access: t.access, allowed: ctx.allowed.has(t.slug) })) : pub.map(t => ({ ...t, allowed: true }))
       });
     }
@@ -177,6 +221,8 @@ export async function accessHandler(req, res, route, deps) {
       if (!googleConfigured()) return errorPage(res, 'El inicio de sesión con Google aún no está configurado.', 503);
       return await callback(req, res, deps);
     }
+    if (sub === 'discord' && req.method === 'GET') return await startDiscord(req, res, deps.pool);
+    if (sub === 'discord-callback' && req.method === 'GET') return await discordCallback(req, res, deps);
     return res.status(404).json({ ok: false, error: 'not_found' });
   } catch (err) {
     console.error('auth error:', err);

@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { discordLoginVisible } from '../utils/discordLogin';
 import { openCookieSettings } from '../utils/cookieConsent';
 
 export default function PrivacyCookies() {
@@ -44,6 +45,9 @@ export default function PrivacyCookies() {
                     <p className="text-gray-400 mt-4"><strong>Qué datos recibimos de tu cuenta de Google:</strong> tu dirección de correo, tu nombre, tu foto de perfil y el identificador de tu canal de YouTube (solo para comprobar si eres miembro). No accedemos a tus vídeos, suscripciones, comentarios ni a ningún otro dato de tu cuenta.</p>
                     <p className="text-gray-400 mt-4"><strong>Para qué los usamos:</strong> únicamente para identificarte, comprobar si eres miembro del canal y darte acceso a las herramientas que te correspondan. No los usamos para publicidad, no los vendemos, no los cedemos a terceros ni los transferimos salvo obligación legal. El uso que hacemos de la información recibida de las API de Google se ajusta a la <a className="underline" href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Política de datos de usuario de los servicios de API de Google</a>, incluidos los requisitos de uso limitado.</p>
                     <p className="text-gray-400 mt-4"><strong>Conservación y revocación:</strong> guardamos tu correo, nombre, identificador de canal y nivel de membresía mientras seas miembro o tengas acceso, y los eliminamos si lo solicitas. Puedes revocar el acceso de Capa Cero a tu cuenta en cualquier momento desde <a className="underline" href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">myaccount.google.com/permissions</a>. Cuando dejas de ser miembro, se retira tu acceso a las herramientas.</p>
+                    {discordLoginVisible() && (
+                        <p className="text-gray-400 mt-4"><strong>Si entras con Discord:</strong> recibimos solo tu identificador y tu nombre de Discord, y consultamos qué rol de miembro tienes en el servidor de Capa Cero 3D. No vemos tu correo, tus mensajes ni tus otros servidores. Los guardamos con el mismo fin y durante el mismo tiempo que los de Google. Puedes retirar el permiso en Discord, en Ajustes &gt; Aplicaciones autorizadas.</p>
+                    )}
                 </section>
 
                 <section id="newsletter">

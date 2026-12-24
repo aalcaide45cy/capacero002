@@ -4,7 +4,7 @@ Cada herramienta tiene un modo que decide el administrador en `/admin/tools`: **
 
 ## Piezas
 - `api/_lib/access/google.js`: OAuth 2.0 con PKCE (state + nonce en cookie firmada de 10 min, `__Host-cc_oauth`).
-- `api/_lib/access/handler.js`: rutas `/api/auth/{me,login,callback,logout,connect}` (se sirven desde `api/admin.js`, límite de 12 funciones).
+- `api/_lib/access/handler.js`: rutas `/api/auth/{me,login,callback,logout,connect,discord,discord-callback}` (se sirven desde `api/admin.js`, límite de 12 funciones).
 - `api/_lib/access/core.js`: sesiones (`site_sessions`, cookie `__Host-cc_site`, 30 días, solo se guarda el hash), `toolsFor()` (permisos), `checkTool()` (para APIs), `revokeLostAccess()`.
 - `api/_lib/access/members.js`: `members.list` / `membershipsLevels.list` con el token del propietario (cifrado AES-GCM con `ADMIN_ENC_KEY` en `access_oauth`), sincronización y comprobación en directo al entrar.
 - `api/_lib/access/adminUi.js`: páginas `/admin/members` y `/admin/tools`.
@@ -21,6 +21,15 @@ Una herramienta desactivada no se concede a nadie; una en modo «Solo yo» solo 
 La API no da emails, solo canales. Un miembro entra con Google (scopes básicos); si no es invitado y aún no se conoce su canal, se le pide
 `youtube.readonly` una sola vez para leer su canal (el token no se guarda). Al entrar se comprueba en directo con `members.list`
 (`filterByMemberChannelId`); si la API falla se usa lo sincronizado.
+
+## Entrar con Discord
+YouTube sincroniza sus niveles como roles del servidor de Discord; la web lee esos roles. Cubre solo a los miembros que estén en el servidor.
+- `api/_lib/access/discord.js` y rutas `/api/auth/discord` y `/api/auth/discord-callback`. Tablas `access_discord` y `discord_members` (migración 047); `site_users.discord_id`.
+- La persona autoriza solo `identify`. Los roles los lee un bot sin permisos (no necesita intents). El código se canjea con PKCE, sin secreto de cliente.
+- Solo cuentan los roles creados por una integración, no los hechos a mano. El nivel se deduce del nombre del rol y se puede corregir en `/admin/members`. El rol general da «Cualquier miembro».
+- A quien no tiene rol no se le abre sesión ni se le guarda la cuenta. `cron-sync` repasa cada 20 h a quien entró (15 por pasada) y retira el acceso al que perdió el rol. **Si Discord falla no se quita nada**.
+- Puesta en marcha: en discord.com/developers crear la aplicación, añadir en OAuth2 la vuelta `https://www.capacero3d.com/api/auth/discord-callback`, desmarcar «Public Bot» y pegar el token del bot en `/admin/members`; después, añadir el bot al servidor con el enlace que sale ahí.
+- El botón está oculto (`SHOW_DISCORD_LOGIN` en `src/utils/discordLogin.js`); con `?discord=1` en la dirección se ve para probarlo.
 
 ## Sincronización diaria
 `api/cron-sync` (Vercel Cron 07:00 UTC y GitHub cada hora) llama a `syncMembersIfDue`: 1 vez cada 20 h, o en cuanto la anterior falló.
