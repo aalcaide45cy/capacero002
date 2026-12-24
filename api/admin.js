@@ -19,6 +19,7 @@ import { googleConfigured } from './_lib/access/google.js';
 import { checkTool, loadAccessContext } from './_lib/access/core.js';
 import { mailConfigured } from './_lib/mail.js';
 import { makeSubscribersAdmin } from './_lib/newsletter/subscribersUi.js';
+import { CALENDAR_JS } from './_lib/newsletter/calendarUi.js';
 import { LIST_JS, SENDING_JS, TEMPLATES_JS, makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
 import { joinRedirect } from './_lib/messages/join.js';
 import { MESSAGES_JS, makeMessagesAdmin } from './_lib/messages/adminUi.js';
@@ -107,8 +108,13 @@ form.inline{display:inline}
 .rows td{vertical-align:middle}.rows .acts{min-width:max-content;flex-wrap:nowrap}.rows .acts.wrap{min-width:340px;flex-wrap:wrap}
 .tabs{display:inline-flex;gap:4px;padding:4px;margin:0 0 18px;border-radius:12px;background:var(--sec);box-shadow:inset 0 0 0 1px var(--line)}
 .tabs a{padding:8px 16px;border-radius:9px;color:var(--mut);text-decoration:none;font-size:14px;font-weight:600}.tabs a:hover{color:var(--text)}.tabs a.on{background:var(--card2);color:var(--text);box-shadow:0 1px 4px var(--shadow)}
+.days{display:flex;flex-wrap:wrap;gap:4px 18px}.days .chk{margin:6px 0}h3{font-size:14px;margin:20px 0 4px}
+.cal{margin-bottom:12px}.wd,.days7{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.wd span{color:var(--mut);font-size:12px;font-weight:600;padding:0 8px 6px}
+.day{min-height:104px;padding:8px;border-radius:10px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}.day.out{opacity:.45}.day.today{box-shadow:inset 0 0 0 2px var(--acc)}.day.sel{box-shadow:inset 0 0 0 2px var(--acc2)}.day.over{background:var(--sec2)}
+.day.paused{background:repeating-linear-gradient(135deg,var(--card),var(--card) 8px,var(--sec) 8px,var(--sec) 16px)}.day .n{display:block;color:var(--mut);font-size:13px;font-weight:600;text-decoration:none}.day .n span{display:none}
+.ev{display:block;margin-top:6px;padding:6px 8px;border-radius:7px;font-size:12.5px;line-height:1.3;color:var(--text);text-decoration:none;background:color-mix(in srgb,var(--acc) 16%,transparent);border-left:3px solid var(--acc);cursor:grab}.ev.pin{border-left-color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent)}.ev.no{border-left-color:var(--mut);background:var(--sec);color:var(--mut)}.ev.done{border-left-color:var(--mut);background:var(--sec);cursor:pointer}
 .tag{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap;color:var(--mut);box-shadow:inset 0 0 0 1px var(--line)}.tag.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);box-shadow:none}
-@media(max-width:700px){.rows tr{display:block;padding:14px 0;border-bottom:1px solid var(--line)}.rows tr:first-child{display:none}.rows tr:last-child{border-bottom:0}.rows td{display:block;border:0;padding:4px 0;width:auto}.rows .acts,.rows .acts.wrap{min-width:0;flex-wrap:wrap;justify-content:flex-start;margin-top:8px}}
+@media(max-width:700px){.tabs{display:flex;overflow-x:auto}.tabs a{flex:1;padding:8px 6px;text-align:center;font-size:13px}.wd,.day.empty:not(.today){display:none}.days7{grid-template-columns:1fr}.day{min-height:0}.day .n span{display:inline}.day.out{display:none}.rows tr{display:block;padding:14px 0;border-bottom:1px solid var(--line)}.rows tr:first-child{display:none}.rows tr:last-child{border-bottom:0}.rows td{display:block;border:0;padding:4px 0;width:auto}.rows .acts,.rows .acts.wrap{min-width:0;flex-wrap:wrap;justify-content:flex-start;margin-top:8px}}
 .row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1 1 200px}
 .qr svg{width:200px;height:200px;background:#fff;padding:8px;border-radius:12px}
 code{background:var(--input);border:1px solid var(--line);padding:2px 7px;border-radius:6px;word-break:break-all;font-size:13px}
@@ -838,7 +844,7 @@ export default async function handler(req, res) {
     const views = { ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     if (!(route in views)) return page(res, 'No encontrado', '<h1>No encontrado</h1>', { nonce, session, status: 404, route });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? LIST_JS + SENDING_JS : route === 'emails/stats' || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
+    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? LIST_JS + SENDING_JS : route === 'emails/calendar' ? CALENDAR_JS : route === 'emails/stats' || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
     return page(res, route || 'Inicio', body, { nonce, session, script, route });
   } catch (err) {
     console.error('admin error:', err);

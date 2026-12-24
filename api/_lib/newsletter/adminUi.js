@@ -1,14 +1,14 @@
 // api/_lib/newsletter/adminUi.js - /admin/emails: envíos y automatización, plantillas y estadísticas de la newsletter.
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
 import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
-import { lastQueueDay, madrid, nextTemplate, sentThisWeek } from './auto.js';
+import { makeCalendarAdmin, upcoming } from './calendarUi.js';
 import { BOUNCES, bounceState, collectBounces } from './bounces.js';
-import { getConfig, saveConfig } from './config.js';
+import { getConfig } from './config.js';
 import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
 import { PACE, campaignVideo, dispatch, startCampaign, startSelected } from './campaigns.js';
 
-const BACK = '/admin/emails', TPL = '/admin/emails/templates', PAGE = 25;
+const BACK = '/admin/emails', TPL = '/admin/emails/templates', CAL = '/admin/emails/calendar', PAGE = 25;
 const AUDIENCES = { all: 'Todos los suscriptores', curso: 'Solo la lista de espera del curso' };
 const audienceName = (a) => a === 'sel' ? 'Personas elegidas' : AUDIENCES[a];
 const KINDS = { cola: 'Emails de cada pocos días', video1: 'Vídeo nuevo: el día que se publica', video2: 'Vídeo nuevo: al día siguiente' };
@@ -45,30 +45,18 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const field = (ctx, id) => `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">${id ? `<input type="hidden" name="id" value="${id}">` : ''}`;
   const getCampaign = async (pool, id) => (await pool.query('SELECT * FROM email_campaigns WHERE id = $1', [parseInt(id, 10) || 0])).rows[0];
 
-  const tabs = (on) => `<div class="tabs">${[[BACK, 'Envíos'], [TPL, 'Plantillas'], [`${BACK}/stats`, 'Estadísticas']].map(([h, l]) => `<a href="${h}"${h === on ? ' class="on" aria-current="page"' : ''}>${l}</a>`).join('')}</div>`;
+  const tabs = (on) => `<div class="tabs">${[[BACK, 'Envíos'], [CAL, 'Calendario'], [TPL, 'Plantillas'], [`${BACK}/stats`, 'Estadísticas']].map(([h, l]) => `<a href="${h}"${h === on ? ' class="on" aria-current="page"' : ''}>${l}</a>`).join('')}</div>`;
   const pct = (a, b) => b ? `${Math.round(a * 100 / b)} %` : '—';
 
   async function autoCard(pool, ctx, ready) {
     const cfg = await getConfig(pool);
-    const [next, last, { rows: [k] }] = await Promise.all([nextTemplate(pool), lastQueueDay(pool, cfg), pool.query(
-      `SELECT count(*) FILTER (WHERE t.kind = 'cola' AND t.approved AND NOT EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola' AND (t.requeued_at IS NULL OR c.created_at > t.requeued_at)))::int queue, count(*) FILTER (WHERE t.kind = 'video1' AND t.approved)::int v1, count(*) FILTER (WHERE t.kind = 'video2' AND t.approved)::int v2
-       FROM email_templates t`)]);
-    const { day } = madrid();
-    let when = last ? new Date(Date.parse(last) + cfg.every * 86400000).toISOString().slice(0, 10) : day;
-    if (when < day) when = day;
-    const missing = [!k.v1 && 'la del día de publicación', !k.v2 && 'la del día siguiente'].filter(Boolean);
+    const [{ next, queue, week }, { rows: [k] }] = await Promise.all([upcoming(pool, cfg), pool.query(
+      `SELECT count(*) FILTER (WHERE kind = 'video1' AND approved)::int v1, count(*) FILTER (WHERE kind = 'video2' AND approved)::int v2 FROM email_templates`)]);
+    const missing = [cfg.v1 && !k.v1 && 'la del primer aviso', cfg.v1 && cfg.v2 && !k.v2 && 'la del segundo aviso'].filter(Boolean);
     return `<div class="card"><h2>Envío automático: ${cfg.on ? '<span class="ok">activado</span>' : 'apagado'}</h2>
-    <p>${next ? `Próximo email: <b>${esc(next.subject)}</b>${cfg.on ? `, el ${when.split('-').reverse().join('/')} a partir de las ${cfg.time}.` : '. Saldrá cuando lo actives.'}` : 'No quedan plantillas aprobadas por enviar.'} <span class="mut">Enviados en los últimos 7 días: ${num(await sentThisWeek(pool, day))} de ${cfg.max}. En cola: ${num(k.queue)}.</span></p>
+    <p>${next ? `Próximo email: <b>${esc(next.t.subject)}</b>${cfg.on ? `, el ${next.day.split('-').reverse().join('/')} a partir de las ${cfg.time}.` : '. Saldrá cuando lo actives.'}` : 'No quedan plantillas aprobadas por enviar.'} <span class="mut">Enviados en los últimos 7 días: ${num(week)} de ${cfg.max}. En cola: ${num(queue)}.</span></p>
     ${missing.length ? `<p class="mut">Para avisar de los vídeos nuevos falta aprobar ${missing.join(' y ')} en <a style="color:var(--acc)" href="${TPL}">Plantillas</a>.</p>` : ''}
-    <form method="post" action="/admin/emails/auto">${field(ctx)}
-      <div class="row"><div><label for="ae">Un email cada (días)</label><input id="ae" name="every" type="number" min="1" max="60" value="${cfg.every}"></div>
-      <div><label for="ah">Hora de Madrid</label><input id="ah" name="time" type="time" min="09:00" max="21:30" value="${cfg.time}"></div>
-      <div><label for="am">Máximo de emails en 7 días</label><input id="am" name="max" type="number" min="1" max="7" value="${cfg.max}"></div></div>
-      <div class="chk"><input type="checkbox" name="replace" id="ar"${cfg.replace ? ' checked' : ''}><label for="ar" style="margin:0;color:inherit">Los emails de un vídeo nuevo ocupan el turno de la cola</label></div>
-      <div class="chk"><input type="checkbox" name="track" id="at"${cfg.track ? ' checked' : ''}><label for="at" style="margin:0;color:inherit">Medir quién abre y quién pulsa (salvo a quien pidió que no)</label></div>
-      <div class="chk"><input type="checkbox" name="members" id="ab"${cfg.members ? ' checked' : ''}><label for="ab" style="margin:0;color:inherit">Añadir al final un recuadro «Hazte miembro»</label></div>
-      <p><button class="sec">Guardar ajustes</button></p></form>
-    <p class="mut">Si salen varios vídeos seguidos, los que no quepan en el tope van juntos en el siguiente email. El segundo aviso de un vídeo es el primero que se descarta.</p>
+    <p><a style="color:var(--acc)" href="${CAL}">Ver el calendario y cambiar los días, la hora y las pausas</a></p>
     <form method="post" action="/admin/emails/auto-switch">${field(ctx)}<input type="hidden" name="on" value="${cfg.on ? '' : '1'}">${cfg.on ? '<button class="danger">Apagar el envío automático</button>'
       : ready ? '<button>Activar el envío automático</button> <span class="mut">Escribirá a tus suscriptores sin volver a preguntarte.</span>' : '<span class="mut">Se podrá activar cuando el buzón esté conectado.</span>'}</form></div>`;
   }
@@ -193,7 +181,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       <a href="${TPL}?enviar=${t.id}">Enviar a quien elija</a>
       ${t.spent && !t.discarded ? `<form method="post" action="/admin/emails/template-requeue">${field(ctx, t.id)}${filterFields(f, pg)}<button>Volver a la cola</button></form>` : ''}
       ${t.discarded ? '' : `<form method="post" action="/admin/emails/template-approve">${field(ctx, t.id)}${filterFields(f, pg)}<input type="hidden" name="on" value="${t.approved ? '' : '1'}"><button${t.approved ? '' : ' class="go"'}>${t.approved ? 'Quitar aprobación' : 'Aprobar'}</button></form>`}</div></td></tr>`).join('') || '<tr><td colspan="4" class="mut">No hay plantillas con ese filtro.</td></tr>'}
-  </table>${pages > 1 ? `<div class="acts pager">${pg > 1 ? `<a href="${esc(tplUrl(f, { pg: pg - 1 }))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(tplUrl(f, { pg: pg + 1 }))}">Siguiente</a>` : ''}</div>` : ''}</div>`;
+  </table>${pages > 1 ? `<div class="acts pager">${pg > 2 ? `<a href="${esc(tplUrl(f))}">Primera</a>` : ''}${pg > 1 ? `<a href="${esc(tplUrl(f, { pg: pg - 1 }))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(tplUrl(f, { pg: pg + 1 }))}">Siguiente</a>` : ''}${pg < pages - 1 ? `<a href="${esc(tplUrl(f, { pg: pages }))}">Última</a>` : ''}</div>` : ''}</div>`;
   }
 
   async function pageSendTo(pool, ctx) {
@@ -332,20 +320,6 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
         const r = await collectBounces(pool, { force: true });
         return r.skipped ? [to, 'e', 'El correo no está configurado.'] : [to, 'm', `Buzón leído: ${r.bounced} emails que no llegaron.`];
       } catch (err) { console.error('newsletter bounces error:', err); return [to, 'e', 'No se ha podido leer el buzón.']; }
-    },
-    async 'emails/auto'(pool, ctx) {
-      const n = (v, min, max, d) => Math.min(max, Math.max(min, parseInt(v, 10) || d));
-      const cfg = await saveConfig(pool, { every: n(ctx.body.every, 1, 60, 3), time: /^(09|1\d|2[01]):[0-5]\d$/.test(String(ctx.body.time)) ? ctx.body.time : '18:30', max: n(ctx.body.max, 1, 7, 3), replace: ctx.body.replace === 'on', track: ctx.body.track === 'on', members: ctx.body.members === 'on' });
-      await audit(pool, ctx.session, 'email_auto_settings', cfg, ctx.ip);
-      return [BACK, 'm', 'Ajustes guardados.'];
-    },
-    async 'emails/auto-switch'(pool, ctx) {
-      const on = ctx.body.on === '1';
-      if (on && !mailConfigured()) return [BACK, 'e', 'El correo no está configurado.'];
-      // Al activar cuenta desde ahora: los vídeos que ya estaban publicados no generan aviso.
-      await saveConfig(pool, on ? { on, since: new Date().toISOString() } : { on });
-      await audit(pool, ctx.session, on ? 'email_auto_on' : 'email_auto_off', {}, ctx.ip);
-      return [BACK, 'm', on ? 'Envío automático activado.' : 'Envío automático apagado.'];
     },
     async 'emails/template-save'(pool, ctx) {
       const b = ctx.body, back = backTo(b), subject = oneLine(b.subject, 150), body = String(b.body || '').trim().slice(0, 20000);
@@ -493,5 +467,6 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     return res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(mail.html);
   }
 
-  return { views: { emails: pageEmails, 'emails/templates': pageTemplates, 'emails/stats': pageStats }, actions, preview, exportStats };
+  const calendar = makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field });
+  return { views: { emails: pageEmails, 'emails/templates': pageTemplates, 'emails/stats': pageStats, ...calendar.views }, actions: { ...actions, ...calendar.actions }, preview, exportStats };
 }
