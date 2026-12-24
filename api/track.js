@@ -2,6 +2,7 @@
 // (tabla analytics_sessions) que alimenta el panel /estadisticas.
 import { getPool } from './_lib/db.js';
 import { ORIGINS } from './_lib/origins.js';
+import { addCounts, cleanCounts } from './_lib/newsletter/signupStats.js';
 
 const clip = (v, n) => (v == null || v === '' ? null : String(v).slice(0, n));
 const text = (v, n) => (v == null ? '' : String(v).slice(0, n));
@@ -42,6 +43,8 @@ async function saveSession(b, res) {
         list(b.clickedCards), list(b.downloads), list(b.searches), list(b.doctorConsults)
       ]
     );
+    const counts = cleanCounts(b.signup);
+    if (counts.length) await addCounts(getPool(), counts);
     return res.status(204).end();
   } catch (err) {
     console.error('track session error:', err);

@@ -3,6 +3,8 @@ import { AlertTriangle, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { trackEvent } from '../../utils/analytics';
 import { CONSENT_COPY } from '../../utils/newsletterCopy';
 import { stopPopup } from '../../utils/newsletterPopup';
+import { countSignup } from '../../utils/signupStats';
+import { hasConsent } from '../../utils/cookieConsent';
 
 const ERRORS = {
   400: 'Revisa el nombre y el correo, y marca la casilla de consentimiento.',
@@ -40,7 +42,7 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', c
       const res = await fetch('/newsletter/alta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, consent, tracking: consent, website, source, hook, elapsed: Math.ceil(performance.now() - openedAt.current) }),
+        body: JSON.stringify({ name, email, consent, tracking: consent, website, source, hook, counted: hasConsent(), elapsed: Math.ceil(performance.now() - openedAt.current) }),
         signal: AbortSignal.timeout(25000),
       });
       if (!res.ok) {
@@ -49,6 +51,7 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', c
         return;
       }
       setStatus('done');
+      countSignup(source, 'sent', hook);
       stopPopup();
       trackEvent('newsletter_signup');
     } catch {
@@ -73,7 +76,7 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', c
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-3">
+    <form onSubmit={handleSubmit} onInput={() => countSignup(source, 'fill', hook)} className="space-y-3">
       <div className="hidden" aria-hidden="true">
         <input type="text" name="website" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
       </div>

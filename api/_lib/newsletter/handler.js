@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
 import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, UNSUB_REASONS, readTrack, readUnsubToken } from './core.js';
+import { addCounts, placeOf } from './signupStats.js';
 import { CONSENT_COPY, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
 import { ORIGINS } from '../origins.js';
 
@@ -72,8 +73,8 @@ async function subscribe(pool, req, res) {
   const interests = INTERESTS.filter(i => Array.isArray(b.interests) && b.interests.includes(i));
   const token = randomToken(32);
   const { rows } = await pool.query(
-    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null]);
+    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true]);
   const base = origin === 'https://capacero3d.com' ? SITE : origin;
   try {
     await sendMail({ to: email, ...confirmEmail(`${base}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso') }) });
@@ -97,8 +98,7 @@ async function confirm(pool, req, res) {
   if (r.confirmed_at) return html(res, 'Suscripción confirmada', '<p>Ya habías confirmado este correo. No tienes que hacer nada más.</p>');
   if (req.method !== 'POST') return html(res, 'Confirmando tu suscripción…', `<p>Vas a recibir las novedades de Capa Cero 3D en <b>${esc(r.email)}</b>.</p><p>Si esta página no cambia sola, pulsa el botón.</p>${tokenForm('confirmar', token, 'Confirmar')}`, 200, AUTO_SUBMIT);
   await pool.query(
-    `WITH req AS (UPDATE newsletter_requests SET confirmed_at = now() WHERE id = $1 AND confirmed_at IS NULL RETURNING *),
-     frase AS (INSERT INTO newsletter_hooks (hook, signups) SELECT hook, 1 FROM req WHERE hook IS NOT NULL ON CONFLICT (hook) DO UPDATE SET signups = newsletter_hooks.signups + 1)
+    `WITH req AS (UPDATE newsletter_requests SET confirmed_at = now() WHERE id = $1 AND confirmed_at IS NULL RETURNING *)
      INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, tracking_ok, tracking_note, tracking_at)
      SELECT email, first_name, interests, source, 'active', true, $2, now(), tracking, CASE WHEN tracking THEN $3 END, CASE WHEN tracking THEN now() END FROM req
      ON CONFLICT (lower(email)) DO UPDATE SET status = 'active', receives = true, consent_marketing = true, consent_note = EXCLUDED.consent_note, consent_at = now(), unsubscribed_at = NULL,
@@ -106,6 +106,8 @@ async function confirm(pool, req, res) {
        first_name = coalesce(subscribers.first_name, EXCLUDED.first_name),
        interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests))`,
     [r.id, `Formulario web con confirmación por email: «${CONSENT_COPY}»`, `Formulario web: «${CONSENT_COPY}»`]);
+  const place = placeOf(r.source), hook = r.hook || '';
+  await addCounts(pool, ['total', ...(r.counted ? ['confirm'] : [])].map(step => ({ place, step, hook }))).catch(err => console.error('newsletter stats error:', err.message));
   return html(res, '¡Listo, ya estás dentro!', '<p>Te escribiremos cuando haya novedades. Puedes darte de baja desde cualquier email.</p>');
 }
 

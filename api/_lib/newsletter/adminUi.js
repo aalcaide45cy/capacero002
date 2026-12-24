@@ -61,6 +61,8 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const getCampaign = async (pool, id) => (await pool.query('SELECT * FROM email_campaigns WHERE id = $1', [parseInt(id, 10) || 0])).rows[0];
 
   const tabs = (on) => `<div class="tabs">${[[BACK, 'Envíos'], [CAL, 'Calendario'], [TPL, 'Plantillas'], [`${BACK}/stats`, 'Estadísticas']].map(([h, l]) => `<a href="${h}"${h === on ? ' class="on" aria-current="page"' : ''}>${l}</a>`).join('')}</div>`;
+  /** Con un decimal: en captación lo normal es menos del 5 %. */
+  const rate = (a, b) => b ? `${(a * 100 / b).toLocaleString('es-ES', { maximumFractionDigits: 1 })} %` : '—';
   const pct = (a, b) => b ? `${Math.round(a * 100 / b)} %` : '—';
 
   async function autoCard(pool, ctx, ready) {
@@ -230,10 +232,33 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const personUrl = (id) => `${BACK}/stats?persona=${id}`;
   const NOTE = '<p class="mut">Aperturas y clics se miden a todos menos a quien pidió que no, y los porcentajes se calculan sobre los emails medidos. Las aperturas son aproximadas: algunos correos cargan las imágenes solos y otros las bloquean. Los clics son más fiables.</p><p class="mut">Ningún servicio de correo dice si alguien borró un email o lo marcó como spam. Aquí sí ves los que rechazó el servidor del destinatario.</p>';
 
+  const signupCounts = (pool, days) => pool.query(
+    `SELECT place, hook, ${['view', 'open', 'fill', 'sent', 'confirm', 'close', 'total'].map(k => `coalesce(sum(n) FILTER (WHERE step = '${k}'), 0)::int "${k}"`).join(', ')}
+     FROM newsletter_stats WHERE $1 = 0 OR day > (now() AT TIME ZONE 'Europe/Madrid')::date - $1::int GROUP BY place, hook`, [days]);
+
+  /** Captación en la web: del «lo ve» al «se apunta», por sitio y por frase. Los porcentajes son sobre las veces que se ve. */
+  function signupCards(rows, days) {
+    const STEPS = ['view', 'open', 'fill', 'sent', 'confirm', 'close', 'total'];
+    const sum = (place) => rows.filter(r => r.place === place).reduce((t, r) => { for (const k of STEPS) t[k] += r[k]; return t; }, Object.fromEntries(STEPS.map(k => [k, 0])));
+    const cell = (r, k) => `<td>${num(r[k])} <span class="mut">${rate(r[k], r.view)}</span></td>`;
+    const total = rows.reduce((t, r) => t + r.total, 0);
+    const hooks = rows.filter(r => r.hook).sort((a, b) => b.confirm - a.confirm || b.total - a.total || b.open / (b.view || 1) - a.open / (a.view || 1) || b.view - a.view);
+    return `<div class="card scroll" id="captacion"><h2>Cómo se apunta la gente en la web</h2>
+  <p>${[[0, 'Todo'], [7, '7 días'], [30, '30 días'], [90, '90 días']].map(([d, l]) => d === days ? `<b>${l}</b>` : `<a href="${BACK}/stats?dias=${d}#captacion">${l}</a>`).join(' · ')}</p>
+  <table><tr><th>Dónde</th><th>La ven</th><th>La abren</th><th>Empiezan a escribir</th><th>Envían el formulario</th><th>Confirman</th><th>La cierran</th></tr>
+  ${[['linea', 'Línea del buscador'], ['ventana', 'Ventana']].map(([k, l]) => { const r = sum(k); return `<tr><td>${l}</td><td>${num(r.view)}</td>${['open', 'fill', 'sent', 'confirm', 'close'].map(s => cell(r, s)).join('')}</tr>`; }).join('')}</table>
+  <p>Altas confirmadas en total: <b>${num(total)}</b></p>
+  <p class="mut">La tabla solo cuenta a quien aceptó las cookies, sin guardar quién es. El total incluye a todos.</p></div>
+  <div class="card scroll"><h2>Por frase</h2><p class="mut">Con pocas visitas, el porcentaje engaña: compara frases cuando cada una se haya visto al menos 100 veces.</p>
+  ${listBar('hooks', 'Buscar frase', [['Vistas', 'Todas', { muchas: 'Vistas 100 veces o más', pocas: 'Vistas menos de 100' }], ['Altas', 'Con y sin altas', { si: 'Con altas', no: 'Sin altas' }]])}<table id="hooks"><tr><th>Frase</th><th>La ven</th><th>La abren</th><th>Envían</th><th>Confirman</th><th>Altas en total</th></tr>
+  ${hooks.map(r => `<tr${row(r.view >= 100 ? 'muchas' : 'pocas', r.total ? 'si' : 'no')}><td>${esc(r.hook)}</td><td>${num(r.view)}</td>${['open', 'sent', 'confirm'].map(s => cell(r, s)).join('')}<td>${num(r.total)}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no hay datos.</td></tr>'}</table></div>`;
+  }
+
   async function pageStats(pool, ctx) {
     if (ctx.query.id) return campaignStats(pool, ctx);
     if (ctx.query.persona) return personStats(pool, ctx);
-    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }, { rows: bounces }, { rows: hooks }, box] = await Promise.all([
+    const days = [7, 30, 90].includes(Number(ctx.query.dias)) ? Number(ctx.query.dias) : 0;
+    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }, { rows: bounces }, { rows: signup }, box] = await Promise.all([
       pool.query(`SELECT ${SUMS} FROM (${DELIVERIES}) x`),
       pool.query(`SELECT c.id, c.subject, c.kind, c.started_at, ${SUMS} FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id GROUP BY c.id ORDER BY c.started_at DESC LIMIT 1000`),
       pool.query(`SELECT s.id, s.email, s.first_name, s.status, max(x.first_at) last_at, ${SUMS} FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id GROUP BY s.id ORDER BY clicked DESC, opened DESC, s.id LIMIT 3000`),
@@ -242,11 +267,12 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       pool.query('SELECT reason, count(*)::int n FROM newsletter_bajas GROUP BY reason ORDER BY reason IS NULL, n DESC'),
       pool.query('SELECT b.reason, b.comment, b.at, s.email FROM newsletter_bajas b JOIN subscribers s ON s.id = b.subscriber_id WHERE b.comment IS NOT NULL ORDER BY b.at DESC LIMIT 100'),
       pool.query(`SELECT x.status, x.bounce, count(*)::int n FROM (${DELIVERIES}) x WHERE x.status = 'failed' GROUP BY 1, 2 ORDER BY n DESC`),
-      pool.query('SELECT hook, signups FROM newsletter_hooks ORDER BY signups DESC, hook LIMIT 200'),
+      signupCounts(pool, days),
       bounceState(pool)
     ]);
     return `<h1>Estadísticas de emails</h1>${tabs(`${BACK}/stats`)}${flashBox(ctx.query)}
   <div class="grid">${[['Enviados', num(t.sent)], ['Medidos', num(t.measured)], ['Abiertos', `${num(t.opened)} · ${pct(t.opened, t.measured)}`], ['Con clic', `${num(t.clicked)} · ${pct(t.clicked, t.measured)}`], ['Bajas', num(t.unsub)], ['No llegaron', num(t.failed)], ['Por spam', num(t.spam)]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${v}</div></div>`).join('')}</div>${NOTE}
+  ${signupCards(signup, days)}
   <div class="card scroll"><h2>Por email</h2>${listBar('bymail', 'Buscar por asunto', [['Tipo', 'Todos los tipos', { manual: 'Manuales', cola: 'Automáticos', video: 'Vídeo nuevo' }], ['Resultado', 'Todos', { abierto: 'Con aperturas', cero: 'Sin aperturas', clic: 'Con clics', baja: 'Con bajas', fallo: 'Con fallos' }]])}<table id="bymail"><tr><th>Email</th><th>Enviados</th><th>Abiertos</th><th>Clic</th><th>Bajas</th><th>No llegaron</th></tr>
   ${byMail.map(r => `<tr${row(r.kind.startsWith('video') ? 'video' : r.kind, r.opened ? 'abierto' : 'cero', r.clicked && 'clic', r.unsub && 'baja', r.failed && 'fallo')}><td><a href="/admin/emails/stats?id=${r.id}">${esc(r.subject)}</a><div class="mut">${ORIGIN[r.kind] || 'manual'} · ${fmtDate(r.started_at)}</div></td><td>${num(r.sent)}</td><td>${num(r.opened)} <span class="mut">${pct(r.opened, r.measured)}</span></td><td>${num(r.clicked)} <span class="mut">${pct(r.clicked, r.measured)}</span></td><td>${num(r.unsub)}</td><td>${num(r.failed)}${r.spam ? `<div class="mut">${num(r.spam)} por spam</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se ha enviado ninguno.</td></tr>'}</table></div>
   <div class="card scroll"><h2>Por persona</h2><p><a style="color:var(--acc)" href="/admin/emails/export">Descargar todos los datos (CSV)</a></p>${listBar('people', 'Buscar por email o nombre', [['Resultado', 'Todas', { abierto: 'Abren', cero: 'No abren', clic: 'Pulsan enlaces', fallo: 'No les llega', baja: 'Se dieron de baja' }]])}<table id="people"><tr><th>Persona</th><th>Enviados</th><th>Abiertos</th><th>Con clic</th><th>No llegaron</th><th>Última vez</th></tr>
@@ -256,7 +282,6 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <form method="post" action="/admin/emails/bounces">${field(ctx)}<button class="sec">Leer ahora</button></form></div>
   <div class="card scroll"><h2>Motivos de baja</h2><table><tr><th>Motivo</th><th>Personas</th></tr>${reasons.map(r => `<tr><td>${esc(UNSUB_REASONS[r.reason] || 'Sin motivo')}</td><td>${num(r.n)}</td></tr>`).join('') || '<tr><td colspan="2" class="mut">Nadie se ha dado de baja.</td></tr>'}</table>
   ${comments.length ? `<table><tr><th>Comentario</th><th>Persona</th></tr>${comments.map(r => `<tr><td>${esc(r.comment)}<div class="mut">${esc(UNSUB_REASONS[r.reason] || 'Sin motivo')}</div></td><td>${esc(r.email)}<div class="mut">${fmtDate(r.at)}</div></td></tr>`).join('')}</table>` : ''}</div>
-  <div class="card scroll"><h2>Frases que traen más altas</h2><p class="mut">Es la frase que cambia bajo el buscador de la web. Cuenta las altas confirmadas.</p><table><tr><th>Frase</th><th>Altas</th></tr>${hooks.map(r => `<tr><td>${esc(r.hook)}</td><td>${num(r.signups)}</td></tr>`).join('') || '<tr><td colspan="2" class="mut">Todavía no hay altas.</td></tr>'}</table></div>
   <div class="card scroll"><h2>Enlaces más pulsados</h2><table><tr><th>Enlace</th><th>Clics</th><th>Personas</th></tr>${links.map(r => `<tr><td style="word-break:break-all">${esc(r.url)}</td><td>${num(r.n)}</td><td>${num(r.people)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Sin clics.</td></tr>'}</table>
   ${hours.length ? `<p>Horas en las que más se abren: ${hours.map(h => `${h.h}:00 (${num(h.n)})`).join(', ')}.</p>` : ''}</div>`;
   }

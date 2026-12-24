@@ -2,6 +2,10 @@
 // Lo que se acepta al apuntarse. El servidor guarda este mismo texto como prueba del permiso. La medición de aperturas y clics se explica en la política de privacidad.
 export const CONSENT_COPY = 'Acepto recibir emails de Capa Cero 3D, según la política de privacidad';
 
+// Recuentos de Estadísticas: de dónde viene el alta y los pasos que cuenta el navegador, en orden.
+export const SIGNUP_PLACES = { 'web: portada': 'linea', 'web: ventana': 'ventana' };
+export const SIGNUP_STEPS = ['view', 'open', 'fill', 'sent'];
+
 // La frase que cambia en cada visita, delante de «Trucos por email, gratis.». Unas 20 letras como mucho, para que en el móvil no pase de dos líneas. Sin punto final.
 export const LINE_HOOKS = [
   'Falla menos piezas',

@@ -5,6 +5,9 @@ import { POPUP_COPY } from '../../utils/newsletterCopy';
 import { popupAllowed, popupDue, restPopup } from '../../utils/newsletterPopup';
 import { getConsent } from '../../utils/cookieConsent';
 import { trackEvent } from '../../utils/analytics';
+import { countSignup } from '../../utils/signupStats';
+
+const SOURCE = 'web: ventana';
 
 const inView = (el) => {
   const r = el.getBoundingClientRect();
@@ -32,14 +35,17 @@ export default function NewsletterPopup({ paused = false }) {
       restPopup();
       setPhase('problem');
       trackEvent('newsletter_popup');
+      countSignup(SOURCE, 'view');
     }, 1000);
     return () => clearInterval(timer);
   }, [phase, paused]);
 
+  const close = () => { countSignup(SOURCE, 'close'); setPhase('closed'); };
+
   useEffect(() => {
     if (!visible) return undefined;
     const check = () => setHidden(covered());
-    const onKey = (e) => { if (e.key === 'Escape') setPhase('closed'); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
     check();
     window.addEventListener('scroll', check, { passive: true });
     window.addEventListener('keydown', onKey);
@@ -57,7 +63,7 @@ export default function NewsletterPopup({ paused = false }) {
       aria-labelledby="newsletter-popup-title"
       className="fixed z-50 inset-x-3 bottom-3 sm:inset-x-auto sm:left-6 sm:bottom-6 sm:w-[380px] max-h-[80vh] overflow-y-auto p-5 rounded-2xl newsletter-glow text-left"
     >
-      <button type="button" onClick={() => setPhase('closed')} aria-label="Cerrar" className="absolute top-2 right-2 w-11 h-11 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white cursor-pointer">
+      <button type="button" onClick={close} aria-label="Cerrar" className="absolute top-2 right-2 w-11 h-11 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white cursor-pointer">
         <X className="w-5 h-5" aria-hidden="true" />
       </button>
       <h2 id="newsletter-popup-title" className="pr-10 text-lg font-extrabold text-white leading-snug">{POPUP_COPY.title}</h2>
@@ -66,12 +72,12 @@ export default function NewsletterPopup({ paused = false }) {
           <p className="mt-2 text-sm text-zinc-300 leading-relaxed">{POPUP_COPY.text}</p>
           <p className="mt-2 text-sm font-semibold text-white">{POPUP_COPY.invite}</p>
           <div className="mt-4 flex items-center gap-2">
-            <button type="button" onClick={() => setPhase('form')} className="flex-1 bg-[#2575c4] hover:bg-[#2f86dc] text-white text-base font-bold rounded-xl px-5 py-3 transition-colors cursor-pointer">{POPUP_COPY.button}</button>
-            <button type="button" onClick={() => setPhase('closed')} className="px-4 py-3 text-sm text-zinc-300 hover:text-white cursor-pointer">{POPUP_COPY.dismiss}</button>
+            <button type="button" onClick={() => { countSignup(SOURCE, 'open'); setPhase('form'); }} className="flex-1 bg-[#2575c4] hover:bg-[#2f86dc] text-white text-base font-bold rounded-xl px-5 py-3 transition-colors cursor-pointer">{POPUP_COPY.button}</button>
+            <button type="button" onClick={close} className="px-4 py-3 text-sm text-zinc-300 hover:text-white cursor-pointer">{POPUP_COPY.dismiss}</button>
           </div>
         </>
       ) : (
-        <div className="mt-4"><NewsletterFields source="web: ventana" button={POPUP_COPY.button} compact /></div>
+        <div className="mt-4"><NewsletterFields source={SOURCE} button={POPUP_COPY.button} compact /></div>
       )}
     </div>
   );
