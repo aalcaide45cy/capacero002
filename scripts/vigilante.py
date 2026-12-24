@@ -16,9 +16,8 @@ DOH = ["https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"]
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
 ETIQUETA = "caida-monitor"
-# Valores esperados. Durante el paso de Vercel a Cloudflare se aceptan los de antes y los de después.
-NS_VALIDOS = ("ns.cloudflare.com", "ui-dns.com", "ui-dns.de", "ui-dns.org", "ui-dns.biz")
-IP_VERCEL = "216.198.79.1"
+# Valores esperados.
+NS_VALIDOS = "ns.cloudflare.com"
 REDES_CLOUDFLARE = [ipaddress.ip_network(r) for r in (  # https://www.cloudflare.com/ips-v4
     "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "188.114.96.0/20", "162.158.0.0/15", "141.101.64.0/18",
     "190.93.240.0/20", "197.234.240.0/22", "198.41.128.0/17", "108.162.192.0/18", "173.245.48.0/20")]
@@ -80,11 +79,11 @@ def comprobar():
     st, a = doh(DOMINIO, "A")
     if st != 0 or not a:
         fallos.append(f"DNS: {DOMINIO} no devuelve IP (estado {st})")
-    elif not any(ip == IP_VERCEL or en_cloudflare(ip) for ip in a):
-        fallos.append(f"DNS: la IP de {DOMINIO} no es de Cloudflare ni de Vercel: {a}")
+    elif not any(en_cloudflare(ip) for ip in a):
+        fallos.append(f"DNS: la IP de {DOMINIO} no es de Cloudflare: {a}")
     st, w = doh(f"www.{DOMINIO}", "A")
-    if st != 0 or not any("vercel" in x.lower() or en_cloudflare(x) for x in w):
-        fallos.append(f"DNS: www.{DOMINIO} no apunta a Cloudflare ni a Vercel (estado {st}): {w}")
+    if st != 0 or not any(en_cloudflare(x) for x in w):
+        fallos.append(f"DNS: www.{DOMINIO} no apunta a Cloudflare (estado {st}): {w}")
     for host, destino in DKIM:
         st, d = doh(f"{host}.{DOMINIO}", "CNAME")
         if st != 0 or not any(destino in x.lower() for x in d):

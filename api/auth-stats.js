@@ -29,7 +29,7 @@ export default async function handler(req, res) {
   if (!STATS_PASSWORD || !STATS_SECRET) {
     return res.status(503).json({
       error: 'not_configured',
-      message: 'Panel pendiente de configuración en Vercel (variables STATS_PASSWORD o STATS_SECRET ausentes).'
+      message: 'Panel pendiente de configuración en Cloudflare (variables STATS_PASSWORD o STATS_SECRET ausentes).'
     });
   }
 

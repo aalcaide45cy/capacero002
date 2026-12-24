@@ -405,7 +405,7 @@ export default function AnalyticsDashboard() {
                         Panel pendiente de configuración
                     </h2>
                     <p className="text-zinc-400 text-xs sm:text-sm mb-6 leading-relaxed">
-                        Las variables de entorno de seguridad (<code className="text-cyan-400 bg-zinc-900 px-1 py-0.5 rounded">STATS_PASSWORD</code> y <code className="text-cyan-400 bg-zinc-900 px-1 py-0.5 rounded">STATS_SECRET</code>) están pendientes de desplegar en Vercel. Una vez configuradas en la Fase 11, podrás acceder a este panel de administración con tu clave maestra.
+                        Las variables de entorno de seguridad (<code className="text-cyan-400 bg-zinc-900 px-1 py-0.5 rounded">STATS_PASSWORD</code> y <code className="text-cyan-400 bg-zinc-900 px-1 py-0.5 rounded">STATS_SECRET</code>) están pendientes de configurar en Cloudflare. Una vez configuradas en la Fase 11, podrás acceder a este panel de administración con tu clave maestra.
                     </p>
 
                     <button
@@ -1097,10 +1097,10 @@ export default function AnalyticsDashboard() {
                                         </div>
                                         <div className="p-4 rounded-2xl bg-zinc-900/60 border border-zinc-800/70 space-y-2">
                                             <span className="font-bold text-cyan-400 flex items-center gap-1.5">
-                                                2. Variables de entorno en Vercel
+                                                2. Secretos en Cloudflare
                                             </span>
                                             <p className="text-zinc-400">
-                                                Guarda los secretos generados en tu proyecto de Vercel:
+                                                Guarda los secretos generados en el Worker de Cloudflare:
                                             </p>
                                             <code className="block p-2 bg-black/60 rounded-xl font-mono text-[11px] text-zinc-300 border border-zinc-800">
                                                 YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN

@@ -1,5 +1,5 @@
 // Auditoría SEO del build (dist/): detecta lo que luego Search Console reportaría como error.
-// No bloquea el despliegue (salida 0); los avisos quedan en el log de Vercel / GitHub.
+// No bloquea el despliegue (salida 0); los avisos quedan en el registro de la compilación.
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';

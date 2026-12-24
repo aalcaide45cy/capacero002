@@ -23,7 +23,7 @@ La API no da emails, solo canales. Un miembro entra con Google (scopes básicos)
 (`filterByMemberChannelId`); si la API falla se usa lo sincronizado.
 
 ## Sincronización diaria
-`api/cron-sync` (Vercel Cron 07:00 UTC y GitHub cada hora) llama a `syncMembersIfDue`: 1 vez cada 20 h, o en cuanto la anterior falló.
+`api/cron-sync` (horarios en `wrangler.jsonc` y GitHub cada hora) llama a `syncMembersIfDue`: 1 vez cada 20 h, o en cuanto la anterior falló.
 Marca bajas, cierra sesiones y elimina vínculos de Llamadas rápidas de quien se queda sin acceso. **Si YouTube falla no se quita nada**
 (se guarda el error y se ve en `/admin/members`); si devuelve 0 miembros cuando había ≥3 se ignora.
 
@@ -42,7 +42,7 @@ Marca bajas, cierra sesiones y elimina vínculos de Llamadas rápidas de quien s
 ## Puesta en marcha (una vez)
 1. Google Cloud → proyecto del canal → *Pantalla de consentimiento*: tipo Externo, **estado «En producción»** (en «Pruebas» el token del canal caduca a los 7 días), scopes `openid`, `email`, `profile`, `youtube.readonly` y `youtube.channel-memberships.creator`.
 2. *Credenciales* → ID de cliente OAuth → *Aplicación web*, URI de redirección: `https://www.capacero3d.com/api/auth/callback`.
-3. En Vercel: `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` (sensibles) y redeploy.
+3. En Cloudflare, como secretos del Worker: `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET`.
 4. `/admin` → Miembros → «Conectar canal de YouTube» con la cuenta propietaria del canal.
 
 ## Lista de miembros por CSV (cuando YouTube no da `members.list`)

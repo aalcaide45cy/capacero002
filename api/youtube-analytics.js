@@ -32,13 +32,13 @@ export default async function handler(req, res) {
     }
   }
 
-  // 2. Comprobar si las credenciales OAuth están configuradas en Vercel
+  // 2. Comprobar si las credenciales OAuth están configuradas en Cloudflare
   if (!YT_CLIENT_ID || !YT_CLIENT_SECRET || !YT_REFRESH_TOKEN) {
     return res.status(200).json({
       configured: false,
       notConfigured: true,
       error: 'not_configured',
-      message: 'YouTube Analytics API no configurada en Vercel (faltan YT_CLIENT_ID, YT_CLIENT_SECRET o YT_REFRESH_TOKEN).'
+      message: 'YouTube Analytics API no configurada en Cloudflare (faltan YT_CLIENT_ID, YT_CLIENT_SECRET o YT_REFRESH_TOKEN).'
     });
   }
 
@@ -62,7 +62,7 @@ export default async function handler(req, res) {
         configured: false,
         notConfigured: true,
         error: 'oauth_refresh_failed',
-        message: 'No se pudo renovar el token de acceso OAuth con Google. Revisa YT_REFRESH_TOKEN en Vercel.'
+        message: 'No se pudo renovar el token de acceso OAuth con Google. Revisa YT_REFRESH_TOKEN en Cloudflare.'
       });
     }
 

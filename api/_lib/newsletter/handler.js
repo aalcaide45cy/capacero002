@@ -1,5 +1,5 @@
 // api/_lib/newsletter/handler.js - Rutas públicas de la newsletter: alta, confirmación y baja.
-// Se sirve desde api/admin.js (p=newsletter/...) para no añadir otra función de Vercel (límite de 12).
+// Se sirve desde api/admin.js (p=newsletter/...) para no añadir otra función.
 import crypto from 'node:crypto';
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
@@ -8,7 +8,7 @@ import { addCounts, placeOf } from './signupStats.js';
 import { CONSENT_COPY, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
 import { ORIGINS } from '../origins.js';
 
-const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
+const clientIp = (req) => String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
 
 // Confirma solo al abrirse la página en un navegador: los filtros de correo que visitan el enlace no confirman por la persona. Sin JavaScript queda el botón.
 const AUTO_SUBMIT = "(function(){function go(){if(document.visibilityState!=='visible')return;document.removeEventListener('visibilitychange',go);document.forms[0].submit()}document.addEventListener('visibilitychange',go);go()})()";
@@ -21,29 +21,6 @@ function html(res, title, body, status = 200, script = '') {
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#f4f4f5;font:16px/1.5 system-ui,sans-serif;padding:20px;box-sizing:border-box}main{max-width:440px;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:28px}h1{font-size:20px;margin:0 0 10px}p{color:#a1a1aa}a{color:#38bdf8}label{display:flex;gap:10px;align-items:center;padding:9px 0;color:#e4e4e7;cursor:pointer}input[type=radio]{width:18px;height:18px;margin:0;accent-color:#0ea5e9}textarea{width:100%;box-sizing:border-box;margin:8px 0 16px;padding:10px 12px;background:#09090b;color:#f4f4f5;border:1px solid #3f3f46;border-radius:10px;font:inherit}button{background:#0ea5e9;color:#04121c;font:inherit;font-weight:600;border:0;padding:11px 18px;border-radius:10px;cursor:pointer}</style></head><body><main><h1>${esc(title)}</h1>${body}<p><a href="/">Ir a la web</a></p></main>${script ? `<script>${script}</script>` : ''}</body></html>`);
 }
 
-// Vercel no puede enviar emails: pasa el alta a la copia de Cloudflare, para que el formulario funcione mientras las dos webs convivan.
-const RELAY_URL = 'https://capacero3d.aalcaide45cy.workers.dev/newsletter/alta';
-const relaySign = (ts, ip) => hmac(`${ts}|${ip}`, 'newsletter-relay');
-/** IP del visitante que entró por Vercel, si la petición viene firmada por nuestra copia. Sin firma válida no se hace caso. */
-export function relayedIp(req, now = Date.now()) {
-  const [ts, ip, sig] = String(req.headers['x-newsletter-relay'] || '').split('|');
-  if (!sig || Math.abs(now - Number(ts)) > 300000) return null;
-  const good = Buffer.from(relaySign(ts, ip)), got = Buffer.from(sig);
-  return good.length === got.length && crypto.timingSafeEqual(good, got) ? ip : null;
-}
-async function relay(req, res, origin, body) {
-  const ts = Date.now(), ip = clientIp(req);
-  try {
-    const r = await fetch(RELAY_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, 'X-Newsletter-Relay': `${ts}|${ip}|${relaySign(ts, ip)}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
-    const out = await r.json();
-    res.setHeader('X-Newsletter-Relay', '1');
-    return res.status(r.status).json(out);
-  } catch (err) {
-    console.error('newsletter relay error:', err.message);
-    return res.status(502).json({ ok: false, error: 'correo' });
-  }
-}
-
 async function subscribe(pool, req, res) {
   if (req.method !== 'POST') return res.status(405).json({ ok: false });
   const origin = String(req.headers.origin || '');
@@ -51,7 +28,6 @@ async function subscribe(pool, req, res) {
   let b = req.body;
   if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = null; } }
   if (!b || typeof b !== 'object') return res.status(400).json({ ok: false });
-  if (process.env.VERCEL && !mailConfigured() && !req.headers['x-newsletter-relay']) return relay(req, res, origin, b);
   if (b.website) return res.status(200).json({ ok: true }); // campo trampa: solo lo rellenan los bots
   const email = cleanEmail(b.email), name = oneLine(b.name, 80);
   if (!email || !name || b.consent !== true) return res.status(400).json({ ok: false, error: 'datos' });
@@ -59,7 +35,7 @@ async function subscribe(pool, req, res) {
   if (!(Number(b.elapsed) >= 2000)) return res.status(400).json({ ok: false, error: 'robot' });
   if (!mailConfigured()) return res.status(503).json({ ok: false, error: 'correo' });
 
-  const ipHash = hmac(relayedIp(req) || clientIp(req), 'newsletter-ip');
+  const ipHash = hmac(clientIp(req), 'newsletter-ip');
   const { rows: recent } = await pool.query(
     `SELECT count(*) FILTER (WHERE ip_hash = $1 AND created_at > now() - interval '1 hour')::int by_ip,
             count(*) FILTER (WHERE lower(email) = $2 AND created_at > now() - interval '1 day')::int by_email,

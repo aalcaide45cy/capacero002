@@ -7,7 +7,7 @@ import { esc, oneLine } from './_lib/newsletter/core.js';
 import { ORIGINS } from './_lib/origins.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const ipOf = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+const ipOf = (req) => String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim();
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');

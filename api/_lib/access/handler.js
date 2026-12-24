@@ -1,5 +1,5 @@
 // api/_lib/access/handler.js - Rutas /api/auth/*: inicio de sesión con Google, estado de la sesión y conexión del canal.
-// Se sirve desde api/admin.js (p=auth/...) para no añadir otra función de Vercel (límite de 12).
+// Se sirve desde api/admin.js (p=auth/...) para no añadir otra función.
 import { randomToken, signState, readState, parseCookies } from '../adminSecurity.js';
 import {
   googleConfigured, redirectUri, pkcePair, buildAuthUrl, exchangeCode, parseIdToken, SCOPE_LOGIN, SCOPE_CHANNEL, SCOPE_MEMBERS
@@ -11,7 +11,7 @@ import { checkMemberLive, fetchOwnChannelId, saveOwnerConnection, syncMembers } 
 
 const OAUTH_COOKIE = '__Host-cc_oauth';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
+const clientIp = (req) => String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
 
 function sameOrigin(req) {
   const src = req.headers.origin || req.headers.referer;
@@ -168,7 +168,7 @@ export async function accessHandler(req, res, route, deps) {
       return startOauth(req, res, { phase: 'login', next: req.query?.next, scope: SCOPE_LOGIN });
     }
     if (sub === 'connect' && req.method === 'GET') {
-      if (!googleConfigured()) return errorPage(res, 'Faltan GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en Vercel.', 503);
+      if (!googleConfigured()) return errorPage(res, 'Faltan GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en Cloudflare.', 503);
       const admin = await deps.getAdminSession();
       if (!admin) { res.status(303).setHeader('Location', '/admin/login').end(); return; }
       return startOauth(req, res, { phase: 'connect', next: '/admin/members', scope: `${SCOPE_LOGIN} ${SCOPE_MEMBERS}`, offline: true, extra: { admin: admin.adminId } });

@@ -1,4 +1,4 @@
-// Llamadas rápidas (/qpush): PWA oculta + API. Se sirve desde api/admin.js (p=qpush/...) para no añadir otra función de Vercel.
+// Llamadas rápidas (/qpush): PWA oculta + API. Se sirve desde api/admin.js (p=qpush/...) para no añadir otra función.
 // Seguridad: acceso solo con CALL_API_TOKEN (o un código de emparejamiento de un solo uso), CORS solo para la extensión,
 // límite de peticiones por IP y sin registrar nunca el token.
 import webpush from 'web-push';
@@ -12,7 +12,7 @@ import { JSQR_SOURCE } from './jsqr-source.js';
 
 const CODE_MINUTES = 10;
 const PUSH_HOSTS = /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com|[a-z0-9.-]+\.push\.apple\.com)$/;
-const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
+const clientIp = (req) => String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
 
 class HttpError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
 

@@ -1,5 +1,5 @@
-// API JSON privada del módulo /dieta. Se sirve desde la función api/admin.js (ruta p=dieta/...) para no superar
-// el límite de funciones del plan de Vercel. Toda lectura/escritura exige sesión de propietario validada en servidor.
+// API JSON privada del módulo /dieta. Se sirve desde la función api/admin.js (ruta p=dieta/...) para no añadir
+// otra función. Toda lectura/escritura exige sesión de propietario validada en servidor.
 import { getPool } from '../db.js';
 import { verifyPassword, verifyTotp, decrypt, sha256, randomToken, safeEqual, parseCookies } from '../adminSecurity.js';
 import {
@@ -15,7 +15,7 @@ const REMEMBER_OPTIONS = [7, 30, 60];
 const ROTATE_AFTER_HOURS = 24;
 const NUTRIENT_KEYS = new Set(NUTRIENTS.map(n => n.key));
 
-const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
+const clientIp = (req) => String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
 function sameOrigin(req) {
   const src = req.headers.origin || req.headers.referer;
   if (!src) return false;

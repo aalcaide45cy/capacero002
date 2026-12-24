@@ -22,7 +22,7 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const { STATS_SECRET } = process.env;
   if (!STATS_SECRET) {
-    return res.status(503).json({ error: 'not_configured', message: 'Panel pendiente de configuración en Vercel (STATS_SECRET ausente).' });
+    return res.status(503).json({ error: 'not_configured', message: 'Panel pendiente de configuración en Cloudflare (STATS_SECRET ausente).' });
   }
   const authHeader = String(req.headers.authorization || '');
   const token = authHeader.startsWith('Bearer ') ? authHeader.substring(7).trim() : '';
