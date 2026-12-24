@@ -36,4 +36,8 @@
 
 ## Frases de la línea del buscador
 
-La parte en negrita cambia en cada visita. Las 150 frases están en `LINE_HOOKS` (`src/utils/newsletterCopy.js`) y `src/utils/newsletterHooks.js` elige una sin repetir hasta agotarlas en ese navegador. El servidor solo acepta frases de esa lista. Al confirmarse un alta, suma uno en `newsletter_hooks` y se ve en Estadísticas; no se guarda en la ficha de la persona.
+La parte en negrita cambia en cada visita. Las 150 frases están en `LINE_HOOKS` (`src/utils/newsletterCopy.js`) y `src/utils/newsletterHooks.js` elige una sin repetir hasta agotarlas en ese navegador. El servidor solo acepta frases de esa lista. La frase no se guarda en la ficha de la persona.
+
+## Recuentos de captación
+
+`newsletter_stats` guarda, por día, sitio (línea o ventana) y frase, cuántas veces se ve, se abre, se empieza a escribir, se envía, se confirma y se cierra. El navegador lo junta en memoria (`src/utils/signupStats.js`) y viaja dentro del envío de la sesión a `/api/track`, así que no añade peticiones y solo cuenta con permiso de cookies. `confirm` usa la misma población que los demás pasos; `total` son todas las altas confirmadas. Se ve en `/admin/emails/stats`.

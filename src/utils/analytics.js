@@ -7,6 +7,7 @@
 
 import { saveSession as storeSession, saveEvent as storeEvent } from './analyticsStorage';
 import { hasConsent, onConsentChange } from './cookieConsent';
+import { takeSignupCounts } from './signupStats';
 
 // Sin permiso de cookies no se guarda ni se envía nada de la sesión del visitante
 const saveSession = async (session) => (hasConsent() ? storeSession(session) : undefined);
@@ -206,6 +207,7 @@ export const sendSessionToServer = (extraData = {}) => {
             downloads: [...new Set(sessionDownloadedItems)],
             searches: [...new Set(sessionSearchTerms)],
             doctorConsults: [...new Set(sessionDoctorConsults)],
+            signup: takeSignupCounts(),
             ...extraData
         };
 

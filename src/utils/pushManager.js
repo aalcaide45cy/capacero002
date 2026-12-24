@@ -70,6 +70,8 @@ export async function registerServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return null;
   }
+  // En la primera visita aún no hay versión anterior que sustituir: recargar solo haría parpadear la página.
+  let replacing = Boolean(navigator.serviceWorker.controller);
   try {
     const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     
@@ -80,7 +82,9 @@ export async function registerServiceWorker() {
 
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!refreshing) {
+      if (!replacing) {
+        replacing = true;
+      } else if (!refreshing) {
         refreshing = true;
         window.location.reload();
       }
