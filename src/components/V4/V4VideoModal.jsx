@@ -16,6 +16,7 @@ import {
 } from '../../utils/courseProgress';
 import { extractCourseKey, getCourseVideos, getNextVideo, getYouTubeWatchUrl } from '../../utils/recommendVideo';
 import { useLessonPlayer } from './useLessonPlayer';
+import VideoDescription from './VideoDescription';
 import { NextVideoCard, RejectedCookiesNotice, ResumeNotice, VideoChannelButtons } from './V4VideoActions';
 
 // Formateador de fecha amigable en español (ej: 12 may 2024)
@@ -63,6 +64,13 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, allVideos 
   }, [video?.youtubeId, video?.id, video?.startTimestamp]);
 
   const { containerRef, hasStarted, hasEnded, liveSeconds, duration, seekTo, saveNow } = useLessonPlayer(video, initialStartSecond);
+
+  // Capítulo de la descripción: el reproductor va a ese punto y se queda a la vista
+  const handleSelectChapter = (seconds) => {
+    setIsResumeNoticeClosed(true);
+    seekTo(seconds);
+    containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
   const scrollContainerRef = useRef(null);
 
   // Escuchar actualizaciones de notas y sincronización en tiempo real
@@ -502,7 +510,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, allVideos 
                   {/* Description Box */}
                   {video.hasDescription && (
                     <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 text-xs sm:text-sm text-zinc-300 leading-relaxed font-normal whitespace-pre-line break-words">
-                      {video.description}
+                      <VideoDescription description={video.description} onSelectChapter={handleSelectChapter} />
                     </div>
                   )}
 
@@ -597,7 +605,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, allVideos 
                     {/* MOBILE ONLY: Description Card */}
                     {video.hasDescription && (
                       <div className="md:hidden bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 text-xs sm:text-sm text-zinc-300 leading-relaxed font-normal whitespace-pre-line break-words">
-                        {video.description}
+                        <VideoDescription description={video.description} onSelectChapter={handleSelectChapter} />
                       </div>
                     )}
 
