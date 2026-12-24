@@ -19,6 +19,9 @@ import track from '../api/track.js';
 import vault from '../api/vault.js';
 import youtubeAnalytics from '../api/youtube-analytics.js';
 
+import { getPool } from '../api/_lib/db.js';
+import { sendNext, setWaker } from '../api/_lib/newsletter/campaigns.js';
+
 const HANDLERS = {
   admin, 'auth-stats': authStats, collab, counter, 'cron-sync': cronSync, models, 'push-subscribe': pushSubscribe, stats,
   'tp-rtc': tpRtc, track, vault, 'youtube-analytics': youtubeAnalytics
@@ -27,6 +30,22 @@ const { route, headersFor } = makeRouter(vercel);
 const SITE = 'https://www.capacero3d.com';
 
 export class ApiServer extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    setWaker(() => ctx.storage.setAlarm(Date.now()));
+  }
+
+  /** Envía un email de la newsletter y se vuelve a citar para el siguiente. Si algo se corta, lo retoma la tarea programada. */
+  async alarm() {
+    let wait = null;
+    try {
+      ({ wait } = await sendNext(getPool()));
+    } catch (err) {
+      console.error('newsletter alarm error:', err);
+    }
+    if (wait !== null) await this.ctx.storage.setAlarm(Date.now() + wait);
+  }
+
   async fetch(request) {
     const to = route(new URL(request.url).pathname);
     const handler = to.type === 'api' && Object.hasOwn(HANDLERS, to.name) && HANDLERS[to.name];

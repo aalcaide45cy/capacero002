@@ -19,7 +19,7 @@ import { googleConfigured } from './_lib/access/google.js';
 import { checkTool, loadAccessContext } from './_lib/access/core.js';
 import { mailConfigured } from './_lib/mail.js';
 import { makeSubscribersAdmin } from './_lib/newsletter/subscribersUi.js';
-import { SEND_JS, TEMPLATES_JS, makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
+import { LIST_JS, SENDING_JS, TEMPLATES_JS, makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
 import { joinRedirect } from './_lib/messages/join.js';
 import { MESSAGES_JS, makeMessagesAdmin } from './_lib/messages/adminUi.js';
 import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
@@ -838,7 +838,7 @@ export default async function handler(req, res) {
     const views = { ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     if (!(route in views)) return page(res, 'No encontrado', '<h1>No encontrado</h1>', { nonce, session, status: 404, route });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails/templates' && ctx.query.enviar ? SEND_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
+    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? LIST_JS + SENDING_JS : route === 'emails/stats' || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
     return page(res, route || 'Inicio', body, { nonce, session, script, route });
   } catch (err) {
     console.error('admin error:', err);

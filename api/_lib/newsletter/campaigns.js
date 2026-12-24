@@ -1,12 +1,13 @@
-// api/_lib/newsletter/campaigns.js - Envío de campañas por tandas. Lo llaman el panel (/admin/emails) y el cron.
+// api/_lib/newsletter/campaigns.js - Envío de los emails, siempre de uno en uno y con una pausa entre ellos. Lo ponen en marcha el panel (/admin/emails) y el cron.
 import { mailConfigured, sendMail } from '../mail.js';
 import { CAN_RECEIVE, MEMBERS_VIDEO, campaignEmail, unsubUrl } from './core.js';
 import { classifyBounce, retireIfDead } from './bounces.js';
 import { getConfig } from './config.js';
 import { isSponsored } from './videoText.js';
 
-// IONOS admite 500 emails por hora y buzón: se deja margen para el correo normal.
-export const HOURLY_LIMIT = 400;
+// Pausa entre un email y el siguiente, y tope por hora: IONOS admite 500 por buzón y se deja margen para el correo normal.
+export const PACE = { gapMs: 5000, hourly: 400 };
+const RETRY_MS = 10 * 60000; // espera tras un «inténtalo más tarde» del servidor
 const MAX_ATTEMPTS = 3;
 export const audienceSql = `${CAN_RECEIVE} AND (c.audience = 'all' OR c.audience = ANY(s.interests))`;
 
@@ -29,10 +30,11 @@ export async function startCampaign(pool, id) {
   return rows[0].started ? rows[0].total : null;
 }
 
-/** Envía una plantilla solo a las personas elegidas. No la gasta de la cola. Devuelve cuántas son, o null si ninguna puede recibirla. */
+/** Envía una plantilla solo a las personas elegidas. No la gasta de la cola. Quien ya la tiene pendiente de salir no la recibe dos veces. Devuelve cuántas son, o null si ninguna puede recibirla. */
 export async function startSelected(pool, m, ids) {
   const { rows: [r] } = await pool.query(
-    `WITH p AS (SELECT s.id FROM subscribers s WHERE s.id = ANY($1::bigint[]) AND ${CAN_RECEIVE}),
+    `WITH p AS (SELECT s.id FROM subscribers s WHERE s.id = ANY($1::bigint[]) AND ${CAN_RECEIVE}
+                AND NOT EXISTS (SELECT 1 FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id WHERE d.subscriber_id = s.id AND d.status IN ('pending','sending') AND c.status IN ('sending','paused') AND c.template_id = $7 AND c.audience = 'sel')),
           c AS (INSERT INTO email_campaigns (subject, preheader, body, youtube_id, image, template_id, audience, status, started_at)
                 SELECT $2, $3, $4, $5, $6, $7, 'sel', 'sending', now() WHERE EXISTS (SELECT 1 FROM p) RETURNING id),
           d AS (INSERT INTO email_deliveries (campaign_id, subscriber_id) SELECT c.id, p.id FROM c, p RETURNING 1)
@@ -43,54 +45,94 @@ export async function startSelected(pool, m, ids) {
 /** ¿Se sabe con certeza que el mensaje no salió y conviene reintentar? */
 const retryable = (err) => (err.responseCode >= 400 && err.responseCode < 500) || ['EAUTH', 'EDNS', 'ECONNECTION'].includes(err.code) || err.command === 'CONN';
 
-/** Envía lo pendiente hasta agotar el tiempo o el cupo por hora. */
-export async function processCampaigns(pool, budgetMs = 20000) {
-  if (!mailConfigured()) return { skipped: 'sin SMTP' };
-  const end = Date.now() + budgetMs;
+const finish = (pool) => pool.query(
+  `UPDATE email_campaigns c SET status = 'sent', finished_at = now(), last_error = NULL WHERE status = 'sending'
+     AND NOT EXISTS (SELECT 1 FROM email_deliveries WHERE campaign_id = c.id AND status IN ('pending','sending'))`);
+
+/** Turno para enviar, común a todos los envíos y servidores. Se reserva un minuto por si el servidor se corta, y al soltarlo empieza la pausa. */
+const takeTurn = async (pool) => (await pool.query(
+  `INSERT INTO settings (key, value, updated_at) VALUES ('newsletter_turn', '{}', clock_timestamp() + interval '1 minute')
+   ON CONFLICT (key) DO UPDATE SET updated_at = EXCLUDED.updated_at WHERE settings.updated_at <= clock_timestamp() - make_interval(secs => $1) RETURNING 1`, [PACE.gapMs / 1000])).rowCount === 1;
+const releaseTurn = (pool) => pool.query(`UPDATE settings SET updated_at = clock_timestamp() WHERE key = 'newsletter_turn'`);
+
+/** Envía un solo email, el siguiente que toque. `wait`: milisegundos hasta el próximo, o null si no queda nada que hacer ahora. */
+export async function sendNext(pool) {
+  if (!mailConfigured()) return { wait: null, skipped: 'sin SMTP' };
   // Si el servidor se cortó a mitad de un envío no se sabe si llegó: no se repite, para no mandar duplicados.
   await pool.query(`UPDATE email_deliveries SET status = 'failed', error = 'Envío interrumpido' WHERE status = 'sending' AND attempted_at < now() - interval '10 minutes'`);
-  const { rows: campaigns } = await pool.query(`SELECT * FROM email_campaigns WHERE status = 'sending' ORDER BY started_at, id`);
-  const { track, members } = await getConfig(pool);
-  let sent = 0, failed = 0, stopped = null;
-  for (const c of campaigns) {
-    const video = await campaignVideo(pool, c.youtube_id);
-    while (!stopped) {
-      if (Date.now() > end) { stopped = 'tiempo'; break; }
-      const { rows: q } = await pool.query(`SELECT count(*)::int n FROM email_deliveries WHERE status IN ('sent','sending') AND attempted_at > now() - interval '1 hour'`);
-      if (q[0].n >= HOURLY_LIMIT) { stopped = 'cupo'; break; }
-      const { rows } = await pool.query(
-        `UPDATE email_deliveries d SET status = 'sending', attempts = attempts + 1, attempted_at = now() FROM subscribers s
-         WHERE s.id = d.subscriber_id AND d.id = (SELECT id FROM email_deliveries WHERE campaign_id = $1 AND status = 'pending' ORDER BY attempts, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-         RETURNING d.id, d.attempts, s.id AS subscriber_id, s.email, s.first_name, s.tracking_ok, (${CAN_RECEIVE}) AS ok`, [c.id]);
-      const d = rows[0];
-      if (!d) break;
-      const mark = (status, error = null) => pool.query('UPDATE email_deliveries SET status = $2, error = $3 WHERE id = $1', [d.id, status, error]);
-      if (!d.ok) { await mark('skipped'); continue; } // se dio de baja mientras se enviaba
-      const url = unsubUrl(d.subscriber_id), measured = track && d.tracking_ok;
-      try {
-        await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: measured ? d.id : null, members: members && (c.kind !== 'manual' || c.template_id) }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
-      } catch (err) {
-        const msg = String(err.message || err).slice(0, 300);
-        if (retryable(err)) {
-          // Un fallo de conexión o de contraseña no es culpa del destinatario: se conserva y se para la tanda.
-          const ownFault = !err.responseCode || err.code === 'EAUTH';
-          await mark(!ownFault && d.attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', msg);
-          await pool.query('UPDATE email_campaigns SET last_error = $2 WHERE id = $1', [c.id, msg]);
-          stopped = 'error';
-        } else {
-          await mark('failed', msg); failed++;
-          await pool.query('UPDATE email_deliveries SET bounce = $2 WHERE id = $1', [d.id, classifyBounce(err.responseCode, msg)]);
-          await retireIfDead(pool, d.subscriber_id);
-        }
-        continue;
-      }
-      await pool.query(`UPDATE email_deliveries SET status = 'sent', error = NULL, tracked = $2 WHERE id = $1`, [d.id, measured]);
-      sent++;
-    }
-    await pool.query(
-      `UPDATE email_campaigns SET status = 'sent', finished_at = now(), last_error = NULL WHERE id = $1 AND status = 'sending'
-         AND NOT EXISTS (SELECT 1 FROM email_deliveries WHERE campaign_id = $1 AND status IN ('pending','sending'))`, [c.id]);
-    if (stopped) break;
+  await finish(pool);
+  const { rows: [c] } = await pool.query(
+    `SELECT * FROM email_campaigns c WHERE status = 'sending' AND EXISTS (SELECT 1 FROM email_deliveries WHERE campaign_id = c.id AND status = 'pending') ORDER BY started_at, id LIMIT 1`);
+  if (!c) return { wait: null };
+  // Cupo por hora: si está lleno, se espera a que caduque el intento que lo libera.
+  const { rows: [full] } = await pool.query(
+    `SELECT extract(epoch FROM attempted_at + interval '1 hour' - now())::float8 AS secs FROM email_deliveries WHERE attempted_at > now() - interval '1 hour' ORDER BY attempted_at DESC OFFSET $1 LIMIT 1`, [PACE.hourly - 1]);
+  if (full) return { wait: Math.ceil(full.secs * 1000) + 1000, stopped: 'cupo' };
+  if (!await takeTurn(pool)) return { wait: PACE.gapMs };
+  try {
+    return await deliver(pool, c);
+  } finally {
+    await releaseTurn(pool);
   }
-  return { sent, failed, stopped };
+}
+
+async function deliver(pool, c) {
+  const [video, { track, members }] = await Promise.all([campaignVideo(pool, c.youtube_id), getConfig(pool)]);
+  // Se vuelve a mirar el estado: pueden haber pulsado «Parar» hace un instante.
+  const { rows: [d] } = await pool.query(
+    `UPDATE email_deliveries d SET status = 'sending', attempts = attempts + 1, attempted_at = now() FROM subscribers s
+     WHERE s.id = d.subscriber_id AND d.id = (SELECT id FROM email_deliveries WHERE campaign_id = $1 AND status = 'pending' AND EXISTS (SELECT 1 FROM email_campaigns WHERE id = $1 AND status = 'sending') ORDER BY attempts, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+     RETURNING d.id, d.attempts, s.id AS subscriber_id, s.email, s.first_name, s.tracking_ok, (${CAN_RECEIVE}) AS ok`, [c.id]);
+  if (!d) return { wait: PACE.gapMs };
+  const mark = (status, error = null) => pool.query('UPDATE email_deliveries SET status = $2, error = $3 WHERE id = $1', [d.id, status, error]);
+  if (!d.ok) { await mark('skipped'); await finish(pool); return { wait: PACE.gapMs }; } // se dio de baja mientras se enviaba
+  const url = unsubUrl(d.subscriber_id), measured = track && d.tracking_ok;
+  try {
+    await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: measured ? d.id : null, members: members && (c.kind !== 'manual' || c.template_id) }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+  } catch (err) {
+    const msg = String(err.message || err).slice(0, 300);
+    if (retryable(err)) {
+      // Un fallo de conexión o de contraseña no es culpa del destinatario: se conserva y se deja para la próxima tarea programada.
+      const ownFault = !err.responseCode || err.code === 'EAUTH';
+      await mark(!ownFault && d.attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', msg);
+      await pool.query('UPDATE email_campaigns SET last_error = $2 WHERE id = $1', [c.id, msg]);
+      return { wait: ownFault ? null : RETRY_MS, stopped: 'error' };
+    }
+    await mark('failed', msg);
+    await pool.query('UPDATE email_deliveries SET bounce = $2 WHERE id = $1', [d.id, classifyBounce(err.responseCode, msg)]);
+    await retireIfDead(pool, d.subscriber_id);
+    await finish(pool);
+    return { wait: PACE.gapMs, failed: 1 };
+  }
+  await pool.query(`UPDATE email_deliveries SET status = 'sent', error = NULL, tracked = $2 WHERE id = $1`, [d.id, measured]);
+  await pool.query('UPDATE email_campaigns SET last_error = NULL WHERE id = $1 AND last_error IS NOT NULL', [c.id]);
+  await finish(pool);
+  return { wait: PACE.gapMs, sent: 1 };
+}
+
+let waker = null;
+/** Cloudflare registra aquí su alarma (cloudflare/worker.js), que llama a sendNext de uno en uno aunque nadie tenga el panel abierto. */
+export function setWaker(fn) { waker = fn; }
+
+/** Pone en marcha lo pendiente: con alarma, vuelve al momento; sin ella (en local), envía aquí mismo hasta agotar el tiempo. */
+export async function dispatch(pool, budgetMs) {
+  if (!mailConfigured()) return { skipped: 'sin SMTP' };
+  if (!waker) return processCampaigns(pool, budgetMs);
+  const { rowCount } = await pool.query(`SELECT 1 FROM email_campaigns WHERE status = 'sending' LIMIT 1`);
+  if (rowCount) await waker();
+  return { queued: rowCount > 0 };
+}
+
+/** Envía de uno en uno, con la misma pausa, hasta agotar el tiempo. */
+export async function processCampaigns(pool, budgetMs = 20000) {
+  const end = Date.now() + budgetMs;
+  let sent = 0, failed = 0;
+  for (;;) {
+    const r = await sendNext(pool);
+    if (r.skipped) return { skipped: r.skipped };
+    sent += r.sent || 0; failed += r.failed || 0;
+    if (r.stopped || r.wait === null) return { sent, failed, stopped: r.stopped || null };
+    if (Date.now() + r.wait > end) return { sent, failed, stopped: 'tiempo' };
+    await new Promise((resolve) => { setTimeout(resolve, r.wait); });
+  }
 }

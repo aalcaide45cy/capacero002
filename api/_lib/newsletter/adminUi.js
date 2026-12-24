@@ -6,14 +6,14 @@ import { BOUNCES, bounceState, collectBounces } from './bounces.js';
 import { getConfig, saveConfig } from './config.js';
 import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
-import { campaignVideo, processCampaigns, startCampaign, startSelected } from './campaigns.js';
+import { PACE, campaignVideo, dispatch, startCampaign, startSelected } from './campaigns.js';
 
 const BACK = '/admin/emails', TPL = '/admin/emails/templates', PAGE = 25;
 const AUDIENCES = { all: 'Todos los suscriptores', curso: 'Solo la lista de espera del curso' };
 const audienceName = (a) => a === 'sel' ? 'Personas elegidas' : AUDIENCES[a];
 const KINDS = { cola: 'Emails de cada pocos días', video1: 'Vídeo nuevo: el día que se publica', video2: 'Vídeo nuevo: al día siguiente' };
 const ORIGIN = { cola: 'automático', video1: 'vídeo nuevo', video2: 'vídeo, 2.º aviso' };
-const STATUS = { draft: 'borrador', sending: 'enviando', sent: 'enviado' };
+const STATUS = { draft: 'borrador', sending: 'enviando', paused: 'parado', sent: 'enviado' };
 
 /** Marcar todas, contar las marcadas y pedir confirmación si se actúa sobre toda la búsqueda. */
 export const TEMPLATES_JS = `(function(){var f=document.getElementById('bulk');if(!f)return;var all=document.getElementById('all'),box=[].slice.call(document.querySelectorAll('input[type=checkbox][name=ids]')),sel=f.elements.scope,o=sel.options[0];
@@ -24,11 +24,22 @@ function reset(){delete f.dataset.ok;btn.forEach(function(x){x.style.display='';
 sel.addEventListener('change',reset);box.forEach(function(b){b.addEventListener('change',reset)});if(all)all.addEventListener('change',function(){sel.value='sel';reset()});
 f.addEventListener('submit',function(e){var b=e.submitter;if(sel.value==='all'&&b&&!f.dataset.ok){e.preventDefault();btn.forEach(function(x){if(x!==b)x.style.display='none'});b.textContent='Confirmar: '+b.dataset.t.toLowerCase()+' '+sel.options[1].textContent.toLowerCase();f.dataset.ok='1'}});up()})();`;
 
-/** Página «Enviar a quien elija»: busca sin perder lo marcado y dice a cuántos se va a enviar. */
-export const SEND_JS = `(function(){var f=document.getElementById('send');if(!f)return;var q=document.getElementById('find'),b=document.getElementById('go'),box=[].slice.call(f.querySelectorAll('input[name=ids]'));
-function up(){var n=box.filter(function(x){return x.checked}).length;b.disabled=!n;b.textContent=n?'Enviar ahora a '+n+(n===1?' persona':' personas'):'Marca a quién enviarlo'}
-f.addEventListener('change',up);q.addEventListener('input',function(){var v=q.value.toLowerCase();box.forEach(function(x){var r=x.closest('tr');r.style.display=r.textContent.toLowerCase().indexOf(v)<0?'none':''})});
-q.addEventListener('keydown',function(e){if(e.key==='Enter')e.preventDefault()});f.addEventListener('submit',function(){b.disabled=true;b.textContent='Enviando…'});up()})();`;
+/** Listas con buscador, filtros y marcado sin recargar: una barra [data-list=id de la tabla] y filas con data-row="|estado|origen|". Lo marcado se conserva al filtrar. */
+export const LIST_JS = `(function(){[].forEach.call(document.querySelectorAll('[data-list]'),function(bar){var t=document.getElementById(bar.dataset.list);if(!t)return;
+var rows=[].slice.call(t.querySelectorAll('tr[data-row]')),find=bar.querySelector('input[type=search]'),sel=[].slice.call(bar.querySelectorAll('select')),out=bar.querySelector('[data-count]'),go=bar.querySelector('[data-many]');
+var txt=rows.map(function(r){return r.textContent.toLowerCase()}),box=function(r){return r.querySelector('input[name=ids]')};
+function up(){var n=0,hid=0,vis=0;rows.forEach(function(r){var b=box(r),s=r.style.display!=='none';if(s)vis++;if(b&&b.checked){n++;if(!s)hid++}});
+if(out)out.textContent=vis+' de '+rows.length+(go?' · '+n+(n===1?' marcada':' marcadas')+(hid?' ('+hid+' fuera de este filtro)':''):'');
+if(go){go.disabled=!n;delete go.dataset.ok;go.textContent=!n?go.dataset.zero:n===1?go.dataset.one:go.dataset.many.replace('{n}',n)}}
+function filter(){var q=find.value.trim().toLowerCase();rows.forEach(function(r,i){r.style.display=(!q||txt[i].indexOf(q)>=0)&&sel.every(function(s){return !s.value||r.dataset.row.indexOf('|'+s.value+'|')>=0})?'':'none'});up()}
+find.addEventListener('input',filter);find.addEventListener('keydown',function(e){if(e.key==='Enter')e.preventDefault()});sel.forEach(function(s){s.addEventListener('change',filter)});t.addEventListener('change',up);
+[].forEach.call(bar.querySelectorAll('[data-mark]'),function(b){b.addEventListener('click',function(){var on=b.dataset.mark==='all';rows.forEach(function(r){var x=box(r);if(x&&(!on||r.style.display!=='none'))x.checked=on});up()})});
+if(go)go.form.addEventListener('submit',function(e){if(e.submitter!==go)return;if(go.dataset.ask&&!go.dataset.ok){e.preventDefault();go.dataset.ok='1';go.textContent='Confirmar: '+go.textContent.toLowerCase();return}if(go.form.dataset.sent)e.preventDefault();go.form.dataset.sent='1';setTimeout(function(){go.disabled=true},0)});
+filter()})})();`;
+
+/** Refresca cada pocos segundos la cuenta del envío en marcha, sin tocar el resto de la página. */
+export const SENDING_JS = `(function(){var box=document.getElementById('sending');if(!box)return;
+function tick(){if(!box.querySelector('[data-live]'))return;setTimeout(function(){if(document.hidden)return tick();fetch('/admin/emails?parte=envio',{credentials:'same-origin'}).then(function(r){return r.text()}).then(function(h){var n=new DOMParser().parseFromString(h,'text/html').getElementById('sending');if(n)box.innerHTML=n.innerHTML}).catch(function(){}).then(tick)},5000)}tick()})();`;
 
 export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const field = (ctx, id) => `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">${id ? `<input type="hidden" name="id" value="${id}">` : ''}`;
@@ -62,19 +73,44 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       : ready ? '<button>Activar el envío automático</button> <span class="mut">Escribirá a tus suscriptores sin volver a preguntarte.</span>' : '<span class="mut">Se podrá activar cuando el buzón esté conectado.</span>'}</form></div>`;
   }
 
+  /** Barra de las listas que filtra LIST_JS. filters: [[nombre accesible, 'Todos', { valor: texto }]] */
+  const listBar = (id, placeholder, filters, extra = '') => `<div class="filters" data-list="${id}"><input type="search" placeholder="${placeholder}" aria-label="Buscar">${filters.map(([label, any, opts]) => `<select aria-label="${label}"><option value="">${any}</option>${Object.entries(opts).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`).join('')}${extra}<span class="mut" data-count></span></div>`;
+  const row = (...tags) => ` data-row="|${esc(tags.filter(Boolean).join('|'))}|"`;
+
+  /** Lo que tarda en salir una tanda, contando la pausa y el tope por hora. */
+  function eta(n) {
+    const secs = Math.max(n * (PACE.gapMs / 1000 + 1), Math.floor((n - 1) / PACE.hourly) * 3600), m = Math.ceil(secs / 60);
+    return secs < 60 ? 'menos de un minuto' : m === 1 ? '1 minuto' : m < 90 ? `unos ${m} minutos` : `unas ${Math.round(m / 60)} horas`;
+  }
+
+  /** Envíos en marcha, parados o recién terminados, con su cuenta. */
+  async function sendingCard(pool, ctx) {
+    const { rows } = await pool.query(
+      `SELECT c.id, c.subject, c.status, c.last_error, count(d.id)::int total, count(d.id) FILTER (WHERE d.status = 'sent')::int sent, count(d.id) FILTER (WHERE d.status = 'failed')::int failed, count(d.id) FILTER (WHERE d.status IN ('pending','sending'))::int left_n
+       FROM email_campaigns c JOIN email_deliveries d ON d.campaign_id = c.id WHERE c.status IN ('sending','paused') OR (c.status = 'sent' AND c.finished_at > now() - interval '10 minutes') GROUP BY c.id ORDER BY c.started_at, c.id`);
+    const btn = (r, act, label, cls) => `<form method="post" action="/admin/emails/${act}">${field(ctx, r.id)}<button${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+    return `<div id="sending">${rows.map(r => `<div class="card"${r.status === 'sending' ? ' data-live' : ''}><h2>${{ sending: 'Enviando', paused: 'Parado', sent: 'Terminado' }[r.status]}: ${esc(r.subject)}</h2>
+      <progress max="${r.total}" value="${r.total - r.left_n}" style="width:100%"></progress>
+      <p><b>${num(r.sent)} de ${num(r.total)}</b> enviados${r.failed ? `, ${num(r.failed)} no llegaron` : ''}.${r.status === 'sending' ? ` Queda ${eta(r.left_n)}. <span class="mut">Salen de uno en uno. Puedes cerrar esta página.</span>` : r.status === 'paused' ? ` Quedan ${num(r.left_n)} sin enviar.` : ''}</p>
+      ${r.last_error && r.status !== 'sent' ? `<p class="bad">El servidor de correo ha dado un error: ${esc(r.last_error)}. Se reintenta solo.</p>` : ''}
+      ${r.status === 'sent' ? '' : `<div class="acts" style="justify-content:flex-start">${r.status === 'sending' ? btn(r, 'stop', 'Parar', 'del') : `${btn(r, 'resume', 'Seguir enviando', 'go')}${btn(r, 'cancel', 'No enviar el resto', 'del')}`}</div>`}</div>`).join('')}</div>`;
+  }
+
   async function pageEmails(pool, ctx) {
+    if (ctx.query.parte === 'envio') return sendingCard(pool, ctx);
     const [aud, list, videos, edit] = await Promise.all([
       pool.query(`SELECT count(*)::int "all", count(*) FILTER (WHERE 'curso' = ANY(interests))::int curso FROM subscribers s WHERE ${CAN_RECEIVE}`),
       pool.query(`SELECT c.*, count(d.id)::int total, count(d.id) FILTER (WHERE d.status = 'sent')::int sent, count(d.id) FILTER (WHERE d.status = 'failed')::int failed, count(d.id) FILTER (WHERE d.status IN ('pending','sending'))::int left_n
-                  FROM email_campaigns c LEFT JOIN email_deliveries d ON d.campaign_id = c.id GROUP BY c.id ORDER BY c.id DESC LIMIT 50`),
+                  FROM email_campaigns c LEFT JOIN email_deliveries d ON d.campaign_id = c.id GROUP BY c.id ORDER BY c.id DESC LIMIT 500`),
       pool.query(`SELECT youtube_id, title FROM videos WHERE NOT hidden AND yt_public AND NOT is_scheduled AND NOT is_short ORDER BY published_at DESC LIMIT 60`),
       ctx.query.edit ? getCampaign(pool, ctx.query.edit) : null
     ]);
     const n = aud.rows[0], ready = mailConfigured();
     const c = edit?.status === 'draft' ? edit : { subject: '', preheader: '', body: '', youtube_id: '', audience: 'all' };
-    const auto = await autoCard(pool, ctx, ready);
+    const [auto, sending] = await Promise.all([autoCard(pool, ctx, ready), sendingCard(pool, ctx)]);
     return `<h1>Newsletter</h1>${tabs(BACK)}${flashBox(ctx.query)}
   ${ready ? '' : '<div class="flash err">Falta conectar el buzón: añade <code>SMTP_USER</code> y <code>SMTP_PASS</code> en Cloudflare, como secretos del Worker. Mientras tanto puedes preparar borradores.</div>'}
+  ${sending}
   <div class="grid"><div class="card"><div class="mut">Pueden recibir emails</div><div class="big">${num(n.all)}</div></div><div class="card"><div class="mut">Esperan el curso</div><div class="big">${num(n.curso)}</div></div>
     <div class="card"><div class="mut">Remitente</div><div style="margin-top:8px;word-break:break-all">${ready ? esc(mailFrom().address) : '—'}</div></div></div>
   ${auto}
@@ -87,14 +123,15 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <div class="row"><div><label for="ev">Vídeo destacado (opcional)</label><select id="ev" name="youtube_id"><option value="">Ninguno</option>${videos.rows.map(v => `<option value="${esc(v.youtube_id)}"${v.youtube_id === c.youtube_id ? ' selected' : ''}>${esc(v.title)}</option>`).join('')}</select></div>
     <div><label for="ea">Para quién</label><select id="ea" name="audience">${Object.entries(AUDIENCES).map(([k, l]) => `<option value="${k}"${k === c.audience ? ' selected' : ''}>${l} (${num(n[k])})</option>`).join('')}</select></div></div>
     <p><button>Guardar borrador</button> ${c.id ? `<a href="${BACK}" style="color:var(--mut)">cancelar</a>` : ''}</p></form></div>
-  <div class="card scroll"><h2>Enviados y borradores</h2><table class="rows"><tr><th>Email</th><th>Estado</th><th></th></tr>
-  ${list.rows.map(r => `<tr><td><b>${esc(r.subject)}</b><div class="mut">${ORIGIN[r.kind] ? `${ORIGIN[r.kind]} · ` : ''}${audienceName(r.audience)} · ${fmtDate(r.finished_at || r.started_at || r.updated_at)}</div></td>
+  <div class="card scroll"><h2>Enviados y borradores</h2>${listBar('mails', 'Buscar por asunto', [['Estado', 'Todos los estados', { draft: 'Borradores', sending: 'Enviando', paused: 'Parados', sent: 'Enviados' }], ['Tipo', 'Todos los tipos', { manual: 'Escritos por mí', sel: 'A personas elegidas', cola: 'Automáticos', video: 'Vídeo nuevo' }]],
+      `<form method="post" action="/admin/emails/delete" id="drafts">${field(ctx)}<button type="button" class="sec" data-mark="all">Marcar borradores</button> <button type="button" class="sec" data-mark="none">Quitar marcas</button> <button class="danger" data-ask="1" data-zero="Borrar borradores" data-one="Borrar 1 borrador" data-many="Borrar {n} borradores">Borrar borradores</button></form>`)}
+  <table class="rows" id="mails"><tr><th class="pick"></th><th>Email</th><th>Estado</th><th></th></tr>
+  ${list.rows.map(r => `<tr${row(r.status, r.audience === 'sel' ? 'sel' : r.kind, r.kind.startsWith('video') && 'video')}><td class="pick">${r.status === 'draft' ? `<input type="checkbox" name="ids" value="${r.id}" form="drafts" aria-label="Marcar ${esc(r.subject)}">` : ''}</td><td><b>${esc(r.subject)}</b><div class="mut">${ORIGIN[r.kind] ? `${ORIGIN[r.kind]} · ` : ''}${audienceName(r.audience)} · ${fmtDate(r.finished_at || r.started_at || r.updated_at)}</div></td>
     <td>${STATUS[r.status]}${r.status === 'draft' ? '' : `<div class="mut">${num(r.sent)} de ${num(r.total)} enviados${r.failed ? `, ${num(r.failed)} fallidos` : ''}</div>`}${r.last_error ? `<div class="bad">${esc(r.last_error)}</div>` : ''}</td>
     <td><div class="acts"><a href="/admin/emails/preview?id=${r.id}" target="_blank" rel="noopener">Ver</a>${r.status === 'draft' ? `<a href="${BACK}?edit=${r.id}">Editar</a>
       <form method="post" action="/admin/emails/test">${field(ctx, r.id)}<button>Enviarme una prueba</button></form>
-      <form method="post" action="/admin/emails/delete">${field(ctx, r.id)}<button class="del">Borrar</button></form>` : `<a href="/admin/emails/stats?id=${r.id}">Estadísticas</a>`}
-      ${r.status === 'sending' ? `<form method="post" action="/admin/emails/continue">${field(ctx)}<button class="go">Continuar ahora (quedan ${num(r.left_n)})</button></form>` : ''}</div>
-    ${r.status === 'draft' ? `<details style="margin-top:10px;text-align:right"><summary class="mut" style="cursor:pointer">Enviar a ${num(n[r.audience])} persona${n[r.audience] === 1 ? '' : 's'}…</summary><p class="mut">No se puede deshacer.</p><form method="post" action="/admin/emails/send">${field(ctx, r.id)}<button>Enviar ahora</button></form></details>` : ''}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay emails.</td></tr>'}
+      <form method="post" action="/admin/emails/delete">${field(ctx, r.id)}<button class="del">Borrar</button></form>` : `<a href="/admin/emails/stats?id=${r.id}">Estadísticas</a>`}</div>
+    ${r.status === 'draft' ? `<details style="margin-top:10px;text-align:right"><summary class="mut" style="cursor:pointer">Enviar a ${num(n[r.audience])} persona${n[r.audience] === 1 ? '' : 's'}…</summary><p class="mut">Salen de uno en uno, en ${eta(n[r.audience])}. Puedes pararlo.</p><form method="post" action="/admin/emails/send">${field(ctx, r.id)}<button>Enviar ahora</button></form></details>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Todavía no hay emails.</td></tr>'}
   </table></div>
   <div class="card"><h2>Importar contactos</h2><p class="mut">Abre tu Excel, selecciona las filas con la cabecera, copia y pega aquí. Solo se guardan nombre, email y país. Quien ya se dio de baja no vuelve a entrar.</p>
   <form method="post" action="/admin/emails/import">${field(ctx)}<label for="ic">Filas copiadas</label><textarea id="ic" name="rows" rows="5" required></textarea>
@@ -162,13 +199,20 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   async function pageSendTo(pool, ctx) {
     const t = await getTemplate(pool, ctx.query.enviar);
     if (!t) return `<h1>Plantillas</h1>${tabs(TPL)}<p>Esa plantilla no existe.</p>`;
-    const { rows } = await pool.query(`SELECT s.id, s.email, s.first_name, s.source FROM subscribers s WHERE ${CAN_RECEIVE} ORDER BY lower(s.email) LIMIT 2000`);
+    const { rows } = await pool.query(
+      `SELECT s.id, s.email, s.first_name, s.source, coalesce(x.sent, 0)::int sent, coalesce(x.opened, 0)::int opened, x.got FROM subscribers s LEFT JOIN (
+         SELECT d.subscriber_id, count(DISTINCT d.id) sent, count(DISTINCT e.delivery_id) opened, max(d.attempted_at) FILTER (WHERE c.template_id = $1) got
+         FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id LEFT JOIN email_events e ON e.delivery_id = d.id AND e.type IN ('open','click') WHERE d.status = 'sent' GROUP BY 1) x ON x.subscriber_id = s.id
+       WHERE ${CAN_RECEIVE} ORDER BY lower(s.email) LIMIT 5000`, [t.id]);
+    const sources = Object.fromEntries([...new Set(rows.map(s => s.source))].sort().map(v => [`o:${v}`, v]));
     return `<h1>${esc(t.subject)}</h1>${tabs(TPL)}${flashBox(ctx.query)}
-  <p class="mut">Marca a quién quieres enviárselo. Sale ahora mismo y solo a esas personas. No cambia la cola ni los envíos automáticos. <a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer el email</a></p>
+  <p class="mut">Marca a quién quieres enviárselo. Sale ahora, de uno en uno y solo a esas personas. No cambia la cola ni los envíos automáticos. <a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer el email</a></p>
   <form method="post" action="/admin/emails/send-to" id="send">${field(ctx, t.id)}
-    <div class="filters"><input type="search" id="find" placeholder="Buscar por email o nombre" aria-label="Buscar"><button id="go">Enviar ahora</button><a href="${TPL}">Volver</a></div>
-    <div class="card scroll"><table class="rows"><tr><th class="pick"></th><th>Persona</th><th>Origen</th></tr>
-    ${rows.map(s => `<tr><td class="pick"><input type="checkbox" name="ids" value="${s.id}" id="p${s.id}"></td><td><label for="p${s.id}" style="margin:0;color:inherit">${esc(s.email)} <span class="mut">${esc(s.first_name || '')}</span></label></td><td class="mut">${esc(s.source)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Nadie recibe emails todavía. Actívalo en Suscriptores.</td></tr>'}</table></div></form>
+    ${listBar('to', 'Buscar por email o nombre', [['Origen', 'Todos los orígenes', sources], ['Este email', 'Lo recibió o no', { falta: 'Aún no recibió este email', ya: 'Ya recibió este email' }], ['Actividad', 'Cualquier actividad', { abre: 'Abre los emails', noabre: 'Recibe y no abre', nuevo: 'Nunca ha recibido ninguno' }]],
+      `<button type="button" class="sec" data-mark="all">Marcar los que se ven</button><button type="button" class="sec" data-mark="none">Quitar marcas</button><button id="go" data-zero="Marca a quién enviarlo" data-one="Enviar a 1 persona" data-many="Enviar a {n} personas">Enviar</button><a href="${TPL}">Volver</a>`)}
+    <div class="card scroll"><table class="rows" id="to"><tr><th class="pick"></th><th>Persona</th><th>Origen</th><th>Emails</th></tr>
+    ${rows.map(s => `<tr${row(`o:${s.source}`, s.got ? 'ya' : 'falta', s.opened ? 'abre' : s.sent ? 'noabre' : 'nuevo')}><td class="pick"><input type="checkbox" name="ids" value="${s.id}" id="p${s.id}"></td><td><label for="p${s.id}" style="margin:0;color:inherit">${esc(s.email)} <span class="mut">${esc(s.first_name || '')}</span></label></td><td class="mut">${esc(s.source)}</td>
+      <td class="mut">${s.sent ? `Recibidos: ${num(s.sent)} · Abiertos: ${num(s.opened)}` : 'ninguno todavía'}${s.got ? `<div>Este ya lo recibió: ${fmtDate(s.got)}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Nadie recibe emails todavía. Actívalo en Suscriptores.</td></tr>'}</table></div></form>
     <p class="mut">Solo salen las personas que tienes activadas en <a href="/admin/subscribers">Suscriptores</a>.</p>`;
   }
 
@@ -188,8 +232,8 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (ctx.query.persona) return personStats(pool, ctx);
     const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }, { rows: bounces }, box] = await Promise.all([
       pool.query(`SELECT ${SUMS} FROM (${DELIVERIES}) x`),
-      pool.query(`SELECT c.id, c.subject, c.kind, c.started_at, ${SUMS} FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id GROUP BY c.id ORDER BY c.started_at DESC LIMIT 200`),
-      pool.query(`SELECT s.id, s.email, s.first_name, s.status, max(x.first_at) last_at, ${SUMS} FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id GROUP BY s.id ORDER BY clicked DESC, opened DESC, s.id LIMIT 500`),
+      pool.query(`SELECT c.id, c.subject, c.kind, c.started_at, ${SUMS} FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id GROUP BY c.id ORDER BY c.started_at DESC LIMIT 1000`),
+      pool.query(`SELECT s.id, s.email, s.first_name, s.status, max(x.first_at) last_at, ${SUMS} FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id GROUP BY s.id ORDER BY clicked DESC, opened DESC, s.id LIMIT 3000`),
       pool.query(`SELECT url, count(*)::int n, count(DISTINCT delivery_id)::int people FROM email_events WHERE type = 'click' GROUP BY url ORDER BY n DESC LIMIT 20`),
       pool.query(`SELECT extract(hour FROM first_at AT TIME ZONE 'Europe/Madrid')::int h, count(*)::int n FROM (${DELIVERIES}) x WHERE first_at IS NOT NULL GROUP BY 1 ORDER BY n DESC, h LIMIT 5`),
       pool.query('SELECT reason, count(*)::int n FROM newsletter_bajas GROUP BY reason ORDER BY reason IS NULL, n DESC'),
@@ -199,10 +243,10 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     ]);
     return `<h1>Estadísticas de emails</h1>${tabs(`${BACK}/stats`)}${flashBox(ctx.query)}
   <div class="grid">${[['Enviados', num(t.sent)], ['Medidos', num(t.measured)], ['Abiertos', `${num(t.opened)} · ${pct(t.opened, t.measured)}`], ['Con clic', `${num(t.clicked)} · ${pct(t.clicked, t.measured)}`], ['Bajas', num(t.unsub)], ['No llegaron', num(t.failed)], ['Por spam', num(t.spam)]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${v}</div></div>`).join('')}</div>${NOTE}
-  <div class="card scroll"><h2>Por email</h2><table><tr><th>Email</th><th>Enviados</th><th>Abiertos</th><th>Clic</th><th>Bajas</th><th>No llegaron</th></tr>
-  ${byMail.map(r => `<tr><td><a href="/admin/emails/stats?id=${r.id}">${esc(r.subject)}</a><div class="mut">${ORIGIN[r.kind] || 'manual'} · ${fmtDate(r.started_at)}</div></td><td>${num(r.sent)}</td><td>${num(r.opened)} <span class="mut">${pct(r.opened, r.measured)}</span></td><td>${num(r.clicked)} <span class="mut">${pct(r.clicked, r.measured)}</span></td><td>${num(r.unsub)}</td><td>${num(r.failed)}${r.spam ? `<div class="mut">${num(r.spam)} por spam</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se ha enviado ninguno.</td></tr>'}</table></div>
-  <div class="card scroll"><h2>Por persona</h2><p><a style="color:var(--acc)" href="/admin/emails/export">Descargar todos los datos (CSV)</a></p><table><tr><th>Persona</th><th>Enviados</th><th>Abiertos</th><th>Con clic</th><th>No llegaron</th><th>Última vez</th></tr>
-  ${people.map(r => `<tr><td><a href="${personUrl(r.id)}">${esc(r.email)}</a><div class="mut">${esc(r.first_name || '')}${r.status === 'active' ? '' : ` ${r.status === 'unsubscribed' ? 'baja' : 'no llega'}`}</div></td><td>${num(r.sent)}</td><td>${r.opened ? num(r.opened) : `<span class="mut">${r.measured ? 'ninguno' : 'sin medir'}</span>`}</td><td>${r.measured ? num(r.clicked) : '—'}</td><td>${num(r.failed)}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin datos.</td></tr>'}</table></div>
+  <div class="card scroll"><h2>Por email</h2>${listBar('bymail', 'Buscar por asunto', [['Tipo', 'Todos los tipos', { manual: 'Manuales', cola: 'Automáticos', video: 'Vídeo nuevo' }], ['Resultado', 'Todos', { abierto: 'Con aperturas', cero: 'Sin aperturas', clic: 'Con clics', baja: 'Con bajas', fallo: 'Con fallos' }]])}<table id="bymail"><tr><th>Email</th><th>Enviados</th><th>Abiertos</th><th>Clic</th><th>Bajas</th><th>No llegaron</th></tr>
+  ${byMail.map(r => `<tr${row(r.kind.startsWith('video') ? 'video' : r.kind, r.opened ? 'abierto' : 'cero', r.clicked && 'clic', r.unsub && 'baja', r.failed && 'fallo')}><td><a href="/admin/emails/stats?id=${r.id}">${esc(r.subject)}</a><div class="mut">${ORIGIN[r.kind] || 'manual'} · ${fmtDate(r.started_at)}</div></td><td>${num(r.sent)}</td><td>${num(r.opened)} <span class="mut">${pct(r.opened, r.measured)}</span></td><td>${num(r.clicked)} <span class="mut">${pct(r.clicked, r.measured)}</span></td><td>${num(r.unsub)}</td><td>${num(r.failed)}${r.spam ? `<div class="mut">${num(r.spam)} por spam</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se ha enviado ninguno.</td></tr>'}</table></div>
+  <div class="card scroll"><h2>Por persona</h2><p><a style="color:var(--acc)" href="/admin/emails/export">Descargar todos los datos (CSV)</a></p>${listBar('people', 'Buscar por email o nombre', [['Resultado', 'Todas', { abierto: 'Abren', cero: 'No abren', clic: 'Pulsan enlaces', fallo: 'No les llega', baja: 'Se dieron de baja' }]])}<table id="people"><tr><th>Persona</th><th>Enviados</th><th>Abiertos</th><th>Con clic</th><th>No llegaron</th><th>Última vez</th></tr>
+  ${people.map(r => `<tr${row(r.opened ? 'abierto' : 'cero', r.clicked && 'clic', r.failed && 'fallo', r.status === 'unsubscribed' && 'baja')}><td><a href="${personUrl(r.id)}">${esc(r.email)}</a><div class="mut">${esc(r.first_name || '')}${r.status === 'active' ? '' : ` ${r.status === 'unsubscribed' ? 'baja' : 'no llega'}`}</div></td><td>${num(r.sent)}</td><td>${r.opened ? num(r.opened) : `<span class="mut">${r.measured ? 'ninguno' : 'sin medir'}</span>`}</td><td>${r.measured ? num(r.clicked) : '—'}</td><td>${num(r.failed)}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin datos.</td></tr>'}</table></div>
   <div class="card scroll"><h2>Por qué no llegaron</h2><table><tr><th>Motivo</th><th>Emails</th></tr>${bounces.map(r => `<tr><td>${esc(why(r))}</td><td>${num(r.n)}</td></tr>`).join('') || '<tr><td colspan="2" class="mut">Ninguno ha fallado.</td></tr>'}</table>
   <p class="mut">Los avisos de rebote se leen solos en el buzón durante los 7 días siguientes a cada envío. ${box.error ? `<span class="bad">La última lectura falló: ${esc(box.error)}</span>` : box.at ? `Última lectura: ${fmtDate(box.at)}.` : 'Todavía no se ha leído.'}${box.unknown ? ` Avisos que no se han podido interpretar: ${num(box.unknown)}.` : ''}</p>
   <form method="post" action="/admin/emails/bounces">${field(ctx)}<button class="sec">Leer ahora</button></form></div>
@@ -246,7 +290,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const n = (f) => rows.filter(f).length, sent = n(r => r.status === 'sent'), measured = n(r => r.tracked && r.status === 'sent');
     return `<h1>${esc(c.subject)}</h1>${tabs('')}
   <p>${num(sent)} enviados · ${num(measured)} medidos · ${num(n(r => r.first_at))} abiertos (${pct(n(r => r.first_at), measured)}) · ${num(n(r => r.clicks))} con clic (${pct(n(r => r.clicks), measured)}) · ${num(n(r => r.unsub))} bajas · ${num(n(r => r.status === 'failed'))} no llegaron (${num(n(r => r.bounce === 'spam'))} por spam)</p>${NOTE}
-  <div class="card scroll"><table><tr><th>Persona</th><th>¿Lo abrió?</th><th>Clics</th><th>Resultado</th></tr>${rows.map(r => `<tr><td><a href="${personUrl(r.subscriber_id)}">${esc(r.email)}</a><div class="mut">${esc(r.first_name || '')}</div></td>
+  <div class="card scroll">${listBar('who', 'Buscar por email o nombre', [['Resultado', 'Todas', { abierto: 'Lo abrieron', cero: 'No lo abrieron', clic: 'Pulsaron un enlace', fallo: 'No les llegó', baja: 'Se dieron de baja' }]])}<table id="who"><tr><th>Persona</th><th>¿Lo abrió?</th><th>Clics</th><th>Resultado</th></tr>${rows.map(r => `<tr${row(r.status === 'failed' ? 'fallo' : r.first_at ? 'abierto' : 'cero', r.clicks && 'clic', r.unsub && 'baja')}><td><a href="${personUrl(r.subscriber_id)}">${esc(r.email)}</a><div class="mut">${esc(r.first_name || '')}</div></td>
     <td>${opened(r)}</td><td>${r.tracked && r.status === 'sent' ? num(r.clicks) : '—'}</td><td>${outcome(r)}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Sin envíos.</td></tr>'}</table></div>`;
   }
 
@@ -274,7 +318,8 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     return campaignEmail(mail, video, unsubUrl(TEST_ID), { name: 'Alfonso', members: (await getConfig(pool)).members });
   }
 
-  const result = (r) => r.skipped ? ['e', 'El correo no está configurado.']
+  const result = (r, total) => r.skipped ? ['e', 'El correo no está configurado.']
+    : r.queued !== undefined ? ['m', total === 1 ? 'Enviando. Sale ahora mismo.' : `En marcha: ${num(total)} personas, de uno en uno. Tardará ${eta(total)}.`]
     : r.stopped === 'error' ? ['e', `Enviados ${r.sent}. El servidor de correo ha dado un error; el resto queda en cola y se reintentará solo.`]
       : ['m', `Enviados ${r.sent}${r.failed ? `, ${r.failed} fallidos` : ''}.${r.stopped ? ' El resto queda en cola y saldrá solo.' : ''}`];
 
@@ -330,9 +375,9 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       const { mail, video } = await fillTemplate(pool, t);
       if (mail.youtube_id && !video) return [to, 'e', 'El vídeo de esta plantilla ya no es público.'];
       const total = await startSelected(pool, mail, ids);
-      if (!total) return [to, 'e', 'Ninguna de esas personas puede recibir emails.'];
+      if (!total) return [to, 'e', 'Ninguna de esas personas puede recibir emails, o ya lo tienen pendiente de salir.'];
       await audit(pool, ctx.session, 'email_sent', { template: t.id, total }, ctx.ip);
-      return [to, ...result(await processCampaigns(pool, 35000))];
+      return [BACK, ...result(await dispatch(pool, 35000), total)];
     },
     async 'emails/template-test'(pool, ctx) {
       const t = await getTemplate(pool, ctx.body.id);
@@ -395,9 +440,10 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       return [BACK, 'm', 'Borrador guardado.'];
     },
     async 'emails/delete'(pool, ctx) {
-      const { rowCount } = await pool.query(`DELETE FROM email_campaigns WHERE id = $1 AND status = 'draft'`, [parseInt(ctx.body.id, 10) || 0]);
-      if (rowCount) await audit(pool, ctx.session, 'email_deleted', { id: ctx.body.id }, ctx.ip);
-      return [BACK, rowCount ? 'm' : 'e', rowCount ? 'Borrador borrado.' : 'Solo se pueden borrar los borradores.'];
+      const ids = [].concat(ctx.body.id || ctx.body.ids || []).map(v => parseInt(v, 10)).filter(v => v > 0);
+      const { rowCount } = await pool.query(`DELETE FROM email_campaigns WHERE id = ANY($1::bigint[]) AND status = 'draft'`, [ids]);
+      if (rowCount) await audit(pool, ctx.session, 'email_deleted', { ids: ids.slice(0, 100) }, ctx.ip);
+      return [BACK, rowCount ? 'm' : 'e', rowCount === 1 ? 'Borrador borrado.' : rowCount ? `${rowCount} borradores borrados.` : 'Solo se pueden borrar los borradores.'];
     },
     async 'emails/test'(pool, ctx) {
       const c = await getCampaign(pool, ctx.body.id);
@@ -414,9 +460,27 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       const total = await startCampaign(pool, id);
       if (total === null) return [BACK, 'e', 'Ese email ya se envió o no tiene destinatarios.'];
       await audit(pool, ctx.session, 'email_sent', { id, total }, ctx.ip);
-      return [BACK, ...result(await processCampaigns(pool, 35000))];
+      return [BACK, ...result(await dispatch(pool, 35000), total)];
     },
-    async 'emails/continue'(pool) { return [BACK, ...result(await processCampaigns(pool, 35000))]; }
+    async 'emails/stop'(pool, ctx) {
+      const { rowCount } = await pool.query(`UPDATE email_campaigns SET status = 'paused' WHERE id = $1 AND status = 'sending'`, [parseInt(ctx.body.id, 10) || 0]);
+      if (rowCount) await audit(pool, ctx.session, 'email_stopped', { id: ctx.body.id }, ctx.ip);
+      return [BACK, rowCount ? 'm' : 'e', rowCount ? 'Parado. No sale ninguno más.' : 'Ese envío ya había terminado.'];
+    },
+    async 'emails/resume'(pool, ctx) {
+      const { rows: [c] } = await pool.query(`UPDATE email_campaigns c SET status = 'sending' WHERE id = $1 AND status = 'paused' RETURNING (SELECT count(*)::int FROM email_deliveries WHERE campaign_id = c.id AND status = 'pending') n`, [parseInt(ctx.body.id, 10) || 0]);
+      if (!c) return [BACK, 'e', 'Ese envío no está parado.'];
+      await audit(pool, ctx.session, 'email_resumed', { id: ctx.body.id }, ctx.ip);
+      return [BACK, ...result(await dispatch(pool, 35000), c.n)];
+    },
+    async 'emails/cancel'(pool, ctx) {
+      const { rows: [{ n }] } = await pool.query(
+        `WITH c AS (UPDATE email_campaigns SET status = 'sent', finished_at = now(), last_error = NULL WHERE id = $1 AND status = 'paused' RETURNING id),
+              d AS (UPDATE email_deliveries d SET status = 'skipped', error = 'Cancelado en el panel' FROM c WHERE d.campaign_id = c.id AND d.status = 'pending' RETURNING 1)
+         SELECT count(*)::int n FROM d`, [parseInt(ctx.body.id, 10) || 0]);
+      if (n) await audit(pool, ctx.session, 'email_cancelled', { id: ctx.body.id, n }, ctx.ip);
+      return [BACK, n ? 'm' : 'e', n ? `Hecho. ${num(n)} se quedan sin enviar.` : 'Ese envío no está parado.'];
+    }
   };
 
   /** Vista previa en pestaña aparte: necesita su propia CSP (estilos en línea y la miniatura de YouTube). */
