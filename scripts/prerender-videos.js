@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { AFFILIATE_LABEL, getDescriptionParts, linkRel } from '../src/utils/descriptionParts.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +19,15 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+/** Descripción con sus enlaces, igual que la muestra la web. */
+function descriptionHtml(description) {
+  return getDescriptionParts(description).map((part) => {
+    if (part.type !== 'link') return escapeHtml(part.text);
+    const rel = part.isInternal ? '' : ` target="_blank" rel="${linkRel(part)}"`;
+    return `<a href="${escapeHtml(part.url)}"${rel} style="color: #22d3ee;">${escapeHtml(part.text)}</a>${part.isAffiliate ? ` ${AFFILIATE_LABEL}` : ''}`;
+  }).join('');
 }
 
 function cleanDescriptionForMeta(desc) {
@@ -278,7 +288,7 @@ function prerender() {
 
             <div style="margin: 2rem 0; color: #d4d4d8; font-size: 1rem; line-height: 1.7; white-space: pre-line;">
               <h3 style="font-size: 1.125rem; font-weight: 700; color: #fff; margin-bottom: 0.5rem;">Descripción del tutorial</h3>
-              <p>${escapeHtml(video.description || '')}</p>
+              <p>${descriptionHtml(video.description)}</p>
             </div>
 
             ${prevNextHtml}
