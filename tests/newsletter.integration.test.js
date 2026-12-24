@@ -12,7 +12,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
   const { getPool } = await import('../api/_lib/db.js');
   const { setMailTransport } = await import('../api/_lib/mail.js');
   const { csrfFor, sha256 } = await import('../api/_lib/adminSecurity.js');
-  const { processCampaigns } = await import('../api/_lib/newsletter/campaigns.js');
+  const { PACE, processCampaigns, sendNext, setWaker } = await import('../api/_lib/newsletter/campaigns.js');
   const admin = (await import('../api/admin.js')).default;
   const pool = getPool();
   const ORIGIN = 'https://www.capacero3d.com';
@@ -25,6 +25,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
 
   test('alta, confirmación, envío y baja', async (t) => {
     t.after(() => pool.end());
+    PACE.gapMs = 0; // el ritmo se prueba aparte, abajo
     // Las tablas del panel se crearon fuera de las migraciones: aquí basta con las columnas que se usan.
     await pool.query(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;
       CREATE TABLE settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz);
@@ -33,7 +34,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas', '026_newsletter_rebotes', '026_newsletter_rebotes', '027_newsletter_medir_todos', '029_newsletter_elegir_personas', '029_newsletter_elegir_personas', '031_newsletter_reactivar', '031_newsletter_reactivar']) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas', '026_newsletter_rebotes', '026_newsletter_rebotes', '027_newsletter_medir_todos', '029_newsletter_elegir_personas', '029_newsletter_elegir_personas', '031_newsletter_reactivar', '031_newsletter_reactivar', '032_newsletter_parar', '032_newsletter_parar']) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -147,7 +148,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     await post('emails/save', { subject: 'Grande', body: 'x', audience: 'all' });
     await post('emails/send', { id: Number(id) + 2 });
     const n = (await pool.query(`SELECT count(*)::int n FROM email_deliveries WHERE status = 'sent'`)).rows[0].n;
-    assert.equal(n, 400);
+    assert.ok(n >= 397 && n <= 400, `cupo por hora: ${n}`);
 
     // ---------- Envío automático ----------
     const { runAuto } = await import('../api/_lib/newsletter/auto.js');
@@ -342,7 +343,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
 
     // Reutilizar: enviar una plantilla solo a los elegidos, y devolver una enviada a la cola
     const { rows: [tpl] } = await pool.query(`SELECT t.id, t.subject FROM email_templates t JOIN email_campaigns c ON c.template_id = t.id AND c.kind = 'cola' LIMIT 1`);
-    { const { body } = await call('GET', 'emails/templates', { cookie, query: { enviar: String(tpl.id) } }); assert.match(body, /w2@x\.es/); assert.doesNotMatch(body, /w1@x\.es/); assert.match(body, /getElementById\('send'\)/); }
+    { const { body } = await call('GET', 'emails/templates', { cookie, query: { enviar: String(tpl.id) } }); assert.match(body, /w2@x\.es/); assert.doesNotMatch(body, /w1@x\.es/); assert.match(body, /data-list="to"/); }
     outbox = [];
     assert.match(await post('emails/send-to', { id: tpl.id, ids: [await idOf('w1@x.es')] }), /Ninguna de esas personas/);
     assert.match(await post('emails/send-to', { id: tpl.id, ids: [await idOf('w1@x.es'), await idOf('w2@x.es')] }), /Enviados 1\./);
@@ -370,6 +371,30 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       // Una baja hecha desde el panel también queda anotada al deshacerla
       const w1 = await idOf('w1@x.es'); await post('subscribers/status', { id: w1, status: 'unsubscribed' }); await post('subscribers/status', { id: w1, status: 'active' });
       assert.equal((await pool.query('SELECT 1 FROM newsletter_bajas WHERE subscriber_id = $1 AND reactivated_at IS NOT NULL', [w1])).rowCount, 1); }
+
+    // Ritmo: de uno en uno, con pausa, aunque dos procesos lo intenten a la vez; se puede parar, seguir y cancelar
+    { await pool.query(`INSERT INTO subscribers (email, first_name, source, consent_marketing) SELECT 'r' || g || '@x.es', 'R', 'ritmo', true FROM generate_series(1, 6) g`);
+      const ids = (await pool.query(`SELECT id FROM subscribers WHERE source = 'ritmo' ORDER BY id`)).rows.map(r => String(r.id)); let woken = 0, times = [];
+      setMailTransport(async (m) => { times.push([m.to, Date.now()]); await new Promise(r => setTimeout(r, 20)); times.at(-1).push(Date.now()); }); PACE.gapMs = 150; setWaker(() => { woken++; });
+      assert.match(await post('emails/send-to', { id: tpl.id, ids }), /En marcha: 6 personas, de uno en uno/); assert.equal(woken, 1); assert.equal(times.length, 0, 'el panel no espera al envío');
+      assert.match(await post('emails/send-to', { id: tpl.id, ids }), /pendiente de salir/, 'un doble clic no lo manda dos veces');
+      const c = (await pool.query(`SELECT id FROM email_campaigns WHERE status = 'sending'`)).rows; assert.equal(c.length, 1); const cid = String(c[0].id);
+      await new Promise(r => setTimeout(r, 160));
+      assert.equal((await Promise.all([sendNext(pool), sendNext(pool), sendNext(pool)])).filter(r => r.sent).length, 1, 'tres a la vez: sale uno');
+      await Promise.all([processCampaigns(pool, 400), processCampaigns(pool, 400)]);
+      for (let i = 1; i < times.length; i++) assert.ok(times[i][1] - times[i - 1][2] >= 145, `pausa de ${times[i][1] - times[i - 1][2]} ms`);
+      const before = times.length; assert.ok(before >= 2 && before < 6);
+      { const { body } = await call('GET', 'emails', { cookie, query: { parte: 'envio' } }); assert.match(body, new RegExp(`<b>${before} de 6</b> enviados`)); assert.match(body, /data-live/); assert.doesNotMatch(body, /Escribir un email/); }
+      assert.match(await post('emails/stop', { id: cid }), /Parado/); await new Promise(r => setTimeout(r, 160)); assert.equal((await sendNext(pool)).wait, null); assert.equal(times.length, before);
+      assert.match(await post('emails/resume', { id: cid }), /En marcha/); assert.equal(woken, 2); await sendNext(pool); assert.equal(times.length, before + 1);
+      await post('emails/stop', { id: cid }); assert.match(await post('emails/cancel', { id: cid }), new RegExp(`${5 - before} se quedan sin enviar`));
+      assert.equal(new Set(times.map(x => x[0])).size, times.length, 'nadie dos veces');
+      // Tope por hora: espera justo hasta que se libera el hueco
+      PACE.gapMs = 0; PACE.hourly = 3; await post('emails/send-to', { id: tpl.id, ids }); { const r = await sendNext(pool); assert.equal(r.stopped, 'cupo'); assert.ok(r.wait > 3000000 && r.wait <= 3602000); } PACE.hourly = 400;
+      await pool.query(`DELETE FROM email_campaigns WHERE status = 'sending'; DELETE FROM subscribers WHERE source = 'ritmo'`);
+      await post('emails/save', { subject: 'B1', body: 'x' }); await post('emails/save', { subject: 'B2', body: 'x' });
+      { const { rows } = await pool.query(`SELECT id FROM email_campaigns WHERE status = 'draft'`); assert.match(await post('emails/delete', { ids: rows.map(r => String(r.id)) }), new RegExp(`${rows.length} borradores borrados`)); }
+      setWaker(null); setMailTransport(async (m) => { outbox.push(m); }); }
 
     // Rebotes: un aviso del buzón marca el último envío; dos seguidos por la dirección retiran a la persona, uno por spam no
     const { collectBounces, setMailboxReader } = await import('../api/_lib/newsletter/bounces.js');

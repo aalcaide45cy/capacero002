@@ -5,7 +5,7 @@ import { timingSafeCompare } from './_lib/auth.js';
 import { runSync } from './_lib/sync.js';
 import { releaseDueVideos } from './_lib/delay.js';
 import { processDueNotifications } from './_lib/push.js';
-import { processCampaigns } from './_lib/newsletter/campaigns.js';
+import { dispatch } from './_lib/newsletter/campaigns.js';
 import { runAuto } from './_lib/newsletter/auto.js';
 import { collectBounces } from './_lib/newsletter/bounces.js';
 import { getConfig } from './_lib/newsletter/config.js';
@@ -30,7 +30,7 @@ export default async function handler(req, res) {
       // Antes de enviar se recogen los rebotes: a una dirección que no existe no se le insiste.
       const bounces = await collectBounces(pool).catch(err => { console.error('newsletter bounces error:', err); return null; });
       const auto = await runAuto(pool).catch(err => { console.error('newsletter auto error:', err); return null; });
-      const sent = await processCampaigns(pool, Math.max(5000, 45000 - (Date.now() - started))).catch(err => { console.error('newsletter error:', err); return null; });
+      const sent = await dispatch(pool, Math.max(5000, 45000 - (Date.now() - started))).catch(err => { console.error('newsletter error:', err); return null; });
       return { bounces, auto, sent };
     };
     const newsletterOn = await getConfig(pool).then(c => c.on).catch(() => false);
