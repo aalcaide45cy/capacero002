@@ -9,6 +9,7 @@ import { getVideoPlaybackTime } from '../../utils/courseProgress';
 import { extractCourseKey, getNextVideo, getYouTubeWatchUrl } from '../../utils/recommendVideo';
 import { useLessonPlayer } from './useLessonPlayer';
 import { NextVideoCard, RejectedCookiesNotice, ResumeNotice, VideoChannelButtons } from './V4VideoActions';
+import VideoDescription from './VideoDescription';
 import V4CircuitBackground from './V4CircuitBackground';
 import V4Footer from './V4Footer';
 import NewsletterPopup from './NewsletterPopup';
@@ -154,6 +155,13 @@ export default function V4VideoPage() {
   }, [video?.youtubeId, video?.id]);
 
   const { containerRef, hasStarted, hasEnded, liveSeconds, seekTo } = useLessonPlayer(video, initialStartSecond);
+
+  // Capítulo de la descripción: el reproductor va a ese punto y se queda a la vista
+  const handleSelectChapter = (seconds) => {
+    setIsResumeNoticeClosed(true);
+    seekTo(seconds);
+    containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 
   // --- RENDER 404 (SLUG NO ENCONTRADO) ---
   if (!video) {
@@ -338,8 +346,8 @@ export default function V4VideoPage() {
               <BookOpen className="w-4 h-4 text-cyan-400" />
               <span>Resumen y Notas del Tutorial</span>
             </h2>
-            <div className="text-xs sm:text-sm text-zinc-300 whitespace-pre-line leading-relaxed">
-              {video.description}
+            <div className="text-xs sm:text-sm text-zinc-300 whitespace-pre-line break-words leading-relaxed">
+              <VideoDescription description={video.description} onSelectChapter={handleSelectChapter} />
             </div>
           </section>
         )}
