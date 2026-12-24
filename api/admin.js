@@ -19,6 +19,7 @@ import { googleConfigured } from './_lib/access/google.js';
 import { checkTool, loadAccessContext } from './_lib/access/core.js';
 import { mailConfigured } from './_lib/mail.js';
 import { TEMPLATES_JS, makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
+import { ADMIN_TRACKING } from './_lib/newsletter/core.js';
 
 const COOKIE = '__Host-cc_admin';
 const SESSION_HOURS = 12;
@@ -693,8 +694,8 @@ const POST_ACTIONS = {
     if (!/^[a-z0-9][a-z0-9._%+'-]*@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return ['/admin/subscribers', 'e', 'Email no válido.'];
     const consent = ctx.body.consent === 'on';
     const r = await pool.query(
-      `INSERT INTO subscribers (email, first_name, source, consent_marketing, consent_at, consent_note) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (lower(email)) DO NOTHING`,
-      [email, String(ctx.body.first_name || '').slice(0, 80) || null, String(ctx.body.source || 'manual').slice(0, 60), consent, consent ? new Date() : null, consent ? 'Marcado manualmente en el panel' : null]);
+      `INSERT INTO subscribers (email, first_name, source, consent_marketing, consent_at, consent_note, tracking_ok, tracking_note) VALUES ($1,$2,$3,$4,$5,$6,true,$7) ON CONFLICT (lower(email)) DO NOTHING`,
+      [email, String(ctx.body.first_name || '').slice(0, 80) || null, String(ctx.body.source || 'manual').slice(0, 60), consent, consent ? new Date() : null, consent ? 'Marcado manualmente en el panel' : null, ADMIN_TRACKING]);
     await audit(pool, ctx.session, 'subscriber_added', { added: r.rowCount }, ctx.ip);
     return ['/admin/subscribers', r.rowCount ? 'm' : 'e', r.rowCount ? 'Suscriptor añadido.' : 'Ese email ya existe.'];
   },

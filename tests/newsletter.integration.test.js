@@ -33,7 +33,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas', '026_newsletter_rebotes', '026_newsletter_rebotes']) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas', '026_newsletter_rebotes', '026_newsletter_rebotes', '027_newsletter_medir_todos']) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -151,7 +151,14 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.equal((await go('2027-01-10', 17)).skipped, 'hora');
     assert.equal((await runAuto(pool, new Date('2027-01-10T17:29:00Z'))).skipped, 'hora');
     assert.equal((await go('2027-01-10', 23)).skipped, 'hora');
-    await pool.query(`UPDATE subscribers SET tracking_ok = true WHERE email = 'leo@x.es'`);
+    // Los importados se miden, y consta que fue decisión del administrador: sin fecha de aceptación
+    { const { rows } = await pool.query(`SELECT tracking_ok, tracking_at, tracking_note FROM subscribers WHERE email IN ('leo@x.es','marta@x.es')`); assert.equal(rows.length, 2); for (const r of rows) { assert.equal(r.tracking_ok, true); assert.equal(r.tracking_at, null); assert.match(r.tracking_note, /sin aceptación/); } }
+    // Quien lo retiró sigue sin medirse aunque se le vuelva a importar o se repita la migración
+    await pool.query(`UPDATE subscribers SET tracking_ok = false, tracking_at = now(), tracking_note = 'Retirado desde el enlace de un email' WHERE email = 'marta@x.es'`);
+    await post('emails/import', { ok: 'on', curso: 'on', note: 'prueba', rows: 'Nombre\tEmail\nmarta\tmarta@x.es' });
+    await apply('027_newsletter_medir_todos');
+    { const { rows: [r] } = await pool.query(`SELECT tracking_ok, tracking_note FROM subscribers WHERE email = 'marta@x.es'`); assert.equal(r.tracking_ok, false); assert.match(r.tracking_note, /^Retirado/); }
+    assert.equal((await pool.query(`SELECT tracking_ok FROM subscribers WHERE email = 'baja@x.es'`)).rows[0].tracking_ok, false);
     let r = await go('2027-01-10', 18);
     assert.deepEqual(r.to, ['leo@x.es', 'marta@x.es']); assert.match(r.subject, /curso de Bambu/);
     assert.match(outbox.find(m => m.to === 'marta@x.es').html, /Hola, Marta:/);
