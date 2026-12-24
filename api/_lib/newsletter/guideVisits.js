@@ -1,4 +1,4 @@
-// api/_lib/newsletter/guideVisits.js - Quién pulsa el enlace de la guía (/guia?v=ID_DEL_VIDEO) y hasta dónde llega. Sin IP. La visita solo se une a una persona si se apunta, y mientras siga suscrita (lo dice la política de privacidad).
+// api/_lib/newsletter/guideVisits.js - Quién pulsa el enlace de la guía (/guia?v=ID_DEL_VIDEO) y hasta dónde llega. Sin IP. La visita solo se une a una persona si se apunta, y mientras siga suscrita (apartado 5 de la política de privacidad).
 import { GUIDE_LINK_SOURCE, GUIDE_SOURCE } from '../../../src/utils/newsletterCopy.js';
 import { JOIN_URL } from '../access/core.js';
 import { isBot } from '../messages/join.js';
