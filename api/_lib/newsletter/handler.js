@@ -7,7 +7,7 @@ import { GUIDE_FILE, guideKeyOk, guideLink, INTERESTS, MAIL_BASE, cleanEmail, co
 import { addCounts, placeOf } from './signupStats.js';
 import { wake } from './campaigns.js';
 import { enqueue } from './guide.js';
-import { confirmVisit, laterVisit, LINK, markVisit, visitId } from './guideVisits.js';
+import { confirmVisit, laterVisit, markVisit, visitId } from './guideVisits.js';
 import { badEmail } from '../emailDomain.js';
 import { CONSENT_COPY, GUIDE_LINK_SOURCE, GUIDE_SOURCE, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
 import { JOIN_URL } from '../access/core.js';
@@ -57,7 +57,7 @@ async function subscribe(pool, req, res) {
   const token = randomToken(32);
   const { rows } = await pool.query(
     `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted, visit) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true, LINK.on ? visitId(b.visit?.id) : null]);
+    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true, visitId(b.visit?.id)]);
   try {
     await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso'), guide: [GUIDE_SOURCE, GUIDE_LINK_SOURCE].includes(b.source) }) });
   } catch (err) {
