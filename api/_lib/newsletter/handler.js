@@ -82,17 +82,19 @@ async function confirm(pool, req, res) {
   if (req.method !== 'POST') return html(res, 'Confirmando tu suscripción…', `<p>Vas a recibir las novedades de Capa Cero 3D en <b>${esc(r.email)}</b>.</p><p>Si esta página no cambia sola, pulsa el botón.</p>${tokenForm('confirmar', token, 'Confirmar')}`, 200, AUTO_SUBMIT);
   const { rows: [s] } = await pool.query(
     `WITH req AS (UPDATE newsletter_requests SET confirmed_at = now() WHERE id = $1 AND confirmed_at IS NULL RETURNING *)
-     INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, guide_at, tracking_ok, tracking_note, tracking_at)
-     SELECT email, first_name, interests, source, 'active', true, $2, now(), now(), tracking, CASE WHEN tracking THEN $3 END, CASE WHEN tracking THEN now() END FROM req
+     INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, guide_at, tracking_ok, tracking_note, tracking_at, visit)
+     SELECT email, first_name, interests, source, 'active', true, $2, now(), now(), tracking, CASE WHEN tracking THEN $3 END, CASE WHEN tracking THEN now() END, visit FROM req
      ON CONFLICT (lower(email)) DO UPDATE SET status = 'active', receives = true, consent_marketing = true, consent_note = EXCLUDED.consent_note, consent_at = now(), unsubscribed_at = NULL, guide_at = coalesce(subscribers.guide_at, now()),
        tracking_ok = EXCLUDED.tracking_ok, tracking_note = EXCLUDED.tracking_note, tracking_at = EXCLUDED.tracking_at,
+       visit = coalesce(EXCLUDED.visit, subscribers.visit),
        first_name = coalesce(subscribers.first_name, EXCLUDED.first_name),
        interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests))
      RETURNING id`,
     [r.id, `Formulario web con confirmación por email: «${CONSENT_COPY}»`, `Formulario web: «${CONSENT_COPY}»`]);
   const place = placeOf(r.source), hook = r.hook || '';
   await addCounts(pool, ['total', ...(r.counted ? ['confirm'] : [])].map(step => ({ place, step, hook }))).catch(err => console.error('newsletter stats error:', err.message));
-  if (r.visit) await confirmVisit(pool, r.visit).catch(err => console.error('guide visit error:', err.message));
+  // Desde aquí la visita va con el suscriptor y se borra con su baja: que no quede copia en sus peticiones.
+  if (r.visit) await Promise.all([confirmVisit(pool, r.visit), pool.query('UPDATE newsletter_requests SET visit = NULL WHERE lower(email) = lower($1)', [r.email])]).catch(err => console.error('guide visit error:', err.message));
   // Si algo falla aquí, el alta ya está hecha: la tarea programada retoma lo que quede en cola.
   const guide = s && await enqueue(pool, 'guia1', [s.id]).catch(err => { console.error('newsletter guide error:', err); return 0; });
   if (guide) {
@@ -104,7 +106,7 @@ async function confirm(pool, req, res) {
 
 /** La baja se apunta al último email recibido, para saber cuál la provocó. */
 const unsubscribeById = (db, id, reason = null, comment = null) => db.query(
-  `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id),
+  `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, visit = NULL, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id),
    why AS (INSERT INTO newsletter_bajas (subscriber_id, reason, comment) SELECT id, $2, $3 FROM u)
    INSERT INTO email_events (delivery_id, type) SELECT d.id, 'unsub' FROM u JOIN email_deliveries d ON d.subscriber_id = u.id AND d.status = 'sent' ORDER BY d.attempted_at DESC LIMIT 1`, [id, reason, comment]);
 

@@ -1,4 +1,4 @@
-// api/_lib/newsletter/guideVisits.js - Quién pulsa el enlace de la guía (/guia?v=ID_DEL_VIDEO) y hasta dónde llega. Sin IP. La visita solo se une a una persona si se apunta, y durante 30 días (lo dice la política de privacidad).
+// api/_lib/newsletter/guideVisits.js - Quién pulsa el enlace de la guía (/guia?v=ID_DEL_VIDEO) y hasta dónde llega. Sin IP. La visita solo se une a una persona si se apunta, y mientras siga suscrita (lo dice la política de privacidad).
 import { GUIDE_LINK_SOURCE, GUIDE_SOURCE } from '../../../src/utils/newsletterCopy.js';
 import { JOIN_URL } from '../access/core.js';
 import { isBot } from '../messages/join.js';
@@ -52,8 +52,8 @@ export const confirmVisit = (pool, id) => pool.query('UPDATE guide_visits SET co
 /** Lo que hace después desde los emails: abrirlos, descargar la guía o ir a los niveles. Un clic cuenta también como abierto. Solo de quien se puede medir. */
 export const laterVisit = (pool, delivery, { got = false, levels = false } = {}) => pool.query(
   `UPDATE guide_visits g SET opened_at = coalesce(g.opened_at, now()), downloaded_at = coalesce(g.downloaded_at, CASE WHEN $2 THEN now() END), levels_at = coalesce(g.levels_at, CASE WHEN $3 THEN now() END)
-   FROM email_deliveries d JOIN subscribers s ON s.id = d.subscriber_id AND s.tracking_ok JOIN newsletter_requests r ON lower(r.email) = lower(s.email) AND r.confirmed_at IS NOT NULL
-   WHERE d.id = $1 AND g.id = r.visit AND (g.opened_at IS NULL OR ($2 AND g.downloaded_at IS NULL) OR ($3 AND g.levels_at IS NULL))`, [delivery, got, levels]);
+   FROM email_deliveries d JOIN subscribers s ON s.id = d.subscriber_id AND s.tracking_ok
+   WHERE d.id = $1 AND g.id = s.visit AND (g.opened_at IS NULL OR ($2 AND g.downloaded_at IS NULL) OR ($3 AND g.levels_at IS NULL))`, [delivery, got, levels]);
 
 // ---------- Panel ----------
 const LATAM = ['AR', 'BO', 'BR', 'CL', 'CO', 'CR', 'CU', 'DO', 'EC', 'GT', 'HN', 'MX', 'NI', 'PA', 'PE', 'PR', 'PY', 'SV', 'UY', 'VE'];
@@ -69,17 +69,17 @@ const COUNTS = ['count(*)::int n', ...Object.entries({ fill: 'filled_at', sent: 
 const COLS = [['n', 'Pulsan'], ['fill', 'Empiezan a escribir'], ['sent', 'Envían sus datos'], ['confirm', 'Confirman'], ['got', 'Descargan'], ['levels', 'Van a «Hazte miembro»']];
 const WEEK = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 
-/** Quien dejó sus datos al pedir la guía y lo que ha hecho con sus emails. El vídeo y el lugar salen de su visita, que se une a su alta solo 30 días. */
+/** Quien dejó sus datos al pedir la guía y lo que ha hecho con sus emails. El vídeo y el lugar salen de su visita, que se une a su alta mientras siga suscrito. */
 export const guidePeople = async (pool) => (await pool.query(
   `WITH people AS (
-     SELECT s.id, s.email, s.first_name, s.source, s.consent_at at, true confirmed, s.status FROM subscribers s WHERE s.source = ANY($1)
+     SELECT s.id, s.email, s.first_name, s.source, s.consent_at at, true confirmed, s.status, s.visit FROM subscribers s WHERE s.source = ANY($1)
      UNION ALL
-     SELECT DISTINCT ON (lower(r.email)) NULL, r.email, r.first_name, r.source, r.created_at, false, NULL FROM newsletter_requests r
+     SELECT DISTINCT ON (lower(r.email)) NULL, r.email, r.first_name, r.source, r.created_at, false, NULL, r.visit FROM newsletter_requests r
      WHERE r.source = ANY($1) AND r.confirmed_at IS NULL AND NOT EXISTS (SELECT 1 FROM subscribers s WHERE lower(s.email) = lower(r.email))
      ORDER BY 1, 5 DESC)
    SELECT p.*, to_char(p.at AT TIME ZONE 'Europe/Madrid', 'DD/MM/YYYY HH24:MI') d, coalesce(m.sent, 0)::int sent, coalesce(m.opened, 0)::int opened, coalesce(e.clicks, 0)::int clicks, e.got, e.levels, g.country, g.city, g.region, g.video, y.title
    FROM people p
-   LEFT JOIN LATERAL (SELECT v.* FROM newsletter_requests r JOIN guide_visits v ON v.id = r.visit WHERE lower(r.email) = lower(p.email) AND r.created_at > now() - interval '30 days' ORDER BY r.id DESC LIMIT 1) g ON true
+   LEFT JOIN guide_visits g ON g.id = p.visit
    LEFT JOIN videos y ON y.youtube_id = g.video
    LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE d.status = 'sent') sent, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM email_events x WHERE x.delivery_id = d.id AND x.type IN ('open', 'click'))) opened FROM email_deliveries d WHERE d.subscriber_id = p.id) m ON true
    LEFT JOIN LATERAL (SELECT count(*) clicks, bool_or(starts_with(x.url, $2)) got, bool_or(x.url = $3) levels FROM email_deliveries d JOIN email_events x ON x.delivery_id = d.id AND x.type = 'click' WHERE d.subscriber_id = p.id) e ON true
@@ -117,7 +117,7 @@ export function makeGuideVisitsView({ esc, num, rate, tabs, listBar, row }) {
   <div class="grid">${COLS.map(([k, l], i) => `<div class="card"><div class="mut">${l}</div><div class="big">${num(t[k])}${i ? ` · ${rate(t[k], t.n)}` : ''}</div></div>`).join('')}</div>
   <p class="mut">Cuenta cada vez que alguien abre capacero3d.com/guia. Solo se sabe quién es si deja sus datos. Si la misma persona la abre dos veces, son dos. Los porcentajes son sobre las veces que se pulsa. Las horas son de Madrid.</p>
   <p><a style="color:var(--acc)" href="/admin/emails/guide-export">Descargar todas las visitas (CSV)</a></p>
-  <div class="card scroll"><h2>Qué hace cada persona</h2><p class="mut">Quien dejó sus datos para pedir la guía, desde el enlace o desde la ventana de la web, sea cual sea el periodo. El vídeo y el lugar se ven solo los 30 primeros días y si vino del enlace. Pulsa en el email para ver su ficha.</p>
+  <div class="card scroll"><h2>Qué hace cada persona</h2><p class="mut">Quien dejó sus datos para pedir la guía, desde el enlace o desde la ventana de la web, sea cual sea el periodo. El vídeo y el lugar se ven si vino del enlace y sigue suscrito. Pulsa en el email para ver su ficha.</p>
   ${listBar('personas', 'Buscar por email o nombre', [['Origen', 'Enlace y ventana', { enlace: 'Desde el enlace', ventana: 'Desde la ventana' }], ['Qué hizo', 'Todos', { pendiente: 'No ha confirmado', guia: 'Descargó la guía', noguia: 'Confirmó y no la descargó', niveles: 'Fue a «Hazte miembro»', baja: 'Se dio de baja' }]])}
   <table id="personas"><tr><th>Persona</th><th>Se apuntó</th><th>Desde</th><th>Vídeo</th><th>Lugar</th><th>Confirmó</th><th>Emails abiertos</th><th>Clics</th><th>Descargó la guía</th><th>Fue a «Hazte miembro»</th></tr>
   ${people.map(p => { const link = p.source === GUIDE_LINK_SOURCE, out = p.status === 'unsubscribed'; return `<tr${row(link ? 'enlace' : 'ventana', !p.confirmed && 'pendiente', p.got && 'guia', p.confirmed && !p.got && 'noguia', p.levels && 'niveles', out && 'baja')}><td>${p.id ? `<a href="/admin/emails/stats?persona=${p.id}">${esc(p.email)}</a>` : esc(p.email)}${p.first_name ? `<br><span class="mut">${esc(p.first_name)}</span>` : ''}</td><td>${p.d}</td><td>${link ? 'Enlace' : 'Ventana'}</td><td>${p.video ? videoName(p.video, p.title) : '—'}</td><td>${p.country || p.city ? `${flag(p.country)}${esc([p.city, countryName(p.country)].filter(Boolean).join(', '))}` : '—'}</td><td>${p.confirmed ? out ? 'Sí, y se dio de baja' : 'Sí' : 'No'}</td><td>${p.confirmed ? `${num(p.opened)} de ${num(p.sent)}` : '—'}</td><td>${p.confirmed ? num(p.clicks) : '—'}</td><td>${p.got ? 'Sí' : 'No'}</td><td>${p.levels ? 'Sí' : 'No'}</td></tr>`; }).join('') || '<tr><td colspan="10" class="mut">Todavía no hay nadie.</td></tr>'}</table></div>

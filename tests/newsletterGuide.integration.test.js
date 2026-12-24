@@ -15,7 +15,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
   const { runAuto } = await import('../api/_lib/newsletter/auto.js');
   const { runGuide } = await import('../api/_lib/newsletter/guide.js');
   const { saveConfig } = await import('../api/_lib/newsletter/config.js');
-  const { GUIDE_FILE, GUIDE_URL, guideKeyOk } = await import('../api/_lib/newsletter/core.js');
+  const { GUIDE_FILE, GUIDE_URL, guideKeyOk, unsubToken } = await import('../api/_lib/newsletter/core.js');
   const admin = (await import('../api/admin.js')).default;
   const pool = getPool(), ORIGIN = 'https://www.capacero3d.com';
   const call = async (method, p, { body, query = {}, cookie, ip = '1.1.1.1', headers = {} } = {}) => {
@@ -34,7 +34,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
-    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|031|032|033|034|035|036|047|048)_/;
+    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|031|032|033|034|035|036|047|048|049)_/;
     for (const f of fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => wanted.test(f)).sort()) await pool.query(fs.readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'));
     let outbox = [], woken = 0;
     setMailTransport(async (m) => { outbox.push(m); }); setWaker(() => { woken++; });
@@ -135,6 +135,12 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       const csv = (await call('GET', 'emails/guide-export', { cookie })).body; assert.equal(csv.split('\n').length, 3); assert.match(csv, /"México";"Yucatán";"Mérida"/); assert.doesNotMatch(csv, /mex@x\.es/);
       assert.equal((await call('GET', 'emails/guide-export')).body?.includes?.('Mérida') || false, false, 'sin sesión no hay datos');
     }
+
+    // La baja separa a la persona de su visita, que se queda en el recuento
+    const lk = () => one(`SELECT visit, (SELECT count(visit)::int FROM newsletter_requests WHERE email = 'mex@x.es') r, (SELECT count(*)::int FROM guide_visits) n FROM subscribers WHERE email = 'mex@x.es'`);
+    assert.deepEqual(await lk(), { visit: 'a'.repeat(32), r: 0, n: 2 });
+    await call('POST', 'newsletter/baja', { body: { t: unsubToken((await one(`SELECT id FROM subscribers WHERE email = 'mex@x.es'`)).id) } });
+    assert.deepEqual(await lk(), { visit: null, r: 0, n: 2 });
 
     await pool.query(`UPDATE email_templates SET approved = false`);
     // Con la plantilla sin aprobar, el alta sigue funcionando y no promete nada
