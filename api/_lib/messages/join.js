@@ -7,10 +7,10 @@ export const NETWORKS = { ig: 'Instagram', fb: 'Facebook', tiktok: 'TikTok', yt:
 
 // Robots que abren los enlaces para la vista previa del chat. Los navegadores internos de las apps (Instagram, FBAN, BytedanceWebview) sí son personas.
 const BOTS = /bot\b|bot\/|crawl|spider|preview|facebookexternalhit|facebookcatalog|meta-external|whatsapp\/|slack|embedly|headless|lighthouse|curl|wget|python|okhttp|go-http|node-fetch|axios|java\/|scrap|googleother|google-/i;
+export const isBot = (ua) => String(ua || '').length <= 20 || BOTS.test(ua);
 export function isPerson(req) {
-  const ua = String(req.headers['user-agent'] || '');
   const purpose = `${req.headers['sec-purpose'] || ''} ${req.headers.purpose || ''}`;
-  return req.method === 'GET' && ua.length > 20 && !BOTS.test(ua) && !/prefetch|preview/i.test(purpose);
+  return req.method === 'GET' && !isBot(req.headers['user-agent']) && !/prefetch|preview/i.test(purpose);
 }
 
 /** Redirige siempre, aunque la base de datos falle o tarde: contar nunca debe hacer esperar a quien va a unirse. */

@@ -45,6 +45,10 @@ Es el gancho de la ventana (`POPUP_COPY`; sale a los 8 segundos en cada visita y
 
 El PDF está en `public/guia/` (sin indexar) y no va adjunto: el botón apunta a `/newsletter/guia?k=…`, que cuenta la descarga y lleva al PDF. Sin esa clave (`guideLink` y `guideKeyOk` en `core.js`), tanto el enlace como el PDF llevan al formulario de `/guia`; lo comprueba `cloudflare/worker.js`. Quien reenvíe su email sí comparte la guía. El recuento está en `/admin/emails/stats`, «La guía». Son aperturas del enlace, no personas distintas.
 
+### Quién pulsa el enlace
+
+En YouTube se pone `https://www.capacero3d.com/guia?v=ID_DEL_VIDEO`. Cada apertura es una fila de `guide_visits` (migración 048): día, hora, país, región y localidad aproximadas (`request.cf`, que pasa `cloudflare/worker.js`), idioma, dispositivo, sistema, navegador, origen, vídeo y la fecha de cada paso (escribe, envía, confirma, abre un email, descarga, va a «Hazte miembro»). No se borra. Es anónimo y cuenta a todos, acepten o no las cookies: el id nace en la página, no se guarda en el dispositivo, y no hay IP. Para apuntar lo que pasa después del alta, `newsletter_requests.visit` une el alta con la visita durante 30 días; después esa fila se borra y la visita queda suelta. Se ve en `/admin/emails/guide` (`guideVisits.js`) y se descarga en CSV. Los robots conocidos no cuentan.
+
 ## Membresía y vídeos «primero para miembros»
 
 - El vídeo que explica la membresía está en `MEMBERS_VIDEO` (`core.js`). Dos plantillas tratan de él y los demás emails automáticos llevan un recuadro final «Hazte miembro», que se quita en Envíos.

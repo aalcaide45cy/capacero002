@@ -18,7 +18,7 @@ const ASK_SUM = false;
 const MIN_MS = 2000;
 
 /** Alta en la newsletter. La suscripción no cuenta hasta que se confirma desde el email que recibe la persona. */
-export default function NewsletterFields({ source, hook, button = 'Apúntame', goal = 'para terminar', compact = false }) {
+export default function NewsletterFields({ source, hook, button = 'Apúntame', goal = 'para terminar', compact = false, visit }) {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [answer, setAnswer] = useState('');
@@ -46,7 +46,7 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', g
       const res = await fetch('/newsletter/alta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, consent, tracking: consent, website, source, hook, counted: hasConsent(), elapsed: Math.ceil(performance.now() - openedAt.current) }),
+        body: JSON.stringify({ name, email, consent, tracking: consent, website, source, hook, visit, counted: hasConsent(), elapsed: Math.ceil(performance.now() - openedAt.current) }),
         signal: AbortSignal.timeout(25000),
       });
       if (!res.ok) {
