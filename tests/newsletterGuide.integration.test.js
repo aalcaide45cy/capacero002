@@ -15,7 +15,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
   const { runAuto } = await import('../api/_lib/newsletter/auto.js');
   const { runGuide } = await import('../api/_lib/newsletter/guide.js');
   const { saveConfig } = await import('../api/_lib/newsletter/config.js');
-  const { GUIDE_FILE, GUIDE_URL } = await import('../api/_lib/newsletter/core.js');
+  const { GUIDE_FILE, GUIDE_URL, guideKeyOk } = await import('../api/_lib/newsletter/core.js');
   const admin = (await import('../api/admin.js')).default;
   const pool = getPool(), ORIGIN = 'https://www.capacero3d.com';
   const call = async (method, p, { body, query = {}, cookie, ip = '1.1.1.1' } = {}) => {
@@ -59,7 +59,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
     assert.match((await eva.ok()).body, /La guía va de camino/); assert.equal(woken, 1); assert.equal(outbox.length, 0, 'la página no espera al envío');
     await sendNext(pool);
     assert.equal(outbox[0].to, 'eva@x.es', 'la guía se adelanta'); assert.equal(outbox[0].subject, 'Aquí tienes tu guía, Eva'); assert.ok(outbox[0].text.includes(GUIDE_URL)); assert.match(outbox[0].text, /Hazte miembro/);
-    assert.match(outbox[0].html, /<a href="[^"]*newsletter%2Fguia"><img src="[^"]*guia-por-que-ha-fallado\.jpg"/); assert.ok(outbox[0].headers['List-Unsubscribe']);
+    assert.match(outbox[0].html, /<a href="[^"]*newsletter%2Fguia%3Fk%3D[^"]*"><img src="[^"]*guia-por-que-ha-fallado\.jpg"/); assert.ok(outbox[0].headers['List-Unsubscribe']);
     const guideMail = outbox[0];
     assert.match((await eva.ok()).body, /Ya habías/); await linea.ok(); await processCampaigns(pool);
     assert.deepEqual(outbox.map(m => m.to), ['eva@x.es', 'linea@x.es', 'antes@x.es'], 'una guía por persona');
@@ -70,10 +70,16 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
     assert.equal((await one(`SELECT count(*)::int n FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id WHERE c.kind = 'guia1'`)).n, 2);
 
     // Descarga: el clic se apunta a la persona y el total cuenta; desde una prueba, no
-    const link = (html) => { const [, d, u] = /newsletter\/c\?d=([\w.-]+)&amp;u=([^"]*guia)"/.exec(html); return { d, u: decodeURIComponent(u) }; };
+    const link = (html) => { const [, d, u] = /newsletter\/c\?d=([\w.-]+)&amp;u=([^"]*guia%3Fk%3D[^"]*)"/.exec(html); return { d, u: decodeURIComponent(u) }; };
     const total = async () => (await one(`SELECT coalesce(sum(n), 0)::int n FROM newsletter_stats WHERE place = 'guia'`)).n;
     const follow = async (q) => { const hop = await call('GET', 'newsletter/c', { query: q }), u = new URL(hop.headers.location); assert.equal(u.origin + u.pathname, GUIDE_URL); return call('GET', 'newsletter/guia', { query: Object.fromEntries(u.searchParams) }); };
-    { const r = await follow(link(guideMail.html)); assert.equal(r.status, 302); assert.equal(r.headers.location, GUIDE_FILE); assert.ok(fs.existsSync(new URL(`../public${GUIDE_FILE}`, import.meta.url))); assert.equal(await total(), 1); }
+    { const r = await follow(link(guideMail.html)); assert.equal(r.status, 302); { const pdf = new URL(r.headers.location, 'https://x.es'); assert.equal(pdf.pathname, GUIDE_FILE); assert.ok(guideKeyOk(pdf.searchParams.get('k'))); } assert.ok(fs.existsSync(new URL(`../public${GUIDE_FILE}`, import.meta.url))); assert.equal(await total(), 1); }
+
+    // Sin la clave del email no hay PDF: al formulario, y sin contar
+    for (const query of [{}, { k: 'x' }]) assert.equal((await call('GET', 'newsletter/guia', { query })).headers.location, '/guia');
+    assert.equal(await total(), 1);
+    // Un email que seguro está mal escrito no recibe nada
+    { const r = await call('POST', 'newsletter/alta', { ip: 'mal', body: { name: 'Eva', email: 'eva@gmial.con', consent: true, elapsed: 5000 } }); assert.equal(r.status, 400); assert.match(JSON.stringify(r.body), /email/); }
 
     // Panel: textos, prueba, etiquetas y recuento
     const token = crypto.randomBytes(32).toString('base64url'), u = await one(`INSERT INTO admin_users (email, password_hash, totp_secret_enc) VALUES ('admin@x.es','x','x') RETURNING id`);

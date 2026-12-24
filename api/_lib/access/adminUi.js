@@ -1,4 +1,5 @@
 // api/_lib/access/adminUi.js - Páginas y acciones del panel /admin para miembros, invitados y herramientas.
+import { checkEmail } from '../../../src/utils/emailCheck.js';
 import { syncMembers, importMembersCsv } from './members.js';
 import { revokeLostAccess } from './core.js';
 import { googleConfigured } from './google.js';
@@ -126,7 +127,7 @@ export function makeAccessAdmin(h) {
     },
     async 'guests/add'(pool, ctx) {
       const email = String(ctx.body.email || '').trim().toLowerCase().slice(0, 200);
-      if (!/^[a-z0-9][a-z0-9._%+'-]*@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return ['/admin/members', 'e', 'Email no válido.'];
+      if (!/^[a-z0-9][a-z0-9._%+'-]*@[a-z0-9.-]+\.[a-z]{2,}$/.test(email) || checkEmail(email)?.sure) return ['/admin/members', 'e', 'Email no válido o mal escrito.'];
       const { rows: valid } = await pool.query('SELECT slug FROM access_tools WHERE access = \'members\'');
       const ok = new Set(valid.map(r => r.slug));
       const picked = [].concat(ctx.body.tool || []).map(String).filter(s => ok.has(s));

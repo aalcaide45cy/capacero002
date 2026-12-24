@@ -12,8 +12,8 @@
     "html_handling": "drop-trailing-slash",
     // Lo que no existe como fichero lo decide cloudflare/worker.js.
     "not_found_handling": "none",
-    // Rutas con redirecciones propias: tienen que mandar sobre el fichero que exista con ese nombre.
-    "run_worker_first": ["/video/*", "/politica-privacidad/"]
+    // Rutas con redirecciones propias o que hay que comprobar antes (el PDF de la guía): tienen que mandar sobre el fichero que exista con ese nombre.
+    "run_worker_first": ["/video/*", "/politica-privacidad/", "/guia/por-que-ha-fallado.pdf"]
   },
   "durable_objects": { "bindings": [{ "name": "API", "class_name": "ApiServer" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ApiServer"] }],

@@ -1,4 +1,5 @@
 // api/_lib/newsletter/core.js - Piezas puras de la newsletter: validación, enlaces de baja y plantilla de los emails.
+import { checkEmail } from '../../../src/utils/emailCheck.js';
 import { JOIN_URL } from '../access/core.js';
 import { hmac, safeEqual } from '../adminSecurity.js';
 
@@ -9,6 +10,10 @@ export const INTERESTS = ['curso'];
 /** Descarga de la guía: cuenta y lleva al PDF. El archivo puede cambiar sin tocar los emails ya enviados. */
 export const GUIDE_URL = `${MAIL_BASE}/newsletter/guia`;
 export const GUIDE_FILE = '/guia/por-que-ha-fallado.pdf';
+/** La clave de la descarga solo viaja en los emails. Sin ella, el enlace y el PDF llevan al formulario de /guia. */
+const guideKey = () => hmac('guia', 'newsletter-guia');
+export const guideKeyOk = (key) => safeEqual(String(key || ''), guideKey());
+export const guideLink = () => `${GUIDE_URL}?k=${guideKey()}`;
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const EMAIL = /^[^\s@<>"(),;:\\[\]]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
@@ -17,7 +22,7 @@ export function cleanEmail(value) {
   return email.length <= 200 && EMAIL.test(email) ? email : null;
 }
 /** «gmail.con» tiene forma de email pero no existe: enviarle solo da rebotes. */
-export const looksMistyped = (email) => /\.(con|cmo|comm|cim)$/.test(email) || /@(gmial|gmai|gamil|hotmal|hotmai)\./.test(email);
+export const looksMistyped = (email) => Boolean(checkEmail(email)?.sure);
 export const oneLine = (s, max) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
 
 // ---------- Enlace de baja (firmado, sin caducidad) ----------
@@ -67,7 +72,7 @@ export function fillName(text, name) {
 // ---------- Texto del editor: párrafos, ## títulos, listas con -, **negrita** y [enlaces](https://...) ----------
 const LINK = /\[([^\]\n]+)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)/g;
 const BUTTON = /^\[\[([^\]\n]+)\]\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/;
-const absolute = (url) => url.startsWith('/') ? MAIL_BASE + url : url;
+const absolute = (url) => { const u = url.startsWith('/') ? MAIL_BASE + url : url; return u === GUIDE_URL ? guideLink() : u; };
 function inline(text) {
   let out = '', last = 0;
   const plain = (s) => esc(s).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -141,7 +146,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const after = rest.join('\n\n');
   let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention ? `<div style="margin:28px 0 0;padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(JOIN_URL)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '');
   const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? MAIL_BASE + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : guide ? 'Guía «¿Por qué ha fallado?»' : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
-  let hero = picture && !greeting ? `<a href="${esc(guide ? GUIDE_URL : membersUrl)}">${picture}</a>` : picture;
+  let hero = picture && !greeting ? `<a href="${esc(guide ? guideLink() : membersUrl)}">${picture}</a>` : picture;
   if (delivery) {
     const unesc = (u) => u.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     const tracked = (html) => html.replace(/href="(https:[^"]+)"/g, (_, u) => `href="${esc(clickUrl(delivery, unesc(u)))}"`);

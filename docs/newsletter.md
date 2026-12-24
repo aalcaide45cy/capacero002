@@ -30,16 +30,20 @@
 - **Colaboraciones**: el formulario manda copia a `colaboraciones@`; si el SMTP falla se usa `COLLAB_LEGACY_WEBHOOK`.
 - **Pruebas**: `npm test` y `TEST_DATABASE_URL=<postgres de PRUEBA> npm run test:integration` (borra esa base).
 
+## Emails mal escritos
+
+`src/utils/emailCheck.js` detecta errores como «.con» o «gmial.com» en todos los formularios de la web (`useEmailHint` en `EmailHint.jsx`), en el servidor y en el panel. Lo que seguro está mal no se envía y se ofrece la corrección; lo dudoso («gmail.co») solo avisa. El servidor comprueba además que el dominio exista (`api/_lib/emailDomain.js`, DNS público de Cloudflare; solo se consulta el dominio). Si esa consulta falla, el email se acepta.
+
 ## Guía gratis («¿Por qué ha fallado?»)
 
-Es el gancho de la ventana (`POPUP_COPY`) y de la página `/guia` (`GuidePage.jsx`), el enlace corto para YouTube: https://www.capacero3d.com/guia. La línea del buscador no la ofrece, pero quien se apunta ahí también la recibe. Código en `api/_lib/newsletter/guide.js`, migración 047.
+Es el gancho de la ventana (`POPUP_COPY`; sale a los 8 segundos en cada visita y cada vez que se actualiza, decidido por Alfonso, hasta que la persona se apunta) y de la página `/guia` (`GuidePage.jsx`), el enlace corto para YouTube: https://www.capacero3d.com/guia. La línea del buscador no la ofrece, pero quien se apunta ahí también la recibe. Código en `api/_lib/newsletter/guide.js`, migración 047.
 
 1. Quien se apunta desde la ventana o desde `/guia` recibe la confirmación en su versión con guía. Al confirmar se le envía `guia1` enseguida, por delante de otros envíos, y se apunta `subscribers.guide_at`.
 2. Dos días después, a la hora de los envíos, recibe `guia2`, que invita a hacerse miembro. Solo con el envío automático encendido. No se retrasa por las pausas del calendario; si pasan más de 7 días, ya no sale.
 3. Mientras dura esa bienvenida (`WELCOME_DAYS`) no recibe los emails automáticos, para no juntar dos.
 4. Quien ya estaba en la lista la recibe con la plantilla 518 (`audience = 'sin_guia'`), fijada el 8-1-2027 en el calendario.
 
-El PDF está en `public/guia/` (sin indexar) y no va adjunto: el botón apunta a `/newsletter/guia`, que cuenta la descarga y lleva al PDF. El recuento está en `/admin/emails/stats`, «La guía». Son aperturas del enlace, no personas distintas.
+El PDF está en `public/guia/` (sin indexar) y no va adjunto: el botón apunta a `/newsletter/guia?k=…`, que cuenta la descarga y lleva al PDF. Sin esa clave (`guideLink` y `guideKeyOk` en `core.js`), tanto el enlace como el PDF llevan al formulario de `/guia`; lo comprueba `cloudflare/worker.js`. Quien reenvíe su email sí comparte la guía. El recuento está en `/admin/emails/stats`, «La guía». Son aperturas del enlace, no personas distintas.
 
 ## Membresía y vídeos «primero para miembros»
 

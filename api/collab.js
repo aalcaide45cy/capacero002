@@ -4,6 +4,7 @@ import { getPool } from './_lib/db.js';
 import { notifyAdmins } from './_lib/push.js';
 import { mailConfigured, sendMail } from './_lib/mail.js';
 import { esc, oneLine } from './_lib/newsletter/core.js';
+import { badEmail } from './_lib/emailDomain.js';
 import { ORIGINS } from './_lib/origins.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -29,6 +30,7 @@ export default async function handler(req, res) {
     const ipHash = crypto.createHash('sha256').update(ipOf(req)).digest('hex');
     const { rows: recent } = await pool.query(`SELECT count(*)::int n FROM collaborations WHERE ip_hash = $1 AND created_at > now() - interval '1 hour'`, [ipHash]);
     if (recent[0].n >= 5) return res.status(429).json({ ok: false, error: 'limite' });
+    if (await badEmail(email)) return res.status(400).json({ ok: false, error: 'email' });
 
     // Un reintento del mismo mensaje (cola de pendientes del navegador) no se guarda dos veces.
     const dup = await pool.query(`SELECT 1 FROM collaborations WHERE lower(email) = lower($1) AND message = $2 AND created_at > now() - interval '1 day' LIMIT 1`, [email, message]);

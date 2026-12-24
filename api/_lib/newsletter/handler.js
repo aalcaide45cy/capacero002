@@ -3,10 +3,11 @@
 import crypto from 'node:crypto';
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
-import { GUIDE_FILE, GUIDE_URL, INTERESTS, MAIL_BASE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, UNSUB_REASONS, readTrack, readUnsubToken } from './core.js';
+import { GUIDE_FILE, guideKeyOk, guideLink, INTERESTS, MAIL_BASE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, UNSUB_REASONS, readTrack, readUnsubToken } from './core.js';
 import { addCounts, placeOf } from './signupStats.js';
 import { wake } from './campaigns.js';
 import { enqueue } from './guide.js';
+import { badEmail } from '../emailDomain.js';
 import { CONSENT_COPY, GUIDE_LINK_SOURCE, GUIDE_SOURCE, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
 import { ORIGINS } from '../origins.js';
 
@@ -71,6 +72,8 @@ async function subscribe(pool, req, res) {
   if (recent[0].by_ip >= 5 || recent[0].by_all >= 100) return res.status(429).json({ ok: false, error: 'limite' });
   // Tope por dirección para que nadie use el formulario para llenar el buzón de otro. La respuesta no lo revela.
   if (recent[0].by_email >= 3) return res.status(200).json({ ok: true });
+
+  if (await badEmail(email)) return res.status(400).json({ ok: false, error: 'email' });
 
   const interests = INTERESTS.filter(i => Array.isArray(b.interests) && b.interests.includes(i));
   const token = randomToken(32);
@@ -179,13 +182,14 @@ async function clicked(pool, req, res) {
   // Si la base de datos falla, la persona llega igual a su enlace.
   if (req.method === 'GET') await addEvent(pool, id, 'click', url.slice(0, 500)).catch(err => console.error('newsletter click error:', err.message));
   // La descarga desde un email de prueba se avisa, para que no cuente.
-  return res.status(302).setHeader('Location', id === TEST_ID && url === GUIDE_URL ? `${url}?prueba=1` : url).end();
+  return res.status(302).setHeader('Location', id === TEST_ID && url === guideLink() ? `${url}&prueba=1` : url).end();
 }
 
 /** Descarga de la guía. El total cuenta todas; qué persona la descarga se sabe por el clic de su email. */
 async function guide(pool, req, res) {
+  if (!guideKeyOk(req.query.k)) return res.status(302).setHeader('Location', '/guia').end();
   if (req.method === 'GET' && !req.query.prueba) await addCounts(pool, [{ place: 'guia', step: 'download', hook: '' }]).catch(err => console.error('newsletter guide error:', err.message));
-  return res.status(302).setHeader('Location', GUIDE_FILE).end();
+  return res.status(302).setHeader('Location', `${GUIDE_FILE}?k=${req.query.k}`).end();
 }
 
 export async function newsletterHandler(req, res, route, { pool }) {

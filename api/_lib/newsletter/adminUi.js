@@ -1,6 +1,6 @@
 // api/_lib/newsletter/adminUi.js - /admin/emails: envíos y automatización, plantillas y estadísticas de la newsletter.
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
-import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, GUIDE_URL, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
+import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, guideLink, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
 import { makeCalendarAdmin, upcoming } from './calendarUi.js';
 import { fillYear, nextYearly } from './schedule.js';
 import { madrid } from './auto.js';
@@ -276,7 +276,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       pool.query(`SELECT x.status, x.bounce, count(*)::int n FROM (${DELIVERIES}) x WHERE x.status = 'failed' GROUP BY 1, 2 ORDER BY n DESC`),
       signupCounts(pool, days),
       bounceState(pool),
-      guideStats(pool, GUIDE_URL)
+      guideStats(pool, guideLink())
     ]);
     return `<h1>Estadísticas de emails</h1>${tabs(`${BACK}/stats`)}${flashBox(ctx.query)}
   <div class="grid">${[['Enviados', num(t.sent)], ['Medidos', num(t.measured)], ['Abiertos', `${num(t.opened)} · ${pct(t.opened, t.measured)}`], ['Con clic', `${num(t.clicked)} · ${pct(t.clicked, t.measured)}`], ['Bajas', num(t.unsub)], ['No llegaron', num(t.failed)], ['Por spam', num(t.spam)]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${v}</div></div>`).join('')}</div>${NOTE}

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import NewsletterFields from './NewsletterFields';
 import { GUIDE_SOURCE as SOURCE, POPUP_COPY } from '../../utils/newsletterCopy';
-import { popupAllowed, popupDue, restPopup } from '../../utils/newsletterPopup';
+import { POPUP_AFTER, popupAllowed } from '../../utils/newsletterPopup';
 import { getConsent } from '../../utils/cookieConsent';
 import { trackEvent } from '../../utils/analytics';
 import { countSignup } from '../../utils/signupStats';
@@ -11,8 +11,8 @@ const inView = (el) => {
   const r = el.getBoundingClientRect();
   return r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
 };
-// Las normas de YouTube no dejan tapar el reproductor, y con la línea del buscador a la vista la ventana sobra.
-const covered = () => [...document.querySelectorAll('iframe[src*="youtube"], #newsletter')].some(inView);
+// Las normas de YouTube no dejan tapar el reproductor, y a quien ya está escribiendo en la línea del buscador no se le interrumpe.
+const covered = () => [...document.querySelectorAll('iframe[src*="youtube"], #newsletter form')].some(inView);
 
 /** Ventana pequeña, abajo, que no bloquea la página. `paused`: hay otra ventana abierta. */
 export default function NewsletterPopup({ paused = false }) {
@@ -26,11 +26,8 @@ export default function NewsletterPopup({ paused = false }) {
     const timer = setInterval(() => {
       if (document.hidden) return;
       seconds.current += 1;
-      const page = document.documentElement;
-      const scrolled = window.scrollY / Math.max(1, page.scrollHeight - window.innerHeight);
       // Sin respuesta al aviso de cookies no sale: nunca los dos a la vez.
-      if (paused || !getConsent() || !popupDue(seconds.current, scrolled) || covered() || !popupAllowed()) return;
-      restPopup();
+      if (paused || !getConsent() || seconds.current < POPUP_AFTER || covered() || !popupAllowed()) return;
       setPhase('problem');
       trackEvent('newsletter_popup');
       countSignup(SOURCE, 'view');
