@@ -1,10 +1,10 @@
 // api/_lib/newsletter/subscribersUi.js - /admin/subscribers: quién recibe los emails, con buscador, filtros y cambios en lote.
-import { CAN_RECEIVE, COURSE_TRACKING, cleanEmail, looksMistyped, oneLine } from './core.js';
+import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, cleanEmail, looksMistyped, oneLine } from './core.js';
 
 const PAGE = 50, URL_BASE = '/admin/subscribers';
 const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', baja: 'Bajas y direcciones que fallan' };
 const OUT = { unsubscribed: 'Baja', bounced: 'No le llegan', invalid: 'Dirección mal escrita' };
-// Se puede activar a quien ya aceptó, y a los del curso, que aceptaron al apuntarse. Nunca a quien se dio de baja alguna vez y no ha vuelto a apuntarse.
+// Se puede activar a quien ya aceptó, y a los del curso, que aceptaron al apuntarse. Nunca a quien se dio de baja: eso se deshace persona a persona, en su ficha.
 const CAN_ENABLE = `s.status = 'active' AND (s.consent_marketing OR (s.source LIKE 'lista-espera-curso%' AND s.unsubscribed_at IS NULL AND NOT EXISTS (SELECT 1 FROM newsletter_bajas b WHERE b.subscriber_id = s.id)))`;
 
 export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
@@ -36,7 +36,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const one = (r, act, label, cls = '') => `<form method="post" action="${URL_BASE}/receive">${keep}<input type="hidden" name="scope" value="sel"><input type="hidden" name="ids" value="${r.id}"><button name="act" value="${act}"${cls}>${label}</button></form>`;
     return `<h1>Suscriptores</h1>${flashBox(ctx.query)}
   <div class="grid">${[['Total', t.total], ['Reciben emails', t.yes], ['No reciben', t.no], ['Bajas y fallidos', t.out]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${num(v)}</div></div>`).join('')}</div>
-  <p class="mut">Desactivar no es dar de baja: puedes volver a activar a esa persona cuando quieras. Quien se dio de baja no se puede activar. Para dar de baja a alguien, entra en su ficha.</p>
+  <p class="mut">Desactivar no es dar de baja: puedes volver a activar a esa persona cuando quieras. Para dar de baja a alguien, o volver a darlo de alta, entra en su ficha.</p>
   <form method="get" action="${URL_BASE}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar por email o nombre" aria-label="Buscar">
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
     <select name="o" aria-label="Origen">${opt('', 'Todos los orígenes', !f.o)}${sources.map(s => opt(s.source, `${s.source} (${s.n})`, s.source === f.o)).join('')}</select>
@@ -79,14 +79,13 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
       const skipped = n - rowCount, s = rowCount === 1 ? '' : 's';
       return [to, 'm', `${rowCount} persona${s} ${on ? 'activada' : 'desactivada'}${s}.${skipped ? ` ${skipped} sin cambiar: ${on ? 'se dieron de baja, su dirección falla o no han dado permiso' : 'ya estaban de baja o su dirección falla'}.` : ''}`];
     },
-    /** Corrige los datos de una persona. No toca su permiso, su baja ni su historial. */
+    /** Corrige los datos de una persona, también si está de baja. No toca su permiso, su baja ni su historial. */
     async 'subscribers/edit'(pool, ctx) {
       const id = parseInt(ctx.body.id, 10) || 0, to = `/admin/emails/stats?persona=${id}`;
       const { rows: [s] } = await pool.query('SELECT email, status FROM subscribers WHERE id = $1', [id]);
       if (!s) return [URL_BASE, 'e', 'Esa persona no existe.'];
       const email = cleanEmail(ctx.body.email), changed = email !== s.email.toLowerCase();
       if (!email || (changed && looksMistyped(email))) return [to, 'e', 'Ese email no está bien escrito. No se ha guardado nada.'];
-      if (changed && s.status === 'unsubscribed') return [to, 'e', 'El email de quien se dio de baja no se puede cambiar.'];
       const text = (v, max) => oneLine(v, max) || null;
       try {
         // Una dirección corregida deja de contar como fallida, pero queda desactivada: activarla es otra decisión.
@@ -98,14 +97,29 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
         throw err;
       }
       await audit(pool, ctx.session, 'subscriber_edited', { id, email: changed }, ctx.ip);
-      return [to, 'm', changed && s.status !== 'active' ? 'Guardado. Sigue sin recibir emails: actívala en Suscriptores cuando quieras.' : 'Guardado.'];
+      return [to, 'm', changed && ['invalid', 'bounced'].includes(s.status) ? 'Guardado. Sigue sin recibir emails: actívala en Suscriptores cuando quieras.' : 'Guardado.'];
     },
     async 'subscribers/status'(pool, ctx) {
-      // Dar de baja a alguien desde el panel es definitivo, como si lo hubiera pedido: solo vuelve si se apunta otra vez.
-      if (ctx.body.status !== 'unsubscribed') return [back(ctx.body), 'e', 'Una baja no se puede deshacer desde el panel.'];
-      await pool.query(`UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, unsubscribed_at = now() WHERE id = $1 AND status = 'active'`, [parseInt(ctx.body.id, 10) || 0]);
-      await audit(pool, ctx.session, 'subscriber_status', { id: ctx.body.id, status: 'unsubscribed' }, ctx.ip);
-      return [back(ctx.body), 'm', 'Dado de baja.'];
+      const id = parseInt(ctx.body.id, 10) || 0, to = `/admin/emails/stats?persona=${id}`;
+      if (ctx.body.status === 'active') {
+        // Decisión del administrador, de una en una y sin email de confirmación. La baja sigue en el historial, con la fecha en que se deshizo.
+        const { rowCount } = await pool.query(
+          `WITH old AS (SELECT id, unsubscribed_at FROM subscribers WHERE id = $1 AND status = 'unsubscribed' FOR UPDATE),
+           s AS (UPDATE subscribers s SET status = 'active', receives = true, consent_marketing = true, unsubscribed_at = NULL,
+             consent_note = 'Reactivado por el administrador el ' || to_char(now() AT TIME ZONE 'Europe/Madrid', 'DD/MM/YYYY') || '.' || coalesce(' ' || s.consent_note, ''),
+             tracking_ok = coalesce(s.tracking_note, '') NOT LIKE 'Retirado%', tracking_note = coalesce(s.tracking_note, $2) FROM old WHERE s.id = old.id RETURNING s.id),
+           last AS (UPDATE newsletter_bajas SET reactivated_at = now() WHERE id = (SELECT b.id FROM newsletter_bajas b JOIN old ON old.id = b.subscriber_id WHERE b.reactivated_at IS NULL ORDER BY b.at DESC, b.id DESC LIMIT 1) RETURNING id),
+           -- Las bajas hechas desde el panel no tenían fila propia
+           add AS (INSERT INTO newsletter_bajas (subscriber_id, at, reactivated_at) SELECT id, coalesce(unsubscribed_at, now()), now() FROM old WHERE NOT EXISTS (SELECT 1 FROM last))
+           SELECT id FROM s`, [id, ADMIN_TRACKING]);
+        if (!rowCount) return [to, 'e', 'Esa persona no está de baja.'];
+        await audit(pool, ctx.session, 'subscriber_status', { id, status: 'active' }, ctx.ip);
+        return [to, 'm', 'Hecho. Vuelve a recibir emails.'];
+      }
+      if (ctx.body.status !== 'unsubscribed') return [to, 'e', 'Elige qué hacer.'];
+      await pool.query(`UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, unsubscribed_at = now() WHERE id = $1 AND status = 'active'`, [id]);
+      await audit(pool, ctx.session, 'subscriber_status', { id, status: 'unsubscribed' }, ctx.ip);
+      return [to, 'm', 'Dado de baja.'];
     }
   };
   return { views: { subscribers: page }, actions };
