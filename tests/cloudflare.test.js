@@ -15,6 +15,8 @@ test('rutas: las reglas de vercel.json llegan a la misma función con los mismos
   assert.deepEqual(api('/api/auth/callback'), ['admin', { p: 'auth/callback' }]);
   assert.deepEqual(api('/api/dieta/menu/semana'), ['admin', { p: 'dieta/menu/semana' }]);
   assert.deepEqual(api('/newsletter/baja'), ['admin', { p: 'newsletter/baja' }]);
+  assert.deepEqual(api('/unirme'), ['admin', { p: 'unirme' }]);
+  assert.deepEqual(api('/unirme/ig'), ['admin', { p: 'unirme/ig' }]);
   assert.deepEqual(api('/admin'), ['admin', {}]);
   assert.deepEqual(api('/admin/emails/templates'), ['admin', { p: 'emails/templates' }]);
   assert.deepEqual(api('/producto/x'), ['admin', { p: 'gone' }]);
