@@ -12,9 +12,11 @@
 - **Envío automático** (`auto.js`, apagado por defecto; se activa y ajusta en `/admin/emails`). Lo llama `api/cron-sync.js`, que Vercel ejecuta
   cada hora de 7 a 20 UTC y más a menudo a partir de las 18:30 de Madrid (en Hobby cada cron salta en cualquier minuto de su hora).
   Como mucho un email automático al día y 3 en 7 días (ajustable, cuenta los manuales), desde las 18:30 y en este orden:
+  0. Lo fijado a mano para ese día en el calendario (`email_plan`): sale aunque el tope esté lleno o el día desmarcado; un vídeo nuevo espera al día siguiente.
   1. `video1`: vídeos publicados después de activarlo. Si hay varios sin avisar van en un solo email, con el más reciente como principal; esperan hasta 8 días si el tope está lleno.
   2. `video2`: segundo aviso, solo al día siguiente. Se descarta si ese día hay otro vídeo o el tope está lleno.
   3. `cola`: siguiente plantilla aprobada, cada N días (3). Con «ocupan el turno», los días se cuentan también desde los emails de vídeo.
+- **Calendario** (`calendarUi.js`, `/admin/emails/calendar`): enseña qué plantilla sale cada día y permite moverla, cambiarla, fijarla o dejar un día sin envío (`email_plan`: una fila por día; sin plantilla, no sale nada). Las reglas están solo en `schedule.js`, que usan el calendario y el envío real. Debajo están los ajustes: cada cuántos días, hora, días de la semana, tope, pausas entre fechas y avisos de vídeo. Fijar una plantilla la aprueba.
 - **Plantillas** (`email_templates`, `/admin/emails/templates`): sin aprobar no se envían. Nuevas tandas: una migración con más filas `cola`, siguiendo `position`. El panel busca, filtra por estado y tema (`topic`) y aprueba o descarta en lote (`emails/template-bulk`); una descartada (`discarded`) se puede recuperar y no se envía nunca. Las filas nuevas deben llevar `topic`. La migración 022 dejó la cola en 120 posiciones: las siguientes empiezan en la 121.
   Marcas: `{nombre}`, `{video}` y, en las de vídeo, `{titulo}`, `{resumen}` y `{puntos}`, que `videoText.js` saca de la descripción de YouTube.
   Si falta un dato se quita su párrafo. Los vídeos con colaboración pagada llevan el aviso de publicidad.

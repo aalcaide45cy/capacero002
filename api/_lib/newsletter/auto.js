@@ -2,11 +2,12 @@
 import { mailConfigured } from '../mail.js';
 import { campaignVideo, startCampaign } from './campaigns.js';
 import { getConfig } from './config.js';
-import { CAN_RECEIVE, MEMBERS_VIDEO, oneLine, youtubeUrl } from './core.js';
+import { oneLine, youtubeUrl } from './core.js';
+import { isPaused, loadPlan, queueBlock, queueList, sendableTemplate, sentInWeek, weekday } from './schedule.js';
 import { fillVideo, isSponsored, videoFields } from './videoText.js';
 
 const TZ = 'Europe/Madrid';
-const DAY_END = '22:00'; // un vídeo detectado más tarde se avisa al día siguiente, nunca de noche
+export const DAY_END = '22:00'; // un vídeo detectado más tarde se avisa al día siguiente, nunca de noche
 const VIDEO_WINDOW = 8; // días que puede esperar un vídeo si el tope semanal está lleno
 const MAX_EXTRA = 5; // vídeos que se añaden como mucho al principal
 
@@ -14,7 +15,6 @@ export function madrid(now = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now).map(x => [x.type, x.value]));
   return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
 }
-const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 
 /** Plantilla aprobada del tipo pedido que menos se ha usado, para ir alternando. */
 async function videoTemplate(pool, kind) {
@@ -24,28 +24,10 @@ async function videoTemplate(pool, kind) {
   return rows[0];
 }
 
-/** Siguiente plantilla de la cola: aprobada, sin usar y con su vídeo todavía público. */
-export async function nextTemplate(pool) {
-  const { rows } = await pool.query(
-    `SELECT t.* FROM email_templates t WHERE t.kind = 'cola' AND t.approved
-       AND NOT EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola' AND (t.requeued_at IS NULL OR c.created_at > t.requeued_at))
-       AND (t.youtube_id IS NULL OR t.youtube_id = $1 OR EXISTS (SELECT 1 FROM videos v WHERE v.youtube_id = t.youtube_id AND NOT v.hidden AND v.yt_public AND NOT v.is_scheduled))
-       AND EXISTS (SELECT 1 FROM subscribers s WHERE ${CAN_RECEIVE} AND (t.audience = 'all' OR t.audience = ANY(s.interests)))
-     ORDER BY t.requeued_at NULLS FIRST, t.position LIMIT 1`, [MEMBERS_VIDEO.youtube_id]);
-  return rows[0];
-}
-
-/** Último día con envío automático que cuenta para el ritmo de la cola. */
-export async function lastQueueDay(pool, cfg) {
-  const { rows } = await pool.query(`SELECT to_char(max(auto_day), 'YYYY-MM-DD') AS day FROM email_campaigns WHERE auto_day IS NOT NULL AND ($1 OR kind = 'cola')`, [cfg.replace]);
-  return rows[0].day;
-}
-
-/** Emails que ya han salido en los últimos 7 días, también los manuales. Los enviados solo a personas elegidas (pruebas) no cuentan. */
-export async function sentThisWeek(pool, day) {
-  const { rows } = await pool.query(
-    `SELECT count(*)::int n FROM email_campaigns WHERE status <> 'draft' AND audience <> 'sel' AND coalesce(auto_day, (started_at AT TIME ZONE 'Europe/Madrid')::date) > $1::date - 7`, [day]);
-  return rows[0].n;
+/** Siguiente plantilla de la cola, o undefined. */
+export async function nextTemplate(pool, day = madrid().day) {
+  const [t] = await queueList(pool, { day, people: true, limit: 1 });
+  return t && sendableTemplate(pool, t.id);
 }
 
 /** Vídeos nuevos que aún no han salido en ningún email, del más reciente al más antiguo. */
@@ -65,24 +47,30 @@ export function withExtras(body, extras) {
   return /^\{video\}$/m.test(body) ? body.replace(/^\{video\}$/m, (m) => `${m}\n\n${block}`) : `${body}\n\n{video}\n\n${block}`;
 }
 
+/** Qué toca hoy. Lo fijado a mano en el calendario va primero; después los vídeos nuevos y, si no hay, la cola. */
 async function choose(pool, cfg, { day }) {
-  const fresh = await freshVideos(pool, cfg);
-  if (fresh[0]) {
-    const t = await videoTemplate(pool, 'video1');
-    if (t) return { t, youtubeId: fresh[0].youtube_id, extras: fresh.slice(1) };
+  if (isPaused(cfg, day)) return { skipped: 'pausa' };
+  const plan = await loadPlan(pool, cfg, day);
+  const pinned = plan.pins.has(day) && await sendableTemplate(pool, plan.pins.get(day).id);
+  if (pinned) return { t: pinned, youtubeId: pinned.youtube_id };
+  if (sentInWeek(plan, day) >= cfg.max) return { skipped: 'tope semanal' };
+  if (cfg.videoAny || cfg.days.includes(weekday(day))) {
+    const fresh = cfg.v1 ? await freshVideos(pool, cfg) : [];
+    if (fresh[0]) {
+      const t = await videoTemplate(pool, 'video1');
+      if (t) return { t, youtubeId: fresh[0].youtube_id, extras: fresh.slice(1) };
+    }
+    // El segundo aviso solo vale en su día: si hay otro vídeo o el tope está lleno, no sale.
+    const { rows: second } = cfg.v2 ? await pool.query(
+      `SELECT a.youtube_id FROM email_campaigns a WHERE a.kind = 'video1' AND a.auto_day = $1::date - $2::int
+         AND NOT EXISTS (SELECT 1 FROM email_campaigns b WHERE b.kind = 'video2' AND b.youtube_id = a.youtube_id) LIMIT 1`, [day, cfg.v2days]) : { rows: [] };
+    if (second[0]) {
+      const t = await videoTemplate(pool, 'video2');
+      if (t) return { t, youtubeId: second[0].youtube_id };
+    }
   }
-  // El segundo aviso solo vale al día siguiente: si ese día hay otro vídeo o el tope está lleno, no sale.
-  const { rows: second } = await pool.query(
-    `SELECT a.youtube_id FROM email_campaigns a WHERE a.kind = 'video1' AND a.auto_day = $1::date - 1
-       AND NOT EXISTS (SELECT 1 FROM email_campaigns b WHERE b.kind = 'video2' AND b.youtube_id = a.youtube_id) LIMIT 1`, [day]);
-  if (second[0]) {
-    const t = await videoTemplate(pool, 'video2');
-    if (t) return { t, youtubeId: second[0].youtube_id };
-  }
-  const last = await lastQueueDay(pool, cfg);
-  if (last && daysBetween(last, day) < cfg.every) return null;
-  const t = await nextTemplate(pool);
-  return t ? { t, youtubeId: t.youtube_id } : null;
+  const t = queueBlock(cfg, plan, day) ? null : await nextTemplate(pool, day);
+  return t ? { t, youtubeId: t.youtube_id } : { skipped: 'nada pendiente' };
 }
 
 export async function runAuto(pool, now = new Date()) {
@@ -93,9 +81,8 @@ export async function runAuto(pool, now = new Date()) {
   let { rows: [c] } = await pool.query('SELECT id, status FROM email_campaigns WHERE auto_day = $1', [today.day]);
   if (c && c.status !== 'draft') return { skipped: 'ya hay uno hoy' };
   if (!c) {
-    if (await sentThisWeek(pool, today.day) >= cfg.max) return { skipped: 'tope semanal' };
     const pick = await choose(pool, cfg, today);
-    if (!pick) return { skipped: 'nada pendiente' };
+    if (pick.skipped) return pick;
     const video = await campaignVideo(pool, pick.youtubeId);
     if (pick.youtubeId && !video) return { skipped: 'vídeo no disponible' };
     const f = video ? videoFields(video) : {};
