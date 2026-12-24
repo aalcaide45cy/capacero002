@@ -28,6 +28,8 @@ export const UNSUB_REASONS = {
 };
 export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
 /** Retira el permiso de medición sin darse de baja. Usa la misma firma que la baja. */
+/** Quién recibe emails: activo, con permiso y con el interruptor del panel encendido. */
+export const CAN_RECEIVE = `s.status = 'active' AND s.consent_marketing AND s.receives`;
 /** Nota de quien se mide sin haberlo aceptado (importados y añadidos a mano). Nunca lleva fecha: no hubo aceptación. */
 export const ADMIN_TRACKING = 'Medido por decisión del administrador, sin aceptación de la persona';
 /** Los de la lista del curso: aceptaron allí, no en la casilla de la web. */

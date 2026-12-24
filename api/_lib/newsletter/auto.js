@@ -2,7 +2,7 @@
 import { mailConfigured } from '../mail.js';
 import { campaignVideo, startCampaign } from './campaigns.js';
 import { getConfig } from './config.js';
-import { MEMBERS_VIDEO, oneLine, youtubeUrl } from './core.js';
+import { CAN_RECEIVE, MEMBERS_VIDEO, oneLine, youtubeUrl } from './core.js';
 import { fillVideo, isSponsored, videoFields } from './videoText.js';
 
 const TZ = 'Europe/Madrid';
@@ -28,10 +28,10 @@ async function videoTemplate(pool, kind) {
 export async function nextTemplate(pool) {
   const { rows } = await pool.query(
     `SELECT t.* FROM email_templates t WHERE t.kind = 'cola' AND t.approved
-       AND NOT EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola')
+       AND NOT EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola' AND (t.requeued_at IS NULL OR c.created_at > t.requeued_at))
        AND (t.youtube_id IS NULL OR t.youtube_id = $1 OR EXISTS (SELECT 1 FROM videos v WHERE v.youtube_id = t.youtube_id AND NOT v.hidden AND v.yt_public AND NOT v.is_scheduled))
-       AND EXISTS (SELECT 1 FROM subscribers s WHERE s.status = 'active' AND s.consent_marketing AND (t.audience = 'all' OR t.audience = ANY(s.interests)))
-     ORDER BY t.position LIMIT 1`, [MEMBERS_VIDEO.youtube_id]);
+       AND EXISTS (SELECT 1 FROM subscribers s WHERE ${CAN_RECEIVE} AND (t.audience = 'all' OR t.audience = ANY(s.interests)))
+     ORDER BY t.requeued_at NULLS FIRST, t.position LIMIT 1`, [MEMBERS_VIDEO.youtube_id]);
   return rows[0];
 }
 
@@ -41,10 +41,10 @@ export async function lastQueueDay(pool, cfg) {
   return rows[0].day;
 }
 
-/** Emails que ya han salido en los últimos 7 días, también los manuales. */
+/** Emails que ya han salido en los últimos 7 días, también los manuales. Los enviados solo a personas elegidas (pruebas) no cuentan. */
 export async function sentThisWeek(pool, day) {
   const { rows } = await pool.query(
-    `SELECT count(*)::int n FROM email_campaigns WHERE status <> 'draft' AND coalesce(auto_day, (started_at AT TIME ZONE 'Europe/Madrid')::date) > $1::date - 7`, [day]);
+    `SELECT count(*)::int n FROM email_campaigns WHERE status <> 'draft' AND audience <> 'sel' AND coalesce(auto_day, (started_at AT TIME ZONE 'Europe/Madrid')::date) > $1::date - 7`, [day]);
   return rows[0].n;
 }
 
