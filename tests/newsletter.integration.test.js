@@ -151,8 +151,12 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.equal((await go('2027-01-10', 17)).skipped, 'hora');
     assert.equal((await runAuto(pool, new Date('2027-01-10T17:29:00Z'))).skipped, 'hora');
     assert.equal((await go('2027-01-10', 23)).skipped, 'hora');
-    // Los importados se miden, y consta que fue decisión del administrador: sin fecha de aceptación
-    { const { rows } = await pool.query(`SELECT tracking_ok, tracking_at, tracking_note FROM subscribers WHERE email IN ('leo@x.es','marta@x.es')`); assert.equal(rows.length, 2); for (const r of rows) { assert.equal(r.tracking_ok, true); assert.equal(r.tracking_at, null); assert.match(r.tracking_note, /sin aceptación/); } }
+    // Los importados del curso se miden, y consta de dónde viene el permiso: sin fecha inventada
+    { const { rows } = await pool.query(`SELECT tracking_ok, tracking_at, tracking_note FROM subscribers WHERE email IN ('leo@x.es','marta@x.es')`); assert.equal(rows.length, 2); for (const r of rows) { assert.equal(r.tracking_ok, true); assert.equal(r.tracking_at, null); assert.match(r.tracking_note, /^Aceptó al apuntarse al curso, según Alfonso$/); } }
+    await pool.query(`INSERT INTO subscribers (email, source, created_at) VALUES ('c1@x.es','lista-espera-curso-bambu','2026-03-05T10:00:00Z'), ('c2@x.es','lista-espera-curso-bambu','2026-04-01T10:00:00Z'), ('c3@x.es','lista-espera-curso-bambu','2026-04-01T10:00:00Z')`);
+    await apply('027_newsletter_medir_todos'); await apply('028_newsletter_permiso_curso'); await apply('028_newsletter_permiso_curso');
+    assert.deepEqual((await pool.query(`SELECT tracking_note n FROM subscribers WHERE email LIKE 'c_@x.es' ORDER BY email`)).rows.map(r => r.n), ['Aceptó al apuntarse al curso, según Alfonso (alta en el curso: 05/03/2026)', 'Aceptó al apuntarse al curso, según Alfonso', 'Aceptó al apuntarse al curso, según Alfonso']);
+    await pool.query(`DELETE FROM subscribers WHERE email LIKE 'c_@x.es'`);
     // Quien lo retiró sigue sin medirse aunque se le vuelva a importar o se repita la migración
     await pool.query(`UPDATE subscribers SET tracking_ok = false, tracking_at = now(), tracking_note = 'Retirado desde el enlace de un email' WHERE email = 'marta@x.es'`);
     await post('emails/import', { ok: 'on', curso: 'on', note: 'prueba', rows: 'Nombre\tEmail\nmarta\tmarta@x.es' });
