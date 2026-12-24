@@ -55,11 +55,13 @@ const rowsToLevelTools = (rows) => {
 
 /** Datos de permisos de un usuario concreto (consultas pequeñas, pensadas para cada petición). */
 async function dataFor(pool, user) {
+  const memberQuery = user.discord_id ? ['SELECT * FROM discord_members WHERE discord_id = $1', user.discord_id]
+    : user.channel_id ? ['SELECT * FROM yt_members WHERE channel_id = $1', user.channel_id] : null;
   const [tools, lt, guest, member] = await Promise.all([
     pool.query('SELECT slug, name, path, description, enabled, access, sort_order FROM access_tools ORDER BY sort_order, slug'),
     pool.query('SELECT level_id, tool_slug FROM access_level_tools'),
-    pool.query('SELECT * FROM access_guests WHERE lower(email) = $1 AND revoked_at IS NULL', [String(user.email).toLowerCase()]),
-    user.channel_id ? pool.query('SELECT * FROM yt_members WHERE channel_id = $1', [user.channel_id]) : { rows: [] }
+    pool.query('SELECT * FROM access_guests WHERE lower(email) = $1 AND revoked_at IS NULL', [String(user.email || '').toLowerCase()]),
+    memberQuery ? pool.query(memberQuery[0], [memberQuery[1]]) : { rows: [] }
   ]);
   return { tools: tools.rows, levelTools: rowsToLevelTools(lt.rows), guest: guest.rows[0] || null, member: member.rows[0] || null };
 }
@@ -111,11 +113,12 @@ export async function revokeSession(pool, req, reason = 'logout') {
  * Se ejecuta tras cada sincronización de miembros y al cambiar permisos.
  */
 export async function revokeLostAccess(pool) {
-  const [tools, lt, guests, members, users] = await Promise.all([
+  const [tools, lt, guests, members, discord, users] = await Promise.all([
     pool.query('SELECT slug, enabled, access FROM access_tools'),
     pool.query('SELECT level_id, tool_slug FROM access_level_tools'),
     pool.query('SELECT * FROM access_guests WHERE revoked_at IS NULL'),
     pool.query(`SELECT * FROM yt_members WHERE status = 'active'`),
+    pool.query(`SELECT * FROM discord_members WHERE status = 'active'`),
     pool.query(`SELECT * FROM site_users WHERE NOT is_owner AND (
         EXISTS (SELECT 1 FROM site_sessions s WHERE s.user_id = site_users.id AND s.revoked_at IS NULL AND s.expires_at > now())
         OR EXISTS (SELECT 1 FROM call_links l WHERE l.user_id = site_users.id))`)
@@ -125,9 +128,11 @@ export async function revokeLostAccess(pool) {
   tools.rows = tools.rows.filter(t => t.access !== 'public');
   const guestBy = new Map(guests.rows.map(g => [g.email.toLowerCase(), g]));
   const memberBy = new Map(members.rows.map(m => [m.channel_id, m]));
+  const discordBy = new Map(discord.rows.map(m => [m.discord_id, m]));
   let sessions = 0, links = 0, affected = 0;
   for (const u of users.rows) {
-    const allowed = toolsFor(u, { tools: tools.rows, levelTools, guest: guestBy.get(u.email.toLowerCase()), member: u.channel_id ? memberBy.get(u.channel_id) : null });
+    const allowed = toolsFor(u, { tools: tools.rows, levelTools, guest: guestBy.get(String(u.email || '').toLowerCase()),
+      member: u.discord_id ? discordBy.get(u.discord_id) : u.channel_id ? memberBy.get(u.channel_id) : null });
     if (!allowed.length) {
       const r = await pool.query(`UPDATE site_sessions SET revoked_at = now(), revoked_reason = 'sin acceso' WHERE user_id = $1 AND revoked_at IS NULL`, [u.id]);
       sessions += r.rowCount; if (r.rowCount) affected++;

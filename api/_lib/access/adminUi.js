@@ -1,7 +1,8 @@
 // api/_lib/access/adminUi.js - Páginas y acciones del panel /admin para miembros, invitados y herramientas.
 import { syncMembers, importMembersCsv } from './members.js';
 import { revokeLostAccess } from './core.js';
-import { googleConfigured } from './google.js';
+import { googleConfigured, redirectUri } from './google.js';
+import { getDiscord, connectDiscord, refreshDiscord, botInviteUrl, discordRedirectUri } from './discord.js';
 
 const SLUG_RE = /^[a-z0-9-]{2,40}$/;
 const MODES = { admin: 'Solo yo (administrador)', members: 'Miembros e invitados, según nivel', public: 'Pública (cualquiera)' };
@@ -11,9 +12,27 @@ export function makeAccessAdmin(h) {
   const { esc, fmtDate, num, flashBox, audit } = h;
   const csrfInput = (ctx) => `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">`;
 
+  function discordCard(ctx, d, levels, count) {
+    const tokenForm = (label) => `<form method="post" action="/admin/members/discord">${csrfInput(ctx)}<label>Token del bot</label>
+      <input name="token" type="password" required autocomplete="off" maxlength="200"><p style="margin-top:12px"><button>${label}</button></p></form>`;
+    const form = (action, label, cls = 'sec') => `<form class="inline" method="post" action="/admin/members/${action}">${csrfInput(ctx)}<button class="${cls}">${label}</button></form>`;
+    if (!d?.bot_token_enc) return `<div class="card"><h2>Conexión con Discord</h2><p class="mut">Pega el token del bot. Se guarda cifrado.</p>${tokenForm('Conectar Discord')}</div>`;
+    const err = d.last_error ? `<p class="bad">${esc(d.last_error)}</p>` : '';
+    if (!d.guild_id) return `<div class="card"><h2>Conexión con Discord</h2>${err}<p>1. <a style="color:var(--acc)" href="${esc(botInviteUrl(d.client_id))}" target="_blank" rel="noopener">Añade el bot a tu servidor</a> y pulsa Autorizar.</p>
+      <p>2. Vuelve aquí y pulsa ${form('discord-refresh', 'Ya lo he añadido', '')}</p><details><summary class="mut">Cambiar el token</summary>${tokenForm('Guardar')}</details></div>`;
+    const ov = d.overrides || {};
+    return `<div class="card"><h2>Conexión con Discord</h2>${err}<p>Conectado con <b>${esc(d.guild_name)}</b>. <span class="mut">Última comprobación: ${fmtDate(d.last_ok_at)} · ${num(count)} miembros han entrado con Discord</span></p>
+      <form method="post" action="/admin/members/discord-roles">${csrfInput(ctx)}<div class="scroll"><table><tr><th>Rol en Discord</th><th>Nivel en la web</th></tr>
+      ${d.roles.map(r => { const cur = r.id in ov ? ov[r.id] || '' : r.level_id || ''; return `<tr><td>${esc(r.name)}</td><td><select name="r_${esc(r.id)}"><option value="">Miembro, sin nivel concreto</option>${levels.map(l => `<option value="${esc(l.level_id)}"${l.level_id === cur ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></td></tr>`; }).join('')}</table></div>
+      <p style="margin-top:12px"><button class="sec">Guardar niveles</button></p></form>
+      <p>${form('discord-refresh', 'Comprobar ahora')} ${form('discord-off', 'Desconectar', 'danger')}</p>
+      <details><summary class="mut">Cambiar el token</summary>${tokenForm('Guardar')}</details>
+      <p class="mut">Dirección de vuelta que debe estar en Discord: <code>${esc(discordRedirectUri(redirectUri(null)))}</code></p></div>`;
+  }
+
   async function pageMembers(pool, ctx) {
     const q = String(ctx.query.q || '').trim().slice(0, 80);
-    const [oauth, counts, members, guests, users, tools] = await Promise.all([
+    const [oauth, counts, members, guests, users, tools, discord, levels, dcount] = await Promise.all([
       pool.query('SELECT account_email, connected_at, last_sync_at, last_ok_at, last_error, last_counts, last_import_at, members_api, refresh_token_enc IS NOT NULL AS connected FROM access_oauth WHERE id = 1'),
       pool.query(`SELECT (SELECT count(*) FROM yt_members WHERE status = 'active')::int active, (SELECT count(*) FROM yt_members WHERE status = 'gone')::int gone,
                          (SELECT count(*) FROM site_users WHERE NOT is_owner)::int accounts,
@@ -22,10 +41,13 @@ export function makeAccessAdmin(h) {
                    WHERE ($1 = '' OR m.display_name ILIKE '%' || $1 || '%' OR u.email ILIKE '%' || $1 || '%')
                    ORDER BY (m.status = 'active') DESC, m.member_since NULLS LAST, m.display_name LIMIT 500`, [q]),
       pool.query('SELECT * FROM access_guests WHERE revoked_at IS NULL ORDER BY created_at DESC'),
-      pool.query(`SELECT u.id, u.email, u.name, u.channel_id, u.last_login_at, u.is_owner,
+      pool.query(`SELECT u.id, u.email, u.name, u.channel_id, u.discord_id, u.last_login_at, u.is_owner,
                          (SELECT count(*) FROM site_sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > now())::int sessions
                     FROM site_users u ORDER BY u.last_login_at DESC NULLS LAST LIMIT 100`),
-      pool.query('SELECT slug, name, access, enabled FROM access_tools ORDER BY sort_order, slug')
+      pool.query('SELECT slug, name, access, enabled FROM access_tools ORDER BY sort_order, slug'),
+      getDiscord(pool),
+      pool.query(`SELECT level_id, name FROM access_levels WHERE active AND level_id <> '*' ORDER BY sort_order, name`),
+      pool.query(`SELECT count(*)::int n FROM discord_members WHERE status = 'active'`)
     ]);
     const o = oauth.rows[0] || {};
     const c = counts.rows[0];
@@ -43,6 +65,7 @@ export function makeAccessAdmin(h) {
     <div class="row" style="margin-top:12px"><div><a href="/api/auth/connect"><button type="button" class="${o.connected ? 'sec' : ''}">${o.connected ? 'Volver a conectar el canal' : 'Conectar canal de YouTube'}</button></a></div>
     <div>${o.connected ? `<form method="post" action="/admin/members/sync">${csrfInput(ctx)}<button class="sec">Sincronizar ahora</button></form>` : ''}</div></div>
     <p class="mut" style="margin-top:12px">La sincronización se hace sola cada día y retira el acceso a quien ya no sea miembro.</p></div>
+  ${discordCard(ctx, discord, levels.rows, dcount.rows[0].n)}
   <div class="card"><h2>Subir lista de miembros</h2>
     <p class="mut">En YouTube Studio: <b>Ingresos → Miembros del canal → Ver los miembros de tu canal</b> y pulsa el icono de descarga (↓). Sube aquí ese archivo CSV. La lista sustituye a la anterior: quien ya no aparezca pierde el acceso. Hazlo cada semana o cada mes, o cuando haya altas.</p>
     ${o.last_import_at ? `<p class="mut">Última subida: ${fmtDate(o.last_import_at)}${(Date.now() - new Date(o.last_import_at)) > 35 * 864e5 ? ' <span class="bad">(hace más de un mes: conviene subirla de nuevo)</span>' : ''}</p>` : '<p class="mut">Aún no has subido ninguna lista.</p>'}
@@ -69,7 +92,7 @@ export function makeAccessAdmin(h) {
       <td class="mut">${m.web_email ? `${esc(m.web_email)}<div>último acceso ${fmtDate(m.last_login_at)}</div>` : 'aún no ha entrado'}</td></tr>`).join('') || `<tr><td colspan="5" class="mut">${o.connected ? 'Sin resultados.' : 'Conecta el canal para ver los miembros.'}</td></tr>`}</table></div>
   <div class="card scroll"><h2>Cuentas que han entrado en la web</h2>
     <table><tr><th>Cuenta</th><th>Último acceso</th><th>Sesiones</th><th></th></tr>
-    ${users.rows.map(u => `<tr><td>${esc(u.email)}${u.is_owner ? ' <span class="mut">(tú)</span>' : ''}<div class="mut">${esc(u.name || '')}</div></td><td>${fmtDate(u.last_login_at)}</td><td>${u.sessions}</td>
+    ${users.rows.map(u => `<tr><td>${esc(u.email || 'Discord')}${u.is_owner ? ' <span class="mut">(tú)</span>' : ''}<div class="mut">${esc(u.name || '')}</div></td><td>${fmtDate(u.last_login_at)}</td><td>${u.sessions}</td>
       <td>${u.sessions && !u.is_owner ? `<form class="inline" method="post" action="/admin/users/revoke">${csrfInput(ctx)}<input type="hidden" name="id" value="${u.id}"><button class="sec">Cerrar sesiones</button></form>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Nadie ha entrado todavía.</td></tr>'}</table></div>`;
   }
 
@@ -106,6 +129,18 @@ export function makeAccessAdmin(h) {
     <p class="mut">Para que una herramienta <b>nueva</b> quede protegida, su página debe envolverse con <code>ToolGate</code> con este mismo identificador (ver docs/acceso-miembros.md). Aquí solo se decide quién la puede usar.</p></div>`;
   }
 
+  async function discordStep(pool, ctx, name, run) {
+    let r;
+    try { r = await run(); } catch (err) {
+      r = { error: err.status === 401 ? 'Discord no acepta el token. Crea uno nuevo en el apartado Bot (Reset Token) y pégalo aquí.' : `Discord: ${err.message}` };
+    }
+    await audit(pool, ctx.session, name, r, ctx.ip);
+    if (r.error) return ['/admin/members', 'e', r.error];
+    if (r.skipped) return ['/admin/members', 'e', 'Primero pega el token del bot.'];
+    if (r.needsInvite) return ['/admin/members', 'm', 'Token correcto. Ahora añade el bot a tu servidor con el enlace de abajo.'];
+    return ['/admin/members', 'm', `Conectado con ${r.guild}: ${r.roles} roles de miembro encontrados.`];
+  }
+
   const actions = {
     async 'members/sync'(pool, ctx) {
       const r = await syncMembers(pool);
@@ -123,6 +158,36 @@ export function makeAccessAdmin(h) {
       await audit(pool, ctx.session, 'members_import', r.error ? { error: r.error } : { members: r.members, gone: r.gone, sessions: r.revoked.sessions, unknownLevels: r.unknownLevels }, ctx.ip);
       if (r.error) return ['/admin/members', 'e', r.error];
       return ['/admin/members', 'm', `Lista subida: ${r.members} miembros activos, ${r.gone} bajas, ${r.revoked.sessions} sesiones retiradas.${r.unknownLevels.length ? ` Niveles que no reconozco (pulsa «Sincronizar ahora» para traer los niveles y vuelve a subirla): ${r.unknownLevels.join(', ')}.` : ''}`];
+    },
+    async 'members/discord'(pool, ctx) {
+      const token = String(ctx.body.token || '').trim();
+      if (!/^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$/.test(token)) return ['/admin/members', 'e', 'Eso no parece el token del bot. Cópialo entero desde Discord, en el apartado Bot.'];
+      return discordStep(pool, ctx, 'discord_connected', () => connectDiscord(pool, token));
+    },
+    async 'members/discord-refresh'(pool, ctx) {
+      return discordStep(pool, ctx, 'discord_refresh', () => refreshDiscord(pool));
+    },
+    async 'members/discord-roles'(pool, ctx) {
+      const d = await getDiscord(pool);
+      const { rows } = await pool.query(`SELECT level_id FROM access_levels WHERE active AND level_id <> '*'`);
+      const valid = new Set(rows.map(r => r.level_id));
+      const overrides = {};
+      for (const r of d?.roles || []) {
+        const v = String(ctx.body[`r_${r.id}`] || '');
+        if ((v === '' || valid.has(v)) && v !== (r.level_id || '')) overrides[r.id] = v || null;
+      }
+      await pool.query('UPDATE access_discord SET overrides = $1::jsonb WHERE id = 1', [JSON.stringify(overrides)]);
+      // Se recalcula el nivel de todos en la siguiente pasada del cron.
+      await pool.query(`UPDATE discord_members SET checked_at = 'epoch' WHERE status = 'active'`);
+      await audit(pool, ctx.session, 'discord_roles', { changed: Object.keys(overrides).length }, ctx.ip);
+      return ['/admin/members', 'm', 'Niveles de Discord guardados. Se aplican al entrar y en la próxima comprobación.'];
+    },
+    async 'members/discord-off'(pool, ctx) {
+      await pool.query('DELETE FROM access_discord WHERE id = 1');
+      await pool.query(`UPDATE discord_members SET status = 'gone', gone_at = now() WHERE status = 'active'`);
+      await audit(pool, ctx.session, 'discord_off', {}, ctx.ip);
+      await revokeLostAccess(pool);
+      return ['/admin/members', 'm', 'Discord desconectado. Quien entró con Discord ha perdido el acceso.'];
     },
     async 'guests/add'(pool, ctx) {
       const email = String(ctx.body.email || '').trim().toLowerCase().slice(0, 200);

@@ -11,6 +11,7 @@ import { collectBounces } from './_lib/newsletter/bounces.js';
 import { getConfig } from './_lib/newsletter/config.js';
 import { purgeRequests } from './_lib/newsletter/handler.js';
 import { syncMembersIfDue } from './_lib/access/members.js';
+import { recheckDiscord } from './_lib/access/discord.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -25,6 +26,7 @@ export default async function handler(req, res) {
     const pool = getPool();
     // Miembros del canal: una vez al día (o en cuanto la última vez falló). Si hay fallo no se quita ningún acceso.
     const members = await syncMembersIfDue(pool, 20).catch(err => { console.error('members sync error:', err); return { error: 'fallo' }; });
+    const discord = await recheckDiscord(pool).catch(err => { console.error('discord error:', err.message); return { error: 'fallo' }; });
     // Newsletter: va al final, para que un vídeo recién encontrado salga hoy. Usa el tiempo que quede de los 60 s de la función.
     const newsletter = async () => {
       // Antes de enviar se recogen los rebotes: a una dirección que no existe no se le insiste.
@@ -43,12 +45,12 @@ export default async function handler(req, res) {
       // Aunque no toque buscar, cada hora se liberan los vídeos retenidos cuyo plazo ya venció.
       const released = await releaseDueVideos(pool).catch(err => { console.error('release error:', err); return null; });
       const notifications = await processDueNotifications(pool).catch(err => { console.error('push error:', err); return null; });
-      return res.status(200).json({ ok: true, skipped: 'intervalo', intervalMinutes: interval, released, notifications, members, emails: await newsletter() });
+      return res.status(200).json({ ok: true, skipped: 'intervalo', intervalMinutes: interval, released, notifications, members, discord, emails: await newsletter() });
     }
     // Si YouTube falla, los emails pendientes salen igualmente.
     const result = await runSync(pool, 'cron').catch(async (err) => { await newsletter(); throw err; });
     const notifications = await processDueNotifications(pool).catch(err => { console.error('push error:', err); return null; });
-    return res.status(200).json({ ok: true, ...result, notifications, members, emails: await newsletter() });
+    return res.status(200).json({ ok: true, ...result, notifications, members, discord, emails: await newsletter() });
   } catch (err) {
     console.error('cron-sync error:', err);
     return res.status(500).json({ ok: false, error: 'sync_failed' });
