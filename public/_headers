@@ -1,6 +1,10 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# La guía se entrega por email: no debe salir en Google.
+/guia/*
+  X-Robots-Tag: noindex
+
 /sw.js
   Cache-Control: no-cache, no-store, must-revalidate
 

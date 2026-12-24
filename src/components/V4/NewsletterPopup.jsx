@@ -1,13 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import NewsletterFields from './NewsletterFields';
-import { POPUP_COPY } from '../../utils/newsletterCopy';
+import { GUIDE_SOURCE as SOURCE, POPUP_COPY } from '../../utils/newsletterCopy';
 import { popupAllowed, popupDue, restPopup } from '../../utils/newsletterPopup';
 import { getConsent } from '../../utils/cookieConsent';
 import { trackEvent } from '../../utils/analytics';
 import { countSignup } from '../../utils/signupStats';
-
-const SOURCE = 'web: ventana';
 
 const inView = (el) => {
   const r = el.getBoundingClientRect();
@@ -69,15 +67,20 @@ export default function NewsletterPopup({ paused = false }) {
       <h2 id="newsletter-popup-title" className="pr-10 text-lg font-extrabold text-white leading-snug">{POPUP_COPY.title}</h2>
       {phase === 'problem' ? (
         <>
-          <p className="mt-2 text-sm text-zinc-300 leading-relaxed">{POPUP_COPY.text}</p>
-          <p className="mt-2 text-sm font-semibold text-white">{POPUP_COPY.invite}</p>
+          <div className="mt-3 flex items-center gap-4">
+            <img src="/guia/portada.webp" width="72" height="102" alt="" className="shrink-0 rounded-md shadow-lg shadow-black/50 -rotate-3" />
+            <p className="text-base text-zinc-200 leading-relaxed">{POPUP_COPY.text}</p>
+          </div>
           <div className="mt-4 flex items-center gap-2">
             <button type="button" onClick={() => { countSignup(SOURCE, 'open'); setPhase('form'); }} className="flex-1 bg-[#2575c4] hover:bg-[#2f86dc] text-white text-base font-bold rounded-xl px-5 py-3 transition-colors cursor-pointer">{POPUP_COPY.button}</button>
             <button type="button" onClick={close} className="px-4 py-3 text-sm text-zinc-300 hover:text-white cursor-pointer">{POPUP_COPY.dismiss}</button>
           </div>
         </>
       ) : (
-        <div className="mt-4"><NewsletterFields source={SOURCE} button={POPUP_COPY.button} compact /></div>
+        <>
+          <p className="mt-2 text-sm text-zinc-300 leading-relaxed">{POPUP_COPY.form}</p>
+          <div className="mt-4"><NewsletterFields source={SOURCE} button={POPUP_COPY.submit} goal={POPUP_COPY.done} compact /></div>
+        </>
       )}
     </div>
   );

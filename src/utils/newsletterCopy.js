@@ -1,9 +1,11 @@
-// Textos para apuntarse a la newsletter. Cuando haya un regalo, se cambia aquí. No prometas nada que los emails no den.
+// Textos para apuntarse a la newsletter. La ventana ofrece la guía en PDF (public/guia). No prometas nada que los emails no den.
 // Lo que se acepta al apuntarse. El servidor guarda este mismo texto como prueba del permiso. La medición de aperturas y clics se explica en la política de privacidad.
 export const CONSENT_COPY = 'Acepto recibir emails de Capa Cero 3D, según la política de privacidad';
 
 // Recuentos de Estadísticas: de dónde viene el alta y los pasos que cuenta el navegador, en orden.
 export const SIGNUP_PLACES = { 'web: portada': 'linea', 'web: ventana': 'ventana' };
+// Quien se apunta desde aquí lo hace por la guía: el email de confirmación se lo recuerda.
+export const GUIDE_SOURCE = 'web: ventana';
 export const SIGNUP_STEPS = ['view', 'open', 'fill', 'sent'];
 
 // La frase que cambia en cada visita, delante de «Trucos por email, gratis.». Unas 20 letras como mucho, para que en el móvil no pase de dos líneas. Sin punto final.
@@ -167,9 +169,11 @@ export const LINE_COPY = {
 };
 
 export const POPUP_COPY = {
-  title: '¿Se te despega la pieza a media impresión?',
-  text: 'Antes de tocar ajustes, lava la placa con agua y jabón. El alcohol a veces solo reparte la grasa.',
-  invite: 'Te mando trucos como este por email. Gratis.',
-  button: 'Apúntame',
+  title: '¿Se te despega, hace hilos o sale a medias?',
+  text: 'Llévate gratis la guía con los 10 fallos más típicos y cómo arreglarlos.',
+  button: 'Quiero la guía',
+  form: 'Te la envío por email, y con ella mis trucos de impresión 3D. Te das de baja cuando quieras.',
+  submit: 'Enviarme la guía',
+  done: 'para recibir la guía',
   dismiss: 'Ahora no',
 };

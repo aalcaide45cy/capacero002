@@ -17,7 +17,7 @@ const ASK_SUM = false;
 const MIN_MS = 2000;
 
 /** Alta en la newsletter. La suscripción no cuenta hasta que se confirma desde el email que recibe la persona. */
-export default function NewsletterFields({ source, hook, button = 'Apúntame', compact = false }) {
+export default function NewsletterFields({ source, hook, button = 'Apúntame', goal = 'para terminar', compact = false }) {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [answer, setAnswer] = useState('');
@@ -65,7 +65,7 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', c
       <div role="status" className="space-y-3">
         <div className="flex items-start gap-3 text-sm text-zinc-200">
           <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" aria-hidden="true" />
-          <p>Te hemos enviado un email a <strong className="text-white break-all">{email}</strong>. Ábrelo y pulsa el botón para terminar.</p>
+          <p>Te hemos enviado un email a <strong className="text-white break-all">{email}</strong>. Ábrelo y pulsa el botón {goal}.</p>
         </div>
         <p className="flex items-center gap-3 rounded-xl border-2 border-amber-400 bg-amber-400/15 px-4 py-3 text-base font-bold text-amber-200">
           <AlertTriangle className="w-6 h-6 text-amber-400 shrink-0" aria-hidden="true" />

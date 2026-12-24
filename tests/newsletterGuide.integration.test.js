@@ -1,0 +1,106 @@
+// La guía a cambio del email, de principio a fin, contra un Postgres de PRUEBA (nunca producción): borra el esquema public de esa base.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+
+const URL_DB = process.env.TEST_DATABASE_URL;
+if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { skip: true }, () => {}); } else {
+  process.env.DATABASE_URL = URL_DB;
+  process.env.ADMIN_ENC_KEY = crypto.randomBytes(32).toString('base64');
+  const { getPool } = await import('../api/_lib/db.js');
+  const { setMailTransport } = await import('../api/_lib/mail.js');
+  const { csrfFor, sha256 } = await import('../api/_lib/adminSecurity.js');
+  const { PACE, processCampaigns, sendNext, setWaker } = await import('../api/_lib/newsletter/campaigns.js');
+  const { runAuto } = await import('../api/_lib/newsletter/auto.js');
+  const { runGuide } = await import('../api/_lib/newsletter/guide.js');
+  const { saveConfig } = await import('../api/_lib/newsletter/config.js');
+  const { GUIDE_FILE, GUIDE_URL } = await import('../api/_lib/newsletter/core.js');
+  const admin = (await import('../api/admin.js')).default;
+  const pool = getPool(), ORIGIN = 'https://www.capacero3d.com';
+  const call = async (method, p, { body, query = {}, cookie, ip = '1.1.1.1' } = {}) => {
+    const out = { status: 200, headers: {}, body: null };
+    const res = { setHeader(k, v) { out.headers[k.toLowerCase()] = v; return res; }, status(s) { out.status = s; return res; }, send(b) { out.body = b; return res; }, json(b) { out.body = b; return res; }, end() { return res; } };
+    await admin({ method, query: { p, ...query }, body, headers: { host: 'www.capacero3d.com', origin: ORIGIN, cookie, 'x-real-ip': ip } }, res);
+    return out;
+  };
+
+  test('ventana, confirmación, guía, invitación y regalo a los que ya estaban', async (t) => {
+    t.after(() => pool.end());
+    PACE.gapMs = 0;
+    await pool.query(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;
+      CREATE TABLE settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz);
+      CREATE TABLE admin_users (id bigserial PRIMARY KEY, email text UNIQUE, password_hash text, totp_secret_enc text, last_login_at timestamptz);
+      CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
+      CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
+      CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
+    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|031|032|033|034|035|036|047)_/;
+    for (const f of fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => wanted.test(f)).sort()) await pool.query(fs.readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'));
+    let outbox = [], woken = 0;
+    setMailTransport(async (m) => { outbox.push(m); }); setWaker(() => { woken++; });
+    const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+    const signUp = async (email, source = 'web: ventana', ip = email) => {
+      outbox = []; assert.equal((await call('POST', 'newsletter/alta', { ip, body: { name: 'Eva', email, consent: true, tracking: true, elapsed: 5000, source } })).status, 200);
+      const mail = outbox[0]; outbox = []; return { mail, ok: () => call('POST', 'newsletter/confirmar', { body: { t: /confirmar\?t=([\w-]+)/.exec(mail.text)[1] } }) };
+    };
+    const at = (day, h = 18) => new Date(`${day}T${String(h - 1).padStart(2, '0')}:40:00Z`); // hora de Madrid en invierno
+    await pool.query(`INSERT INTO subscribers (email, first_name, status, consent_marketing, tracking_ok) VALUES ('antes@x.es', 'Luis', 'active', true, true)`);
+
+    // Una campaña grande a medias no retrasa la guía
+    const { rows: [big] } = await pool.query(`INSERT INTO email_campaigns (subject, body, audience, status, started_at) VALUES ('Grande', 'x', 'all', 'sending', now() - interval '1 hour') RETURNING id`);
+    await pool.query(`INSERT INTO email_deliveries (campaign_id, subscriber_id) SELECT $1, id FROM subscribers`, [big.id]);
+
+    // El email de confirmación habla de la guía solo a quien la pide en la ventana
+    const eva = await signUp('eva@x.es');
+    assert.match(eva.mail.subject, /te mando la guía/); assert.match(eva.mail.html, /Confirmar y recibir la guía/);
+    const linea = await signUp('linea@x.es', 'web: portada'); assert.doesNotMatch(linea.mail.subject, /guía/);
+    assert.equal((await one(`SELECT count(*)::int n FROM email_campaigns WHERE kind = 'guia1'`)).n, 0, 'sin confirmar no sale nada');
+    assert.match((await eva.ok()).body, /La guía va de camino/); assert.equal(woken, 1); assert.equal(outbox.length, 0, 'la página no espera al envío');
+    await sendNext(pool);
+    assert.equal(outbox[0].to, 'eva@x.es', 'la guía se adelanta'); assert.equal(outbox[0].subject, 'Aquí tienes tu guía, Eva'); assert.ok(outbox[0].text.includes(GUIDE_URL)); assert.match(outbox[0].text, /Hazte miembro/);
+    assert.match(outbox[0].html, /<a href="[^"]*newsletter%2Fguia"><img src="[^"]*guia-por-que-ha-fallado\.jpg"/); assert.ok(outbox[0].headers['List-Unsubscribe']);
+    const guideMail = outbox[0];
+    assert.match((await eva.ok()).body, /Ya habías/); await linea.ok(); await processCampaigns(pool);
+    assert.deepEqual(outbox.map(m => m.to), ['eva@x.es', 'linea@x.es', 'antes@x.es'], 'una guía por persona');
+    assert.equal((await one(`SELECT status FROM email_campaigns WHERE kind = 'guia1'`)).status, 'sent');
+
+    // Quien la vuelve a pedir la recibe otra vez, en el mismo envío
+    await (await signUp('eva@x.es')).ok(); await processCampaigns(pool); assert.deepEqual(outbox.map(m => m.to), ['eva@x.es']);
+    assert.equal((await one(`SELECT count(*)::int n FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id WHERE c.kind = 'guia1'`)).n, 2);
+
+    // Descarga: el clic se apunta a la persona y el total cuenta; desde una prueba, no
+    const link = (html) => { const [, d, u] = /newsletter\/c\?d=([\w.-]+)&amp;u=([^"]*guia)"/.exec(html); return { d, u: decodeURIComponent(u) }; };
+    const total = async () => (await one(`SELECT coalesce(sum(n), 0)::int n FROM newsletter_stats WHERE place = 'guia'`)).n;
+    const follow = async (q) => { const hop = await call('GET', 'newsletter/c', { query: q }), u = new URL(hop.headers.location); assert.equal(u.origin + u.pathname, GUIDE_URL); return call('GET', 'newsletter/guia', { query: Object.fromEntries(u.searchParams) }); };
+    { const r = await follow(link(guideMail.html)); assert.equal(r.status, 302); assert.equal(r.headers.location, GUIDE_FILE); assert.ok(fs.existsSync(new URL(`../public${GUIDE_FILE}`, import.meta.url))); assert.equal(await total(), 1); }
+
+    // Panel: textos, prueba, etiquetas y recuento
+    const token = crypto.randomBytes(32).toString('base64url'), u = await one(`INSERT INTO admin_users (email, password_hash, totp_secret_enc) VALUES ('admin@x.es','x','x') RETURNING id`);
+    await pool.query(`INSERT INTO admin_sessions (admin_id, token_hash, expires_at) VALUES ($1,$2, now() + interval '1 hour')`, [u.id, sha256(token)]);
+    const cookie = `__Host-cc_admin=${token}`, post = (p, body) => call('POST', p, { cookie, body: { csrf: csrfFor(token), ...body } }), tpl = async (kind) => one('SELECT * FROM email_templates WHERE kind = $1 AND topic = \'Guía\'', [kind]);
+    outbox = []; await post('emails/template-test', { id: (await tpl('guia1')).id }); await follow(link(outbox[0].html)); assert.equal(await total(), 1, 'una prueba no cuenta');
+    { const { body } = await call('GET', 'emails/templates', { cookie, query: { topic: 'Guía' } }); assert.match(body, /al confirmar el alta/); assert.match(body, /a los dos días/); assert.match(body, /solo quien no la ha pedido/); }
+    { const { body } = await call('GET', 'emails/stats', { cookie }); assert.match(body, /Les llegó la guía<\/td><td>2</); assert.match(body, /La descargaron<\/td><td>1 <span class="mut">50 %/); assert.match(body, /Descargas en total: <b>1</); }
+
+    // Bienvenida: ese día y los dos siguientes no llega ningún automático; el tercero ya sí
+    await saveConfig(pool, { on: true, since: '2027-01-01T00:00:00Z', every: 1, max: 7, pauses: [{ from: '2027-01-01', to: '2027-02-28' }] });
+    await pool.query(`UPDATE email_campaigns SET started_at = '2026-06-01'; UPDATE subscribers SET guide_at = '2027-01-10T23:30:00Z' WHERE guide_at IS NOT NULL`); // en Madrid ya es día 11
+    const invite = async (d, h) => { outbox = []; const r = await runGuide(pool, at(d, h)); await processCampaigns(pool); return [r.invited, outbox.map(m => m.to).sort()]; };
+    assert.deepEqual(await invite('2027-01-12'), [0, []]); assert.deepEqual(await invite('2027-01-13', 12), [0, []], 'a su hora'); assert.deepEqual(await invite('2027-01-19'), [0, []], 'demasiado tarde');
+    await pool.query(`UPDATE subscribers SET status = 'unsubscribed' WHERE email = 'linea@x.es'`);
+    assert.deepEqual(await invite('2027-01-13'), [1, ['eva@x.es']], 'sale aunque el calendario esté en pausa'); assert.match(outbox[0].subject, /encontrado tu fallo/); assert.match(outbox[0].html, /Ver los niveles/); assert.doesNotMatch(outbox[0].html, />Hazte miembro</, 'la membresía se pide una sola vez');
+    assert.deepEqual(await invite('2027-01-14'), [0, []], 'una sola vez');
+    await (await signUp('eva@x.es', undefined, 'otra')).ok(); await processCampaigns(pool); assert.deepEqual(await invite('2027-01-14'), [0, []], 'volver a pedir la guía no repite la invitación');
+
+    // El regalo solo llega a quien ya estaba, en su día fijado
+    await saveConfig(pool, { pauses: [] });
+    assert.equal((await one(`SELECT to_char(day, 'YYYY-MM-DD') d FROM email_plan`)).d, '2027-01-08');
+    outbox = []; const r = await runAuto(pool, at('2027-01-08')); await processCampaigns(pool); assert.equal(r.total, 1); assert.equal(outbox[0].to, 'antes@x.es'); assert.equal(outbox[0].subject, 'Te regalo una guía, Luis');
+    await pool.query(`UPDATE email_templates SET approved = kind = 'cola' AND position IN (2, 3), youtube_id = NULL`);
+    const auto = async (d) => { outbox = []; await runAuto(pool, at(d)); await processCampaigns(pool); return outbox.map(m => m.to).sort(); };
+    assert.deepEqual(await auto('2027-01-13'), ['antes@x.es'], 'nadie recibe dos emails el mismo día'); assert.deepEqual(await auto('2027-01-14'), ['antes@x.es', 'eva@x.es']);
+
+    // Con la plantilla sin aprobar, el alta sigue funcionando y no promete nada
+    assert.match((await (await signUp('nueva@x.es')).ok()).body, /ya estás dentro/); setWaker(null);
+  });
+}

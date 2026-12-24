@@ -6,6 +6,7 @@ import { runSync } from './_lib/sync.js';
 import { releaseDueVideos } from './_lib/delay.js';
 import { processDueNotifications } from './_lib/push.js';
 import { dispatch } from './_lib/newsletter/campaigns.js';
+import { runGuide } from './_lib/newsletter/guide.js';
 import { runAuto } from './_lib/newsletter/auto.js';
 import { collectBounces } from './_lib/newsletter/bounces.js';
 import { getConfig } from './_lib/newsletter/config.js';
@@ -29,9 +30,10 @@ export default async function handler(req, res) {
     const newsletter = async () => {
       // Antes de enviar se recogen los rebotes: a una dirección que no existe no se le insiste.
       const bounces = await collectBounces(pool).catch(err => { console.error('newsletter bounces error:', err); return null; });
+      const guide = await runGuide(pool).catch(err => { console.error('newsletter guide error:', err); return null; });
       const auto = await runAuto(pool).catch(err => { console.error('newsletter auto error:', err); return null; });
       const sent = await dispatch(pool, Math.max(5000, 45000 - (Date.now() - started))).catch(err => { console.error('newsletter error:', err); return null; });
-      return { bounces, auto, sent };
+      return { bounces, guide, auto, sent };
     };
     const newsletterOn = await getConfig(pool).then(c => c.on).catch(() => false);
     await purgeRequests(pool).catch(err => console.error('newsletter purge error:', err));
