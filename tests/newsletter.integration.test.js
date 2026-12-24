@@ -108,7 +108,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     const cookie = `__Host-cc_admin=${token}`;
     const post = async (p, body) => decodeURIComponent((await call('POST', p, { cookie, body: { csrf: csrfFor(token), ...body } })).headers.location);
     assert.equal((await call('POST', 'emails/send', { body: { id: 1 } })).headers.location, '/admin/login');
-    assert.match(await post('emails/save', { subject: 'Hola', body: 'Nuevo **vídeo**', audience: 'all' }), /guardado/);
+    assert.match(await post('emails/save', { subject: 'Hola', body: 'Nuevo **vídeo** [aquí](https://www.youtube.com/@CapaCero0)', audience: 'all' }), /guardado/);
     const id = (await pool.query('SELECT id FROM email_campaigns')).rows[0].id;
     const list = await call('GET', 'emails', { cookie });
     assert.equal(list.status, 200); assert.match(list.body, /Enviar a 4 personas/);
@@ -116,6 +116,9 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     outbox = [];
     assert.match(await post('emails/test', { id }), /admin@x\.es/);
     assert.equal(outbox[0].to, 'admin@x.es');
+    // Los enlaces de una prueba pasan por el contador como los de verdad: llevan a su destino y no apuntan nada
+    { const [, d, u] = /newsletter\/c\?d=([\w.-]+)&amp;u=([^"]+)/.exec(outbox[0].html), n = async () => (await pool.query('SELECT count(*)::int n FROM email_events')).rows[0].n, had = await n();
+      const go = await call('GET', 'newsletter/c', { query: { d, u: decodeURIComponent(u) } }); assert.equal(go.status, 302); assert.equal(go.headers.location, 'https://www.youtube.com/@CapaCero0'); assert.equal(await n(), had); }
     // El enlace de baja de una prueba recorre la baja entera sin tocar a nadie
     {
       const before = await subs(), t0 = /baja\?t=([\w.-]+)/.exec(outbox[0].text)[1];

@@ -38,7 +38,7 @@ export const CAN_RECEIVE = `s.status = 'active' AND s.consent_marketing AND s.re
 export const ADMIN_TRACKING = 'Medido por decisión del administrador, sin aceptación de la persona';
 /** Los de la lista del curso: aceptaron allí, no en la casilla de la web. */
 export const COURSE_TRACKING = 'Aceptó al apuntarse al curso, según Alfonso';
-/** Id de los emails de prueba y vistas previas: su enlace recorre toda la baja sin tocar a ningún suscriptor. */
+/** Id de los emails de prueba y vistas previas: su baja y sus enlaces hacen el mismo recorrido que los de verdad, sin tocar a ningún suscriptor ni contar nada. */
 export const TEST_ID = '0';
 
 // ---------- Estadísticas: aperturas y clics, con la dirección de destino firmada para que nadie la cambie ----------
