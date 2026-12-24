@@ -1,0 +1,32 @@
+// api/_lib/messages/join.js - Enlace corto /unirme/<red>: suma una pulsación y redirige a la página de miembros del canal.
+// Solo se guarda un recuento por día y red; ningún dato de quien pulsa.
+import { JOIN_URL } from '../access/core.js';
+
+export const SHORT_LINK = 'https://www.capacero3d.com/unirme';
+export const NETWORKS = { ig: 'Instagram', fb: 'Facebook', tiktok: 'TikTok', yt: 'YouTube' };
+
+// Robots que abren los enlaces para la vista previa del chat. Los navegadores internos de las apps (Instagram, FBAN, BytedanceWebview) sí son personas.
+const BOTS = /bot\b|bot\/|crawl|spider|preview|facebookexternalhit|facebookcatalog|meta-external|whatsapp\/|slack|embedly|headless|lighthouse|curl|wget|python|okhttp|go-http|node-fetch|axios|java\/|scrap|googleother|google-/i;
+export function isPerson(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  const purpose = `${req.headers['sec-purpose'] || ''} ${req.headers.purpose || ''}`;
+  return req.method === 'GET' && ua.length > 20 && !BOTS.test(ua) && !/prefetch|preview/i.test(purpose);
+}
+
+/** Redirige siempre, aunque la base de datos falle o tarde: contar nunca debe hacer esperar a quien va a unirse. */
+export async function joinRedirect(req, res, net, getPool) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(405).end();
+  if (isPerson(req)) {
+    const network = Object.hasOwn(NETWORKS, net) ? net : 'otro';
+    let timer;
+    const count = (async () => getPool().query(
+      `INSERT INTO join_clicks (day, network, clicks) VALUES ((now() AT TIME ZONE 'Europe/Madrid')::date, $1, 1)
+       ON CONFLICT (day, network) DO UPDATE SET clicks = join_clicks.clicks + 1`, [network]))().catch(err => console.error('unirme:', err.message));
+    await Promise.race([count, new Promise(r => { timer = setTimeout(r, 2000); })]);
+    clearTimeout(timer);
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Location', JOIN_URL);
+  return res.status(302).end();
+}
