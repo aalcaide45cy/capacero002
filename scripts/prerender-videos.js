@@ -400,13 +400,21 @@ function prerender() {
   prerenderStaticPages(templateHtml);
 }
 
-/** Páginas estáticas indexables (hoy solo privacidad): cada una con su propio canonical, no el de la home. */
+/** Páginas estáticas indexables (privacidad y la guía gratis): cada una con su propio canonical, no el de la home. */
 function prerenderStaticPages(templateHtml) {
   const pages = [
     {
       path: 'politica-privacidad',
       title: 'Política de privacidad y cookies | Capa Cero 3D',
       description: 'Política de privacidad y cookies de Capa Cero 3D: qué datos se tratan, para qué y cómo gestionar tus preferencias.',
+      crumb: 'Política de privacidad',
+    },
+    {
+      path: 'guia',
+      title: 'Guía gratis: 10 fallos de la impresión 3D | Capa Cero 3D',
+      description: '¿Se te despega, hace hilos o sale a medias? Llévate gratis la guía con los 10 fallos más típicos y cómo arreglarlos.',
+      crumb: 'Guía gratis',
+      image: { path: '/email/guia-por-que-ha-fallado.jpg', width: 1200, height: 675, alt: 'Portada y páginas de la guía «¿Por qué ha fallado?»' },
     },
   ];
   for (const page of pages) {
@@ -417,7 +425,7 @@ function prerenderStaticPages(templateHtml) {
         '@type': 'BreadcrumbList',
         itemListElement: [
           { '@type': 'ListItem', position: 1, name: 'Inicio', item: 'https://www.capacero3d.com/' },
-          { '@type': 'ListItem', position: 2, name: 'Política de privacidad', item: url },
+          { '@type': 'ListItem', position: 2, name: page.crumb, item: url },
         ],
       }],
     };
@@ -430,6 +438,16 @@ function prerenderStaticPages(templateHtml) {
       .replace(/<meta\s+property=["']og:url["']\s+content=["'][\s\S]*?["']\s*\/?>/i, `<meta property="og:url" content="${url}" />`)
       .replace(/<script\s+type=["']application\/ld\+json["']\s+id=["']seo-jsonld["']>[\s\S]*?<\/script>/i,
         `<script type="application/ld+json" id="seo-jsonld">\n${JSON.stringify(crumbs, null, 2)}\n  </script>`);
+    if (page.image) {
+      const src = `https://www.capacero3d.com${page.image.path}`;
+      html = html
+        .replace(/(<meta\s+(?:property|name)=["'](?:og:image|og:image:secure_url|twitter:image)["']\s+content=["'])[^"']*/gi, `$1${src}`)
+        .replace(/(<meta\s+property=["']og:image:width["']\s+content=["'])[^"']*/i, `$1${page.image.width}`)
+        .replace(/(<meta\s+property=["']og:image:height["']\s+content=["'])[^"']*/i, `$1${page.image.height}`)
+        .replace(/(<meta\s+property=["']og:image:alt["']\s+content=["'])[^"']*/i, `$1${escapeHtml(page.image.alt)}`)
+        .replace(/(<meta\s+name=["']twitter:title["']\s+content=["'])[^"']*/i, `$1${escapeHtml(page.title)}`)
+        .replace(/(<meta\s+name=["']twitter:description["']\s+content=["'])[^"']*/i, `$1${escapeHtml(page.description)}`);
+    }
     const dir = path.resolve(DIST_DIR, page.path);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'index.html'), html, 'utf-8');

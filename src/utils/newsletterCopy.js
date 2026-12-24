@@ -3,9 +3,11 @@
 export const CONSENT_COPY = 'Acepto recibir emails de Capa Cero 3D, según la política de privacidad';
 
 // Recuentos de Estadísticas: de dónde viene el alta y los pasos que cuenta el navegador, en orden.
-export const SIGNUP_PLACES = { 'web: portada': 'linea', 'web: ventana': 'ventana' };
+export const SIGNUP_PLACES = { 'web: portada': 'linea', 'web: ventana': 'ventana', 'web: guia': 'enlace' };
 // Quien se apunta desde aquí lo hace por la guía: el email de confirmación se lo recuerda.
 export const GUIDE_SOURCE = 'web: ventana';
+/** Página /guia, el enlace que va en los vídeos de YouTube. */
+export const GUIDE_LINK_SOURCE = 'web: guia';
 export const SIGNUP_STEPS = ['view', 'open', 'fill', 'sent'];
 
 // La frase que cambia en cada visita, delante de «Trucos por email, gratis.». Unas 20 letras como mucho, para que en el móvil no pase de dos líneas. Sin punto final.

@@ -32,9 +32,9 @@
 
 ## Guía gratis («¿Por qué ha fallado?»)
 
-Es el gancho de la ventana (`POPUP_COPY`). La línea del buscador no la ofrece. Código en `api/_lib/newsletter/guide.js`, migración 047.
+Es el gancho de la ventana (`POPUP_COPY`) y de la página `/guia` (`GuidePage.jsx`), el enlace corto para YouTube: https://www.capacero3d.com/guia. La línea del buscador no la ofrece, pero quien se apunta ahí también la recibe. Código en `api/_lib/newsletter/guide.js`, migración 047.
 
-1. Quien se apunta desde la ventana recibe la confirmación en su versión con guía. Al confirmar se le envía `guia1` enseguida, por delante de otros envíos, y se apunta `subscribers.guide_at`.
+1. Quien se apunta desde la ventana o desde `/guia` recibe la confirmación en su versión con guía. Al confirmar se le envía `guia1` enseguida, por delante de otros envíos, y se apunta `subscribers.guide_at`.
 2. Dos días después, a la hora de los envíos, recibe `guia2`, que invita a hacerse miembro. Solo con el envío automático encendido. No se retrasa por las pausas del calendario; si pasan más de 7 días, ya no sale.
 3. Mientras dura esa bienvenida (`WELCOME_DAYS`) no recibe los emails automáticos, para no juntar dos.
 4. Quien ya estaba en la lista la recibe con la plantilla 518 (`audience = 'sin_guia'`), fijada el 8-1-2027 en el calendario.
@@ -53,4 +53,4 @@ La parte en negrita cambia en cada visita. Las 150 frases están en `LINE_HOOKS`
 
 ## Recuentos de captación
 
-`newsletter_stats` guarda, por día, sitio (línea o ventana) y frase, cuántas veces se ve, se abre, se empieza a escribir, se envía, se confirma y se cierra. El navegador lo junta en memoria (`src/utils/signupStats.js`) y viaja dentro del envío de la sesión a `/api/track`, así que no añade peticiones y solo cuenta con permiso de cookies. `confirm` usa la misma población que los demás pasos; `total` son todas las altas confirmadas. Se ve en `/admin/emails/stats`.
+`newsletter_stats` guarda, por día, sitio (línea, ventana o enlace de la guía) y frase, cuántas veces se ve, se abre, se empieza a escribir, se envía, se confirma y se cierra. El navegador lo junta en memoria (`src/utils/signupStats.js`) y viaja dentro del envío de la sesión a `/api/track`, así que no añade peticiones y solo cuenta con permiso de cookies. `confirm` usa la misma población que los demás pasos; `total` son todas las altas confirmadas. Se ve en `/admin/emails/stats`.

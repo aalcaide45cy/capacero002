@@ -26,6 +26,7 @@ Vite build ──► scripts/prerender-videos.js ──► dist/video/<slug>/ind
 | `/tp`, `/tp/monitor`, `/tp/monitor-obs` | Teleprompter y monitor de cámara remota | No |
 | `/editor` | Editor Markdown | No |
 | `/estadisticas` | Panel privado de analíticas (contraseña) | No |
+| `/guia` | Guía gratis en PDF a cambio del email; enlace para los vídeos de YouTube | Sí |
 | `/unirme`, `/unirme/ig`, `fb`, `tiktok`, `yt` | Enlace corto para hacerse miembro: cuenta la pulsación por red y redirige a YouTube | No |
 | `/admin` | Panel de administración (contraseña + TOTP) | No |
 

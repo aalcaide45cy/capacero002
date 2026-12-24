@@ -53,6 +53,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
     // El email de confirmación habla de la guía solo a quien la pide en la ventana
     const eva = await signUp('eva@x.es');
     assert.match(eva.mail.subject, /te mando la guía/); assert.match(eva.mail.html, /Confirmar y recibir la guía/);
+    assert.match((await signUp('enlace@x.es', 'web: guia')).mail.subject, /te mando la guía/);
     const linea = await signUp('linea@x.es', 'web: portada'); assert.doesNotMatch(linea.mail.subject, /guía/);
     assert.equal((await one(`SELECT count(*)::int n FROM email_campaigns WHERE kind = 'guia1'`)).n, 0, 'sin confirmar no sale nada');
     assert.match((await eva.ok()).body, /La guía va de camino/); assert.equal(woken, 1); assert.equal(outbox.length, 0, 'la página no espera al envío');

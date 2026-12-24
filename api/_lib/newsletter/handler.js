@@ -7,7 +7,7 @@ import { GUIDE_FILE, GUIDE_URL, INTERESTS, MAIL_BASE, cleanEmail, confirmEmail, 
 import { addCounts, placeOf } from './signupStats.js';
 import { wake } from './campaigns.js';
 import { enqueue } from './guide.js';
-import { CONSENT_COPY, GUIDE_SOURCE, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
+import { CONSENT_COPY, GUIDE_LINK_SOURCE, GUIDE_SOURCE, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
 import { ORIGINS } from '../origins.js';
 
 const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
@@ -78,7 +78,7 @@ async function subscribe(pool, req, res) {
     `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
     [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true]);
   try {
-    await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso'), guide: b.source === GUIDE_SOURCE }) });
+    await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso'), guide: [GUIDE_SOURCE, GUIDE_LINK_SOURCE].includes(b.source) }) });
   } catch (err) {
     console.error('newsletter confirm mail error:', err.message);
     await pool.query('DELETE FROM newsletter_requests WHERE id = $1', [rows[0].id]);
