@@ -3,7 +3,7 @@ import { mailConfigured } from '../mail.js';
 import { campaignVideo, startCampaign } from './campaigns.js';
 import { getConfig } from './config.js';
 import { oneLine, youtubeUrl } from './core.js';
-import { isPaused, loadPlan, queueBlock, queueList, sendableTemplate, sentInWeek, weekday } from './schedule.js';
+import { fillYear, greetingOn, isPaused, loadPlan, queueBlock, queueList, sendableTemplate, sentInWeek, weekday } from './schedule.js';
 import { fillVideo, isSponsored, videoFields } from './videoText.js';
 
 const TZ = 'Europe/Madrid';
@@ -47,10 +47,12 @@ export function withExtras(body, extras) {
   return /^\{video\}$/m.test(body) ? body.replace(/^\{video\}$/m, (m) => `${m}\n\n${block}`) : `${body}\n\n{video}\n\n${block}`;
 }
 
-/** Qué toca hoy. Lo fijado a mano en el calendario va primero; después los vídeos nuevos y, si no hay, la cola. */
+/** Qué toca hoy. Las felicitaciones mandan siempre, también en pausa; luego va lo fijado a mano en el calendario; después los vídeos nuevos y, si no hay, la cola. */
 async function choose(pool, cfg, { day }) {
+  const plan = await loadPlan(pool, cfg, day), greeting = greetingOn(plan, day);
+  const g = greeting && await sendableTemplate(pool, greeting.id);
+  if (g) return { t: { ...g, ...Object.fromEntries(['subject', 'preheader', 'body'].map(k => [k, fillYear(g[k], day)])) }, youtubeId: g.youtube_id };
   if (isPaused(cfg, day)) return { skipped: 'pausa' };
-  const plan = await loadPlan(pool, cfg, day);
   const pinned = plan.pins.has(day) && await sendableTemplate(pool, plan.pins.get(day).id);
   if (pinned) return { t: pinned, youtubeId: pinned.youtube_id };
   if (sentInWeek(plan, day) >= cfg.max) return { skipped: 'tope semanal' };

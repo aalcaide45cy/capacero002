@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULTS } from '../api/_lib/newsletter/config.js';
-import { project, queueBlock, weekday } from '../api/_lib/newsletter/schedule.js';
+import { fillYear, nextYearly, project, queueBlock, weekday } from '../api/_lib/newsletter/schedule.js';
 
 const plan = (o = {}) => ({ pins: new Map(), skips: new Set(), last: null, sent: [], ...o });
 const queue = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1 }));
@@ -26,6 +26,18 @@ test('calendario: fijar, quitar y pausar', () => {
   assert.deepEqual(run({}, plan({ skips: new Set(['2027-01-04']) }), '2027-01-01', '2027-01-10'), ['01-01:1', '01-07:2', '01-10:3']);
   assert.equal(queueBlock(DEFAULTS, plan({ skips: new Set(['2027-01-04']) }), '2027-01-04'), 'quitado a mano');
   assert.deepEqual(run({ pauses: [{ from: '2027-01-03', to: '2027-01-08' }] }, plan(), '2027-01-01', '2027-01-12'), ['01-01:1', '01-09:2', '01-12:3']);
+});
+
+test('felicitaciones: cada año en su día, por encima de pausas y de lo fijado', () => {
+  const greetings = new Map([['12-24', { id: 'N', subject: 'Feliz Navidad' }], ['12-31', { id: 'F', subject: 'Feliz {año_nuevo}' }], ['01-05', { id: 'R', subject: 'Reyes' }]]), pins = new Map([['2027-01-02', { id: 'C' }], ['2026-12-31', { id: 'X' }]]);
+  const cfg = { ...DEFAULTS, pauses: [{ from: '2026-12-24', to: '2027-01-01' }] }, all = project(cfg, plan({ greetings, pins }), queue(200), '2026-12-24', '2028-01-05');
+  assert.deepEqual(all.slice(0, 6).map(e => `${e.day}:${e.t.id}`), ['2026-12-24:N', '2026-12-31:F', '2027-01-02:C', '2027-01-05:R', '2027-01-08:1', '2027-01-11:2']);
+  assert.equal(all[1].t.subject, 'Feliz 2027');
+  assert.deepEqual(all.filter(e => e.greeting).map(e => e.day), ['2026-12-24', '2026-12-31', '2027-01-05', '2027-12-24', '2027-12-31', '2028-01-05']);
+  assert.equal(new Set(all.map(e => e.day)).size, all.length);
+  assert.deepEqual(project(cfg, plan({ greetings, skips: new Set(['2026-12-24']) }), [], '2026-12-24', '2026-12-31').map(e => e.t.id), ['F'], 'se puede quitar un día');
+  assert.equal(fillYear('{año} y {año_nuevo}', '2026-12-31'), '2026 y 2027');
+  assert.deepEqual([nextYearly('12-24', '2026-12-24'), nextYearly('01-05', '2026-12-24')], ['2026-12-24', '2027-01-05']);
 });
 
 test('calendario: mil plantillas se reparten rápido y sin repetir', () => {
