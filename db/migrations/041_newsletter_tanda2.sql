@@ -175,7 +175,7 @@ Lo cuento porque nadie lo pone en la caja y la gente mete la impresora en el dor
 
 Alfonso
 
-PD: ventila al terminar y no durante, si imprimes con ABS. Las corrientes le sientan fatal.$t$),
+PD: con ABS, que el aire se renueve en la habitación pero sin soplar sobre la impresora. Las corrientes le sientan fatal a la pieza.$t$),
 ('cola', 130, 'Proyectos', '/email/tope-de-puerta.jpg', 'Tope de puerta', 'Diez gramos de plástico contra un portazo.',
 $t$Hola, {nombre}:
 
