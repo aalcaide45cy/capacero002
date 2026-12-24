@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
-import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, UNSUB_REASONS, readTrack, readUnsubToken } from './core.js';
+import { INTERESTS, MAIL_BASE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, UNSUB_REASONS, readTrack, readUnsubToken } from './core.js';
 import { addCounts, placeOf } from './signupStats.js';
 import { CONSENT_COPY, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
 import { ORIGINS } from '../origins.js';
@@ -75,9 +75,8 @@ async function subscribe(pool, req, res) {
   const { rows } = await pool.query(
     `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
     [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true]);
-  const base = origin === 'https://capacero3d.com' ? SITE : origin;
   try {
-    await sendMail({ to: email, ...confirmEmail(`${base}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso') }) });
+    await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso') }) });
   } catch (err) {
     console.error('newsletter confirm mail error:', err.message);
     await pool.query('DELETE FROM newsletter_requests WHERE id = $1', [rows[0].id]);

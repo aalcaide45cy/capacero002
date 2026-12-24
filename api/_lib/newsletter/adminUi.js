@@ -347,7 +347,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   }
   async function renderTemplate(pool, t) {
     const { mail, video } = await fillTemplate(pool, t);
-    return campaignEmail(mail, video, unsubUrl(TEST_ID), { name: 'Alfonso', members: (await getConfig(pool)).members });
+    return campaignEmail(mail, video, unsubUrl(TEST_ID), { name: 'Alfonso', delivery: TEST_ID, members: (await getConfig(pool)).members });
   }
 
   const result = (r, total) => r.skipped ? ['e', 'El correo no está configurado.']
@@ -467,7 +467,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       const c = await getCampaign(pool, ctx.body.id);
       if (!c) return [BACK, 'e', 'Ese email no existe.'];
       try {
-        const mail = campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: 'Alfonso' });
+        const mail = campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: 'Alfonso', delivery: TEST_ID });
         await sendMail({ to: ctx.session.email, ...mail, subject: `[Prueba] ${mail.subject}` });
       } catch (err) { return [BACK, 'e', `No se pudo enviar la prueba: ${err.message}`]; }
       return [BACK, 'm', `Prueba enviada a ${ctx.session.email}.`];
@@ -506,7 +506,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const t = req.query.t ? await getTemplate(pool, req.query.t) : null;
     const c = t ? null : await getCampaign(pool, req.query.id);
     if (!t && !c) return res.status(404).send('No encontrado');
-    const mail = t ? await renderTemplate(pool, t) : campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: 'Alfonso', members: (c.kind !== 'manual' || c.template_id) && (await getConfig(pool)).members });
+    const mail = t ? await renderTemplate(pool, t) : campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: 'Alfonso', delivery: TEST_ID, members: (c.kind !== 'manual' || c.template_id) && (await getConfig(pool)).members });
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     return res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(mail.html.replace('<head>', '<head><base target="_blank">'));

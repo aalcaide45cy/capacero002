@@ -2,9 +2,9 @@
 import { JOIN_URL } from '../access/core.js';
 import { hmac, safeEqual } from '../adminSecurity.js';
 
-export const SITE = 'https://www.capacero3d.com';
-// Las ilustraciones se piden a la dirección propia de Cloudflare: mientras se reparte el cambio de DNS, a parte de la gente www aún le lleva a la copia de Vercel, que no tiene las nuevas.
-export const IMAGES = 'https://capacero3d.aalcaide45cy.workers.dev';
+// Todo lo que va dentro de un email (enlaces, baja, medición e imágenes) usa la dirección propia de Cloudflare: mientras se reparte el cambio de DNS,
+// a parte de la gente www aún le lleva a la copia de Vercel, que está parada y da error. Cuando el DNS esté repartido, puede volver a https://www.capacero3d.com.
+export const MAIL_BASE = 'https://capacero3d.aalcaide45cy.workers.dev';
 export const INTERESTS = ['curso'];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -31,20 +31,20 @@ export const UNSUB_REASONS = {
   recuerdo: 'No recuerdo haberme apuntado',
   otro: 'Otro motivo'
 };
-export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
+export const unsubUrl = (id, base = MAIL_BASE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
 /** Quién recibe emails: activo, con permiso y con el interruptor del panel encendido. */
 export const CAN_RECEIVE = `s.status = 'active' AND s.consent_marketing AND s.receives`;
 /** Nota de quien se mide sin haberlo aceptado (importados y añadidos a mano). Nunca lleva fecha: no hubo aceptación. */
 export const ADMIN_TRACKING = 'Medido por decisión del administrador, sin aceptación de la persona';
 /** Los de la lista del curso: aceptaron allí, no en la casilla de la web. */
 export const COURSE_TRACKING = 'Aceptó al apuntarse al curso, según Alfonso';
-/** Id de los emails de prueba y vistas previas: su enlace recorre toda la baja sin tocar a ningún suscriptor. */
+/** Id de los emails de prueba y vistas previas: su baja y sus enlaces hacen el mismo recorrido que los de verdad, sin tocar a ningún suscriptor ni contar nada. */
 export const TEST_ID = '0';
 
 // ---------- Estadísticas: aperturas y clics, con la dirección de destino firmada para que nadie la cambie ----------
 const trackSig = (id, url) => hmac(`${id}|${url}`, 'newsletter-track');
-export const openUrl = (id, base = SITE) => `${base}/newsletter/a?d=${id}.${trackSig(id, '')}`;
-export const clickUrl = (id, url, base = SITE) => `${base}/newsletter/c?d=${id}.${trackSig(id, url)}&u=${encodeURIComponent(url)}`;
+export const openUrl = (id, base = MAIL_BASE) => `${base}/newsletter/a?d=${id}.${trackSig(id, '')}`;
+export const clickUrl = (id, url, base = MAIL_BASE) => `${base}/newsletter/c?d=${id}.${trackSig(id, url)}&u=${encodeURIComponent(url)}`;
 export function readTrack(token, url = '') {
   const m = /^(\d{1,18})\.([\w-]{20,})$/.exec(String(token || ''));
   return m && safeEqual(m[2], trackSig(m[1], url)) ? m[1] : null;
@@ -64,7 +64,7 @@ export function fillName(text, name) {
 // ---------- Texto del editor: párrafos, ## títulos, listas con -, **negrita** y [enlaces](https://...) ----------
 const LINK = /\[([^\]\n]+)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)/g;
 const BUTTON = /^\[\[([^\]\n]+)\]\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/;
-const absolute = (url) => url.startsWith('/') ? SITE + url : url;
+const absolute = (url) => url.startsWith('/') ? MAIL_BASE + url : url;
 function inline(text) {
   let out = '', last = 0;
   const plain = (s) => esc(s).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -94,7 +94,7 @@ function layout({ preheader = '', hero = '', content, footer }) {
 <div style="display:none;max-height:0;overflow:hidden">${esc(preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden">
-<tr><td style="background:#0a0b10;padding:18px 26px"><a href="${SITE}/" style="color:#ffffff;text-decoration:none;font-weight:700;font-size:17px"><img src="${SITE}/logo-emblem.png" width="36" height="36" alt="" style="vertical-align:middle;border:0;margin-right:10px">Capa Cero 3D</a></td></tr>
+<tr><td style="background:#0a0b10;padding:18px 26px"><a href="${MAIL_BASE}/" style="color:#ffffff;text-decoration:none;font-weight:700;font-size:17px"><img src="${MAIL_BASE}/logo-emblem.png" width="36" height="36" alt="" style="vertical-align:middle;border:0;margin-right:10px">Capa Cero 3D</a></td></tr>
 ${hero && `<tr><td style="padding:0">${hero}</td></tr>`}
 <tr><td style="padding:28px 26px;font-size:16px;line-height:1.6">${content}</td></tr>
 <tr><td style="padding:18px 26px;border-top:1px solid #e5e7eb;font-size:12px;line-height:1.6;color:#6b7280">${footer}</td></tr>
@@ -102,7 +102,7 @@ ${hero && `<tr><td style="padding:0">${hero}</td></tr>`}
 }
 
 const NO_REPLY = 'Este buzón no se atiende: por favor, no respondas a este email.';
-const PRIVACY = `${SITE}/politica-privacidad#newsletter`;
+const PRIVACY = `${MAIL_BASE}/politica-privacidad#newsletter`;
 export const youtubeUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 
 // Vídeo que explica la membresía. En YouTube está «oculto» (solo con enlace), así que no figura entre los vídeos de la web.
@@ -136,7 +136,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const [before, ...rest] = fill(campaign.body).replace(/\r\n?/g, '\n').split(/^\s*\{video\}\s*$/m);
   const after = rest.join('\n\n');
   let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention ? `<div style="margin:28px 0 0;padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(JOIN_URL)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '');
-  const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? IMAGES + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
+  const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? MAIL_BASE + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
   let hero = picture && !greeting ? `<a href="${esc(membersUrl)}">${picture}</a>` : picture;
   if (delivery) {
     const unesc = (u) => u.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
