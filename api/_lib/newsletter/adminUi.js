@@ -1,6 +1,6 @@
 // api/_lib/newsletter/adminUi.js - /admin/emails: envíos y automatización, plantillas y estadísticas de la newsletter.
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
-import { TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl } from './core.js';
+import { TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
 import { lastQueueDay, madrid, nextTemplate, sentThisWeek } from './auto.js';
 import { getConfig, saveConfig } from './config.js';
 import { parseContacts } from './importContacts.js';
@@ -158,12 +158,14 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
 
   async function pageStats(pool, ctx) {
     if (ctx.query.id) return campaignStats(pool, ctx);
-    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }] = await Promise.all([
+    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }] = await Promise.all([
       pool.query(`SELECT ${SUMS} FROM (${DELIVERIES}) x`),
       pool.query(`SELECT c.id, c.subject, c.kind, c.started_at, ${SUMS} FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id GROUP BY c.id ORDER BY c.started_at DESC LIMIT 200`),
       pool.query(`SELECT s.email, s.first_name, s.status, max(x.first_at) last_at, ${SUMS} FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id GROUP BY s.id ORDER BY clicked DESC, opened DESC, s.id LIMIT 500`),
       pool.query(`SELECT url, count(*)::int n, count(DISTINCT delivery_id)::int people FROM email_events WHERE type = 'click' GROUP BY url ORDER BY n DESC LIMIT 20`),
-      pool.query(`SELECT extract(hour FROM first_at AT TIME ZONE 'Europe/Madrid')::int h, count(*)::int n FROM (${DELIVERIES}) x WHERE first_at IS NOT NULL GROUP BY 1 ORDER BY n DESC, h LIMIT 5`)
+      pool.query(`SELECT extract(hour FROM first_at AT TIME ZONE 'Europe/Madrid')::int h, count(*)::int n FROM (${DELIVERIES}) x WHERE first_at IS NOT NULL GROUP BY 1 ORDER BY n DESC, h LIMIT 5`),
+      pool.query('SELECT reason, count(*)::int n FROM newsletter_bajas GROUP BY reason ORDER BY reason IS NULL, n DESC'),
+      pool.query('SELECT b.reason, b.comment, b.at, s.email FROM newsletter_bajas b JOIN subscribers s ON s.id = b.subscriber_id WHERE b.comment IS NOT NULL ORDER BY b.at DESC LIMIT 100')
     ]);
     return `<h1>Estadísticas de emails</h1>${tabs(`${BACK}/stats`)}
   <div class="grid">${[['Enviados', num(t.sent)], ['Medidos', num(t.measured)], ['Abiertos', `${num(t.opened)} · ${pct(t.opened, t.measured)}`], ['Con clic', `${num(t.clicked)} · ${pct(t.clicked, t.measured)}`], ['Bajas', num(t.unsub)], ['Fallidos', num(t.failed)]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${v}</div></div>`).join('')}</div>${NOTE}
@@ -171,6 +173,8 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   ${byMail.map(r => `<tr><td><a href="/admin/emails/stats?id=${r.id}">${esc(r.subject)}</a><div class="mut">${ORIGIN[r.kind] || 'manual'} · ${fmtDate(r.started_at)}</div></td><td>${num(r.sent)}</td><td>${num(r.opened)} <span class="mut">${pct(r.opened, r.measured)}</span></td><td>${num(r.clicked)} <span class="mut">${pct(r.clicked, r.measured)}</span></td><td>${num(r.unsub)}</td><td>${num(r.failed)}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se ha enviado ninguno.</td></tr>'}</table></div>
   <div class="card scroll"><h2>Por persona</h2><p><a style="color:var(--acc)" href="/admin/emails/export">Descargar todos los datos (CSV)</a></p><table><tr><th>Persona</th><th>Recibidos</th><th>Abiertos</th><th>Con clic</th><th>Última vez</th></tr>
   ${people.map(r => `<tr><td>${esc(r.email)}<div class="mut">${esc(r.first_name || '')}${r.status === 'active' ? '' : ` ${r.status === 'unsubscribed' ? 'baja' : 'no llega'}`}</div></td><td>${num(r.sent)}</td><td>${r.opened ? num(r.opened) : `<span class="mut">${r.measured ? 'ninguno' : 'sin permiso'}</span>`}</td><td>${r.measured ? num(r.clicked) : '—'}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Sin datos.</td></tr>'}</table></div>
+  <div class="card scroll"><h2>Motivos de baja</h2><table><tr><th>Motivo</th><th>Personas</th></tr>${reasons.map(r => `<tr><td>${esc(UNSUB_REASONS[r.reason] || 'Sin motivo')}</td><td>${num(r.n)}</td></tr>`).join('') || '<tr><td colspan="2" class="mut">Nadie se ha dado de baja.</td></tr>'}</table>
+  ${comments.length ? `<table><tr><th>Comentario</th><th>Persona</th></tr>${comments.map(r => `<tr><td>${esc(r.comment)}<div class="mut">${esc(UNSUB_REASONS[r.reason] || 'Sin motivo')}</div></td><td>${esc(r.email)}<div class="mut">${fmtDate(r.at)}</div></td></tr>`).join('')}</table>` : ''}</div>
   <div class="card scroll"><h2>Enlaces más pulsados</h2><table><tr><th>Enlace</th><th>Clics</th><th>Personas</th></tr>${links.map(r => `<tr><td style="word-break:break-all">${esc(r.url)}</td><td>${num(r.n)}</td><td>${num(r.people)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Sin clics.</td></tr>'}</table>
   ${hours.length ? `<p>Horas en las que más se abren: ${hours.map(h => `${h.h}:00 (${num(h.n)})`).join(', ')}.</p>` : ''}</div>`;
   }

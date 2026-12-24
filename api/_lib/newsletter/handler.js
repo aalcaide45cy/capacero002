@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import { hmac, randomToken, sha256 } from '../adminSecurity.js';
 import { mailConfigured, sendMail } from '../mail.js';
-import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, readTrack, readUnsubToken } from './core.js';
+import { INTERESTS, SITE, cleanEmail, confirmEmail, esc, oneLine, TEST_ID, UNSUB_REASONS, readTrack, readUnsubToken } from './core.js';
 import { CONSENT_COPY } from '../../../src/utils/newsletterCopy.js';
 import { ORIGINS } from '../origins.js';
 
@@ -17,7 +17,7 @@ function html(res, title, body, status = 200, script = '') {
   res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline';${scriptSrc} base-uri 'none'; form-action 'self'; frame-ancestors 'none'`);
   res.status(status).setHeader('Content-Type', 'text/html; charset=utf-8').send(
     `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(title)} · Capa Cero 3D</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#f4f4f5;font:16px/1.5 system-ui,sans-serif;padding:20px;box-sizing:border-box}main{max-width:440px;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:28px}h1{font-size:20px;margin:0 0 10px}p{color:#a1a1aa}a{color:#38bdf8}button{background:#0ea5e9;color:#04121c;font:inherit;font-weight:600;border:0;padding:11px 18px;border-radius:10px;cursor:pointer}</style></head><body><main><h1>${esc(title)}</h1>${body}<p><a href="/">Ir a la web</a></p></main>${script ? `<script>${script}</script>` : ''}</body></html>`);
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#f4f4f5;font:16px/1.5 system-ui,sans-serif;padding:20px;box-sizing:border-box}main{max-width:440px;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:28px}h1{font-size:20px;margin:0 0 10px}p{color:#a1a1aa}a{color:#38bdf8}label{display:flex;gap:10px;align-items:center;padding:9px 0;color:#e4e4e7;cursor:pointer}input[type=radio]{width:18px;height:18px;margin:0;accent-color:#0ea5e9}textarea{width:100%;box-sizing:border-box;margin:8px 0 16px;padding:10px 12px;background:#09090b;color:#f4f4f5;border:1px solid #3f3f46;border-radius:10px;font:inherit}button{background:#0ea5e9;color:#04121c;font:inherit;font-weight:600;border:0;padding:11px 18px;border-radius:10px;cursor:pointer}</style></head><body><main><h1>${esc(title)}</h1>${body}<p><a href="/">Ir a la web</a></p></main>${script ? `<script>${script}</script>` : ''}</body></html>`);
 }
 
 async function subscribe(pool, req, res) {
@@ -30,14 +30,18 @@ async function subscribe(pool, req, res) {
   if (b.website) return res.status(200).json({ ok: true }); // campo trampa: solo lo rellenan los bots
   const email = cleanEmail(b.email), name = oneLine(b.name, 80);
   if (!email || !name || b.consent !== true) return res.status(400).json({ ok: false, error: 'datos' });
+  // Un robot envía al instante o sin este dato. El formulario espera lo que falte, así que a una persona no le afecta.
+  if (!(Number(b.elapsed) >= 2000)) return res.status(400).json({ ok: false, error: 'robot' });
   if (!mailConfigured()) return res.status(503).json({ ok: false, error: 'correo' });
 
   const ipHash = hmac(clientIp(req), 'newsletter-ip');
   const { rows: recent } = await pool.query(
     `SELECT count(*) FILTER (WHERE ip_hash = $1 AND created_at > now() - interval '1 hour')::int by_ip,
-            count(*) FILTER (WHERE lower(email) = $2 AND created_at > now() - interval '1 day')::int by_email
+            count(*) FILTER (WHERE lower(email) = $2 AND created_at > now() - interval '1 day')::int by_email,
+            (SELECT count(*) FROM newsletter_requests WHERE created_at > now() - interval '1 hour')::int by_all
      FROM newsletter_requests WHERE created_at > now() - interval '1 day' AND (ip_hash = $1 OR lower(email) = $2)`, [ipHash, email]);
-  if (recent[0].by_ip >= 5) return res.status(429).json({ ok: false, error: 'limite' });
+  // El tope general protege la reputación del buzón si un robot entra desde muchas IP.
+  if (recent[0].by_ip >= 5 || recent[0].by_all >= 100) return res.status(429).json({ ok: false, error: 'limite' });
   // Tope por dirección para que nadie use el formulario para llenar el buzón de otro. La respuesta no lo revela.
   if (recent[0].by_email >= 3) return res.status(200).json({ ok: true });
 
@@ -81,18 +85,20 @@ async function confirm(pool, req, res) {
 }
 
 /** La baja se apunta al último email recibido, para saber cuál la provocó. */
-const unsubscribeById = (db, id) => db.query(
-  `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id)
-   INSERT INTO email_events (delivery_id, type) SELECT d.id, 'unsub' FROM u JOIN email_deliveries d ON d.subscriber_id = u.id AND d.status = 'sent' ORDER BY d.attempted_at DESC LIMIT 1`, [id]);
+const unsubscribeById = (db, id, reason = null, comment = null) => db.query(
+  `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id),
+   why AS (INSERT INTO newsletter_bajas (subscriber_id, reason, comment) SELECT id, $2, $3 FROM u)
+   INSERT INTO email_events (delivery_id, type) SELECT d.id, 'unsub' FROM u JOIN email_deliveries d ON d.subscriber_id = u.id AND d.status = 'sent' ORDER BY d.attempted_at DESC LIMIT 1`, [id, reason, comment]);
 
 /** Enlace de un email de prueba: da de baja a un suscriptor inventado y lo deshace todo. ¿Ha funcionado? */
-async function rehearseUnsubscribe(pool) {
+async function rehearseUnsubscribe(pool, reason, comment) {
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
     const { rows: [s] } = await db.query(`INSERT INTO subscribers (email, status, consent_marketing) VALUES ('prueba-' || gen_random_uuid() || '@example.invalid', 'active', true) RETURNING id`);
-    await unsubscribeById(db, s.id);
-    const { rows } = await db.query(`SELECT 1 FROM subscribers WHERE id = $1 AND status = 'unsubscribed' AND NOT consent_marketing`, [s.id]);
+    await unsubscribeById(db, s.id, reason, comment);
+    const { rows } = await db.query(`SELECT 1 FROM subscribers s JOIN newsletter_bajas b ON b.subscriber_id = s.id WHERE s.id = $1 AND s.status = 'unsubscribed' AND NOT s.consent_marketing
+      AND b.reason IS NOT DISTINCT FROM $2 AND b.comment IS NOT DISTINCT FROM $3`, [s.id, reason, comment]);
     return rows.length === 1;
   } finally {
     await db.query('ROLLBACK').catch(() => {});
@@ -100,17 +106,23 @@ async function rehearseUnsubscribe(pool) {
   }
 }
 
+/** El motivo es opcional y el botón está siempre a la vista: si la baja cuesta, la gente marca el email como spam. */
+const unsubForm = (token) => `<p>Si te das de baja, dejarás de recibir los trucos y los avisos de vídeos nuevos. Antes de irte, ¿me cuentas por qué? Me ayuda a mejorar. Es opcional.</p>
+<form method="post" action="/newsletter/baja"><input type="hidden" name="t" value="${esc(token)}">${Object.entries(UNSUB_REASONS).map(([k, v]) => `<label><input type="radio" name="motivo" value="${k}">${v}</label>`).join('')}
+<textarea name="comentario" rows="2" maxlength="500" aria-label="Cuéntame más" placeholder="Cuéntame más, si quieres"></textarea><button>Darme de baja</button></form>`;
+
 async function unsubscribe(pool, req, res) {
   const token = tokenOf(req);
   const id = readUnsubToken(token);
   if (!id) return html(res, 'Enlace no válido', '<p>Usa el enlace «Darme de baja» que aparece al final de cualquiera de nuestros emails.</p>', 404);
-  if (req.method !== 'POST') return html(res, 'Darte de baja', `<p>Dejarás de recibir nuestros emails.</p>${tokenForm('baja', token, 'Darme de baja')}`);
+  if (req.method !== 'POST') return html(res, '¿Te vas?', unsubForm(token));
+  const reason = Object.hasOwn(UNSUB_REASONS, String(req.body?.motivo)) ? req.body.motivo : null, comment = oneLine(req.body?.comentario, 500) || null;
   if (id === TEST_ID) {
-    if (!await rehearseUnsubscribe(pool)) throw new Error('la baja de prueba no ha funcionado');
-    return html(res, 'La baja funciona', '<p>Este enlace venía en un email de prueba, así que no se ha dado de baja a nadie. En los emails de verdad, aquí termina la suscripción.</p>');
+    if (!await rehearseUnsubscribe(pool, reason, comment)) throw new Error('la baja de prueba no ha funcionado');
+    return html(res, 'La baja funciona', '<p>Este enlace venía en un email de prueba, así que no se ha dado de baja a nadie ni se ha guardado el motivo. En los emails de verdad, aquí termina la suscripción.</p>');
   }
-  await unsubscribeById(pool, id);
-  return html(res, 'Baja hecha', '<p>No recibirás más emails. Puedes volver a apuntarte cuando quieras.</p>');
+  await unsubscribeById(pool, id, reason, comment);
+  return html(res, 'Baja hecha', `<p>No recibirás más emails.${reason || comment ? ' Gracias por contarme el motivo.' : ''} Puedes volver a apuntarte cuando quieras.</p>`);
 }
 
 async function untrack(pool, req, res) {

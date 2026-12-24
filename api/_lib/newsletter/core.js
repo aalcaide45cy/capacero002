@@ -18,6 +18,14 @@ export function readUnsubToken(token) {
   const m = /^(\d{1,18})\.([\w-]{20,})$/.exec(String(token || ''));
   return m && safeEqual(m[2], hmac(m[1], 'newsletter-unsub')) ? m[1] : null;
 }
+/** Motivos que se ofrecen al darse de baja. No es obligatorio elegir uno. */
+export const UNSUB_REASONS = {
+  muchos: 'Recibo demasiados emails',
+  esperaba: 'No es lo que esperaba',
+  interes: 'Ya no me interesa la impresión 3D',
+  recuerdo: 'No recuerdo haberme apuntado',
+  otro: 'Otro motivo'
+};
 export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
 /** Retira el permiso de medición sin darse de baja. Usa la misma firma que la baja. */
 export const untrackUrl = (id, base = SITE) => `${base}/newsletter/medicion?t=${unsubToken(id)}`;

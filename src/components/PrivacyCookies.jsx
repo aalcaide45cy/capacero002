@@ -50,7 +50,7 @@ export default function PrivacyCookies() {
                     <h2 className="text-2xl font-bold text-white mb-4 border-b border-zinc-800 pb-2">5. Newsletter</h2>
                     <p className="text-gray-400">Si te suscribes, guardamos tu nombre y tu correo. Los usamos solo para enviarte emails de Capa Cero 3D (consejos, vídeos nuevos y la membresía del canal), y la base legal es tu consentimiento, que confirmas desde un email. Los envíos salen de nuestro propio buzón, alojado en IONOS.</p>
                     <p className="text-gray-400 mt-4"><strong className="text-gray-200">Estadísticas de los emails.</strong> Al apuntarte en el formulario, según esta política, aceptas también que veamos, persona a persona, si abres cada mensaje, con una imagen de un píxel, y qué enlaces pulsas, en cualquier dispositivo donde lo leas. Sirve para saber qué contenidos interesan. No guardamos tu dirección IP ni compartimos estos datos. Puedes retirar este permiso cuando quieras, sin darte de baja, con el enlace «No medir si abro los emails» del final de cada mensaje.</p>
-                    <p className="text-gray-400 mt-4">Puedes darte de baja con el enlace que incluye cada email. Las altas sin confirmar se borran a los 30 días.</p>
+                    <p className="text-gray-400 mt-4">Puedes darte de baja con el enlace que incluye cada email. Si quieres contarnos el motivo, lo guardamos para mejorar; no es obligatorio. Las altas sin confirmar se borran a los 30 días.</p>
                 </section>
 
                 <section>

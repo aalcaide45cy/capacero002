@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { trackEvent } from '../../utils/analytics';
 import { CONSENT_COPY } from '../../utils/newsletterCopy';
@@ -8,6 +8,11 @@ const ERRORS = {
   400: 'Revisa el nombre y el correo, y marca la casilla de consentimiento.',
   429: 'Demasiados intentos. Prueba de nuevo dentro de una hora.',
 };
+
+// La suma está desactivada para no cansar a la gente. Para recuperarla basta con ponerlo en true.
+const ASK_SUM = false;
+// El servidor descarta lo que llega antes de este tiempo: así envían los robots. A quien rellena muy rápido se le espera, sin avisos.
+const MIN_MS = 2000;
 
 /** Alta en la newsletter. La suscripción no cuenta hasta que se confirma desde el email que recibe la persona. */
 export default function NewsletterFields({ source, button = 'Apúntame', compact = false }) {
@@ -19,19 +24,23 @@ export default function NewsletterFields({ source, button = 'Apúntame', compact
   const [status, setStatus] = useState('idle'); // 'idle' | 'sending' | 'done'
   const [error, setError] = useState('');
 
+  const openedAt = useRef(performance.now());
+
   // Misma suma sencilla que en el formulario de colaboraciones.
   const sum = useMemo(() => ({ a: Math.floor(Math.random() * 8) + 2, b: Math.floor(Math.random() * 8) + 1 }), []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (Number(answer) !== sum.a + sum.b) { setError('La suma no es correcta. Inténtalo de nuevo.'); return; }
+    if (ASK_SUM && Number(answer) !== sum.a + sum.b) { setError('La suma no es correcta. Inténtalo de nuevo.'); return; }
     setError('');
     setStatus('sending');
     try {
+      const wait = MIN_MS - (performance.now() - openedAt.current);
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
       const res = await fetch('/newsletter/alta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, consent, tracking: consent, website, source }),
+        body: JSON.stringify({ name, email, consent, tracking: consent, website, source, elapsed: Math.ceil(performance.now() - openedAt.current) }),
         signal: AbortSignal.timeout(25000),
       });
       if (!res.ok) {
@@ -96,13 +105,15 @@ export default function NewsletterFields({ source, button = 'Apúntame', compact
         <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 w-4 h-4 shrink-0 accent-cyan-500" />
         <span>{CONSENT_COPY.split('política')[0]}<a href="/politica-privacidad#newsletter" className="underline hover:text-cyan-300">política de privacidad</a></span>
       </label>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <label className="flex items-center gap-2 text-sm text-zinc-300">
-          <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" aria-hidden="true" />
-          <span>¿Cuánto es <strong className="text-white">{sum.a} + {sum.b}</strong>?</span>
-          <input type="text" inputMode="numeric" autoComplete="off" required maxLength={2} placeholder="?" value={answer} onChange={(e) => setAnswer(e.target.value.replace(/\D/g, ''))} className="w-14 bg-zinc-950 border border-zinc-700 text-white text-center text-base font-bold rounded-lg px-2 py-2 focus:border-cyan-400 focus:outline-none" />
-        </label>
-        <button type="submit" disabled={status === 'sending'} className="bg-[#2575c4] hover:bg-[#2f86dc] text-white text-sm font-bold rounded-xl px-6 py-3 transition-colors cursor-pointer disabled:opacity-60">
+      <div className={`flex flex-wrap items-center gap-3 ${ASK_SUM ? 'justify-between' : ''}`}>
+        {ASK_SUM && (
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" aria-hidden="true" />
+            <span>¿Cuánto es <strong className="text-white">{sum.a} + {sum.b}</strong>?</span>
+            <input type="text" inputMode="numeric" autoComplete="off" required maxLength={2} placeholder="?" value={answer} onChange={(e) => setAnswer(e.target.value.replace(/\D/g, ''))} className="w-14 bg-zinc-950 border border-zinc-700 text-white text-center text-base font-bold rounded-lg px-2 py-2 focus:border-cyan-400 focus:outline-none" />
+          </label>
+        )}
+        <button type="submit" disabled={status === 'sending'} className={`bg-[#2575c4] hover:bg-[#2f86dc] text-white font-bold rounded-xl px-6 py-3 transition-colors cursor-pointer disabled:opacity-60 ${ASK_SUM ? 'text-sm' : 'w-full text-base'}`}>
           {status === 'sending' ? 'Enviando…' : button}
         </button>
       </div>
