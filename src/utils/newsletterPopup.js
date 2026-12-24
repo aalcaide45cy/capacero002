@@ -11,10 +11,6 @@ export function popupAllowed(now = Date.now()) {
   }
 }
 
-export function signedUp() {
-  try { return localStorage.getItem(KEY) === 'done'; } catch { return false; }
-}
-
 const save = (value) => { try { localStorage.setItem(KEY, value); } catch { /* sin almacenamiento no se muestra */ } };
 export const restPopup = (now = Date.now()) => save(String(now + REST_DAYS * 86400000));
 export const stopPopup = () => save('done');

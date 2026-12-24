@@ -1,5 +1,5 @@
 // api/_lib/newsletter/subscribersUi.js - /admin/subscribers: quién recibe los emails, con buscador, filtros y cambios en lote.
-import { CAN_RECEIVE, COURSE_TRACKING, oneLine } from './core.js';
+import { CAN_RECEIVE, COURSE_TRACKING, cleanEmail, looksMistyped, oneLine } from './core.js';
 
 const PAGE = 50, URL_BASE = '/admin/subscribers';
 const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', baja: 'Bajas y direcciones que fallan' };
@@ -48,7 +48,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   ${rows.map(r => `<tr><td class="pick"><input type="checkbox" name="ids" value="${r.id}" form="bulk" aria-label="Marcar ${esc(r.email)}"></td>
     <td><a href="/admin/emails/stats?persona=${r.id}">${esc(r.email)}</a><div class="mut">${esc([[r.first_name, r.last_name].filter(Boolean).join(' '), r.country].filter(Boolean).join(' · '))}</div></td>
     <td class="mut">${esc(r.source)}<div>${fmtDate(r.created_at)}</div></td><td>${state(r)}</td>
-    <td><div class="acts">${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="5" class="mut">Sin resultados.</td></tr>'}
+    <td><div class="acts"><a href="/admin/emails/stats?persona=${r.id}#editar">Editar</a>${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="5" class="mut">Sin resultados.</td></tr>'}
   </table>${pages > 1 ? `<div class="acts pager">${pg > 1 ? `<a href="${esc(listUrl(f, pg - 1))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(listUrl(f, pg + 1))}">Siguiente</a>` : ''}</div>` : ''}</div>
   <div class="card"><h2>Añadir suscriptor</h2><form method="post" action="${URL_BASE}/add">${csrf}
     <div class="row"><div><label>Email</label><input name="email" type="email" required></div><div><label>Nombre</label><input name="first_name" maxlength="80"></div><div><label>Origen</label><input name="source" value="manual" maxlength="60"></div></div>
@@ -78,6 +78,27 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
       await audit(pool, ctx.session, on ? 'subscribers_on' : 'subscribers_off', { n: rowCount, ...(all ? { q: f.q, st: f.st, o: f.o } : { ids: ids.slice(0, 100) }) }, ctx.ip);
       const skipped = n - rowCount, s = rowCount === 1 ? '' : 's';
       return [to, 'm', `${rowCount} persona${s} ${on ? 'activada' : 'desactivada'}${s}.${skipped ? ` ${skipped} sin cambiar: ${on ? 'se dieron de baja, su dirección falla o no han dado permiso' : 'ya estaban de baja o su dirección falla'}.` : ''}`];
+    },
+    /** Corrige los datos de una persona. No toca su permiso, su baja ni su historial. */
+    async 'subscribers/edit'(pool, ctx) {
+      const id = parseInt(ctx.body.id, 10) || 0, to = `/admin/emails/stats?persona=${id}`;
+      const { rows: [s] } = await pool.query('SELECT email, status FROM subscribers WHERE id = $1', [id]);
+      if (!s) return [URL_BASE, 'e', 'Esa persona no existe.'];
+      const email = cleanEmail(ctx.body.email), changed = email !== s.email.toLowerCase();
+      if (!email || (changed && looksMistyped(email))) return [to, 'e', 'Ese email no está bien escrito. No se ha guardado nada.'];
+      if (changed && s.status === 'unsubscribed') return [to, 'e', 'El email de quien se dio de baja no se puede cambiar.'];
+      const text = (v, max) => oneLine(v, max) || null;
+      try {
+        // Una dirección corregida deja de contar como fallida, pero queda desactivada: activarla es otra decisión.
+        await pool.query(`UPDATE subscribers SET email = CASE WHEN $6 THEN $2 ELSE email END, first_name = $3, last_name = $4, country = $5,
+            receives = CASE WHEN $6 AND status IN ('invalid','bounced') THEN false ELSE receives END, status = CASE WHEN $6 AND status IN ('invalid','bounced') THEN 'active' ELSE status END
+          WHERE id = $1`, [id, email, text(ctx.body.first_name, 80), text(ctx.body.last_name, 120), text(ctx.body.country, 60), changed]);
+      } catch (err) {
+        if (err.code === '23505') return [to, 'e', 'Ese email ya es de otra persona de la lista. No se ha guardado nada.'];
+        throw err;
+      }
+      await audit(pool, ctx.session, 'subscriber_edited', { id, email: changed }, ctx.ip);
+      return [to, 'm', changed && s.status !== 'active' ? 'Guardado. Sigue sin recibir emails: actívala en Suscriptores cuando quieras.' : 'Guardado.'];
     },
     async 'subscribers/status'(pool, ctx) {
       // Dar de baja a alguien desde el panel es definitivo, como si lo hubiera pedido: solo vuelve si se apunta otra vez.

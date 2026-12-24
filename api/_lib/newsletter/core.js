@@ -10,6 +10,8 @@ export function cleanEmail(value) {
   const email = String(value || '').trim().toLowerCase();
   return email.length <= 200 && EMAIL.test(email) ? email : null;
 }
+/** «gmail.con» tiene forma de email pero no existe: enviarle solo da rebotes. */
+export const looksMistyped = (email) => /\.(con|cmo|comm|cim)$/.test(email) || /@(gmial|gmai|gamil|hotmal|hotmai)\./.test(email);
 export const oneLine = (s, max) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
 
 // ---------- Enlace de baja (firmado, sin caducidad) ----------
@@ -98,6 +100,7 @@ ${hero && `<tr><td style="padding:0">${hero}</td></tr>`}
 </table></td></tr></table></body></html>`;
 }
 
+const NO_REPLY = 'Este buzón no se atiende: por favor, no respondas a este email.';
 const PRIVACY = `${SITE}/politica-privacidad#newsletter`;
 export const youtubeUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 
@@ -137,7 +140,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
     content = tracked(content); hero = tracked(hero);
     content += `<img src="${esc(openUrl(delivery))}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">`;
   }
-  const why = 'Emails de Capa Cero 3D (capacero3d.com). Los recibes porque te apuntaste en la web. Este buzón solo envía: las respuestas no se leen.';
+  const why = `Emails de Capa Cero 3D (capacero3d.com). Los recibes porque te apuntaste. ${NO_REPLY}`;
   return {
     subject: oneLine(fill(campaign.subject), 200),
     html: layout({
@@ -155,8 +158,8 @@ export function confirmEmail(url, { course } = {}) {
     html: layout({
       preheader: 'Falta un paso para terminar tu suscripción.',
       content: `<p style="margin:0 0 16px">¡Hola!</p><p style="margin:0 0 20px">Has pedido recibir ${what}. Confirma que este correo es tuyo:</p><p style="margin:0 0 20px">${button(url, 'Confirmar suscripción')}</p><p style="margin:0;color:#6b7280;font-size:14px">El enlace vale 7 días.</p>`,
-      footer: 'Si no has sido tú, ignora este mensaje: no te enviaremos nada más.'
+      footer: `Si no has sido tú, ignora este mensaje: no te enviaremos nada más. ${NO_REPLY}`
     }),
-    text: `Has pedido recibir ${what}. Confirma que este correo es tuyo:\n${url}\n\nEl enlace vale 7 días. Si no has sido tú, ignora este mensaje: no te enviaremos nada más.`
+    text: `Has pedido recibir ${what}. Confirma que este correo es tuyo:\n${url}\n\nEl enlace vale 7 días. Si no has sido tú, ignora este mensaje: no te enviaremos nada más. ${NO_REPLY}`
   };
 }
