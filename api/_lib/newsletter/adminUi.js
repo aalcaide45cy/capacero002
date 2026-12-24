@@ -2,6 +2,7 @@
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
 import { TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS } from './core.js';
 import { lastQueueDay, madrid, nextTemplate, sentThisWeek } from './auto.js';
+import { BOUNCES, bounceState, collectBounces } from './bounces.js';
 import { getConfig, saveConfig } from './config.js';
 import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
@@ -148,52 +149,82 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   }
 
   // Una fila por envío, con sus aperturas, clics y baja. Pulsar un enlace cuenta como abierto aunque el correo bloquee la imagen.
-  const DELIVERIES = `SELECT d.id, d.campaign_id, d.subscriber_id, d.status, d.attempted_at, d.error, d.tracked,
+  const DELIVERIES = `SELECT d.id, d.campaign_id, d.subscriber_id, d.status, d.attempted_at, d.error, d.bounce, d.tracked,
       count(e.id) FILTER (WHERE e.type = 'open')::int opens, count(e.id) FILTER (WHERE e.type = 'click')::int clicks,
       min(e.at) FILTER (WHERE e.type IN ('open','click')) first_at, coalesce(bool_or(e.type = 'unsub'), false) unsub
     FROM email_deliveries d LEFT JOIN email_events e ON e.delivery_id = d.id WHERE d.status IN ('sent','failed') GROUP BY d.id`;
-  const SUMS = `count(*) FILTER (WHERE x.status = 'sent')::int sent, count(*) FILTER (WHERE x.tracked)::int measured, count(*) FILTER (WHERE x.first_at IS NOT NULL)::int opened, count(*) FILTER (WHERE x.clicks > 0)::int clicked,
-      count(*) FILTER (WHERE x.unsub)::int unsub, count(*) FILTER (WHERE x.status = 'failed')::int failed`;
-  const NOTE = '<p class="mut">Aperturas y clics solo se miden a quien lo aceptó, y los porcentajes se calculan sobre esas personas. Las aperturas son aproximadas: algunos correos cargan las imágenes solos y otros las bloquean. Los clics son más fiables.</p>';
+  const SUMS = `count(*) FILTER (WHERE x.status = 'sent')::int sent, count(*) FILTER (WHERE x.tracked AND x.status = 'sent')::int measured, count(*) FILTER (WHERE x.first_at IS NOT NULL)::int opened, count(*) FILTER (WHERE x.clicks > 0)::int clicked,
+      count(*) FILTER (WHERE x.unsub)::int unsub, count(*) FILTER (WHERE x.status = 'failed')::int failed, count(*) FILTER (WHERE x.bounce = 'spam')::int spam`;
+  const why = (r) => r.status !== 'failed' ? '' : BOUNCES[r.bounce] || 'No se pudo enviar';
+  const personUrl = (id) => `${BACK}/stats?persona=${id}`;
+  const NOTE = '<p class="mut">Aperturas y clics solo se miden a quien lo aceptó, y los porcentajes se calculan sobre esas personas. Las aperturas son aproximadas: algunos correos cargan las imágenes solos y otros las bloquean. Los clics son más fiables.</p><p class="mut">Ningún servicio de correo dice si alguien borró un email o lo marcó como spam. Aquí sí ves los que rechazó el servidor del destinatario.</p>';
 
   async function pageStats(pool, ctx) {
     if (ctx.query.id) return campaignStats(pool, ctx);
-    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }] = await Promise.all([
+    if (ctx.query.persona) return personStats(pool, ctx);
+    const [{ rows: [t] }, { rows: byMail }, { rows: people }, { rows: links }, { rows: hours }, { rows: reasons }, { rows: comments }, { rows: bounces }, box] = await Promise.all([
       pool.query(`SELECT ${SUMS} FROM (${DELIVERIES}) x`),
       pool.query(`SELECT c.id, c.subject, c.kind, c.started_at, ${SUMS} FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id GROUP BY c.id ORDER BY c.started_at DESC LIMIT 200`),
-      pool.query(`SELECT s.email, s.first_name, s.status, max(x.first_at) last_at, ${SUMS} FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id GROUP BY s.id ORDER BY clicked DESC, opened DESC, s.id LIMIT 500`),
+      pool.query(`SELECT s.id, s.email, s.first_name, s.status, max(x.first_at) last_at, ${SUMS} FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id GROUP BY s.id ORDER BY clicked DESC, opened DESC, s.id LIMIT 500`),
       pool.query(`SELECT url, count(*)::int n, count(DISTINCT delivery_id)::int people FROM email_events WHERE type = 'click' GROUP BY url ORDER BY n DESC LIMIT 20`),
       pool.query(`SELECT extract(hour FROM first_at AT TIME ZONE 'Europe/Madrid')::int h, count(*)::int n FROM (${DELIVERIES}) x WHERE first_at IS NOT NULL GROUP BY 1 ORDER BY n DESC, h LIMIT 5`),
       pool.query('SELECT reason, count(*)::int n FROM newsletter_bajas GROUP BY reason ORDER BY reason IS NULL, n DESC'),
-      pool.query('SELECT b.reason, b.comment, b.at, s.email FROM newsletter_bajas b JOIN subscribers s ON s.id = b.subscriber_id WHERE b.comment IS NOT NULL ORDER BY b.at DESC LIMIT 100')
+      pool.query('SELECT b.reason, b.comment, b.at, s.email FROM newsletter_bajas b JOIN subscribers s ON s.id = b.subscriber_id WHERE b.comment IS NOT NULL ORDER BY b.at DESC LIMIT 100'),
+      pool.query(`SELECT x.status, x.bounce, count(*)::int n FROM (${DELIVERIES}) x WHERE x.status = 'failed' GROUP BY 1, 2 ORDER BY n DESC`),
+      bounceState(pool)
     ]);
-    return `<h1>Estadísticas de emails</h1>${tabs(`${BACK}/stats`)}
-  <div class="grid">${[['Enviados', num(t.sent)], ['Medidos', num(t.measured)], ['Abiertos', `${num(t.opened)} · ${pct(t.opened, t.measured)}`], ['Con clic', `${num(t.clicked)} · ${pct(t.clicked, t.measured)}`], ['Bajas', num(t.unsub)], ['Fallidos', num(t.failed)]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${v}</div></div>`).join('')}</div>${NOTE}
-  <div class="card scroll"><h2>Por email</h2><table><tr><th>Email</th><th>Enviados</th><th>Abiertos</th><th>Clic</th><th>Bajas</th><th>Fallidos</th></tr>
-  ${byMail.map(r => `<tr><td><a href="/admin/emails/stats?id=${r.id}">${esc(r.subject)}</a><div class="mut">${ORIGIN[r.kind] || 'manual'} · ${fmtDate(r.started_at)}</div></td><td>${num(r.sent)}</td><td>${num(r.opened)} <span class="mut">${pct(r.opened, r.measured)}</span></td><td>${num(r.clicked)} <span class="mut">${pct(r.clicked, r.measured)}</span></td><td>${num(r.unsub)}</td><td>${num(r.failed)}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se ha enviado ninguno.</td></tr>'}</table></div>
-  <div class="card scroll"><h2>Por persona</h2><p><a style="color:var(--acc)" href="/admin/emails/export">Descargar todos los datos (CSV)</a></p><table><tr><th>Persona</th><th>Recibidos</th><th>Abiertos</th><th>Con clic</th><th>Última vez</th></tr>
-  ${people.map(r => `<tr><td>${esc(r.email)}<div class="mut">${esc(r.first_name || '')}${r.status === 'active' ? '' : ` ${r.status === 'unsubscribed' ? 'baja' : 'no llega'}`}</div></td><td>${num(r.sent)}</td><td>${r.opened ? num(r.opened) : `<span class="mut">${r.measured ? 'ninguno' : 'sin permiso'}</span>`}</td><td>${r.measured ? num(r.clicked) : '—'}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Sin datos.</td></tr>'}</table></div>
+    return `<h1>Estadísticas de emails</h1>${tabs(`${BACK}/stats`)}${flashBox(ctx.query)}
+  <div class="grid">${[['Enviados', num(t.sent)], ['Medidos', num(t.measured)], ['Abiertos', `${num(t.opened)} · ${pct(t.opened, t.measured)}`], ['Con clic', `${num(t.clicked)} · ${pct(t.clicked, t.measured)}`], ['Bajas', num(t.unsub)], ['No llegaron', num(t.failed)], ['Por spam', num(t.spam)]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${v}</div></div>`).join('')}</div>${NOTE}
+  <div class="card scroll"><h2>Por email</h2><table><tr><th>Email</th><th>Enviados</th><th>Abiertos</th><th>Clic</th><th>Bajas</th><th>No llegaron</th></tr>
+  ${byMail.map(r => `<tr><td><a href="/admin/emails/stats?id=${r.id}">${esc(r.subject)}</a><div class="mut">${ORIGIN[r.kind] || 'manual'} · ${fmtDate(r.started_at)}</div></td><td>${num(r.sent)}</td><td>${num(r.opened)} <span class="mut">${pct(r.opened, r.measured)}</span></td><td>${num(r.clicked)} <span class="mut">${pct(r.clicked, r.measured)}</span></td><td>${num(r.unsub)}</td><td>${num(r.failed)}${r.spam ? `<div class="mut">${num(r.spam)} por spam</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se ha enviado ninguno.</td></tr>'}</table></div>
+  <div class="card scroll"><h2>Por persona</h2><p><a style="color:var(--acc)" href="/admin/emails/export">Descargar todos los datos (CSV)</a></p><table><tr><th>Persona</th><th>Enviados</th><th>Abiertos</th><th>Con clic</th><th>No llegaron</th><th>Última vez</th></tr>
+  ${people.map(r => `<tr><td><a href="${personUrl(r.id)}">${esc(r.email)}</a><div class="mut">${esc(r.first_name || '')}${r.status === 'active' ? '' : ` ${r.status === 'unsubscribed' ? 'baja' : 'no llega'}`}</div></td><td>${num(r.sent)}</td><td>${r.opened ? num(r.opened) : `<span class="mut">${r.measured ? 'ninguno' : 'sin permiso'}</span>`}</td><td>${r.measured ? num(r.clicked) : '—'}</td><td>${num(r.failed)}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin datos.</td></tr>'}</table></div>
+  <div class="card scroll"><h2>Por qué no llegaron</h2><table><tr><th>Motivo</th><th>Emails</th></tr>${bounces.map(r => `<tr><td>${esc(why(r))}</td><td>${num(r.n)}</td></tr>`).join('') || '<tr><td colspan="2" class="mut">Ninguno ha fallado.</td></tr>'}</table>
+  <p class="mut">Los avisos de rebote se leen solos en el buzón durante los 7 días siguientes a cada envío. ${box.error ? `<span class="bad">La última lectura falló: ${esc(box.error)}</span>` : box.at ? `Última lectura: ${fmtDate(box.at)}.` : 'Todavía no se ha leído.'}${box.unknown ? ` Avisos que no se han podido interpretar: ${num(box.unknown)}.` : ''}</p>
+  <form method="post" action="/admin/emails/bounces">${field(ctx)}<button class="sec">Leer ahora</button></form></div>
   <div class="card scroll"><h2>Motivos de baja</h2><table><tr><th>Motivo</th><th>Personas</th></tr>${reasons.map(r => `<tr><td>${esc(UNSUB_REASONS[r.reason] || 'Sin motivo')}</td><td>${num(r.n)}</td></tr>`).join('') || '<tr><td colspan="2" class="mut">Nadie se ha dado de baja.</td></tr>'}</table>
   ${comments.length ? `<table><tr><th>Comentario</th><th>Persona</th></tr>${comments.map(r => `<tr><td>${esc(r.comment)}<div class="mut">${esc(UNSUB_REASONS[r.reason] || 'Sin motivo')}</div></td><td>${esc(r.email)}<div class="mut">${fmtDate(r.at)}</div></td></tr>`).join('')}</table>` : ''}</div>
   <div class="card scroll"><h2>Enlaces más pulsados</h2><table><tr><th>Enlace</th><th>Clics</th><th>Personas</th></tr>${links.map(r => `<tr><td style="word-break:break-all">${esc(r.url)}</td><td>${num(r.n)}</td><td>${num(r.people)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Sin clics.</td></tr>'}</table>
   ${hours.length ? `<p>Horas en las que más se abren: ${hours.map(h => `${h.h}:00 (${num(h.n)})`).join(', ')}.</p>` : ''}</div>`;
   }
 
+  const opened = (r) => r.first_at ? `<span class="ok">sí</span> <span class="mut">${fmtDate(r.first_at)}${r.opens > 1 ? `, ${num(r.opens)} veces` : ''}</span>` : r.status === 'failed' ? '—' : r.tracked ? 'no' : '<span class="mut">sin permiso</span>';
+  const outcome = (r) => r.status === 'failed' ? `<span class="bad">no llegó</span><div>${esc(why(r))}</div><div class="mut">${esc(r.error || '')}</div>` : r.unsub ? 'se dio de baja' : 'enviado';
+
+  /** Todo lo que se sabe de una persona, email a email. */
+  async function personStats(pool, ctx) {
+    const { rows: [s] } = await pool.query('SELECT * FROM subscribers WHERE id = $1', [parseInt(ctx.query.persona, 10) || 0]);
+    if (!s) return `<h1>Estadísticas</h1>${tabs('')}<p>Esa persona no existe.</p>`;
+    const [{ rows }, { rows: links }, { rows: outs }] = await Promise.all([
+      pool.query(`SELECT x.*, c.subject FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id WHERE x.subscriber_id = $1 ORDER BY x.attempted_at DESC LIMIT 500`, [s.id]),
+      pool.query(`SELECT e.delivery_id, e.url, count(*)::int n, min(e.at) first_at FROM email_events e JOIN email_deliveries d ON d.id = e.delivery_id WHERE d.subscriber_id = $1 AND e.type = 'click' GROUP BY 1, 2 ORDER BY first_at`, [s.id]),
+      pool.query('SELECT reason, comment, at FROM newsletter_bajas WHERE subscriber_id = $1 ORDER BY at DESC', [s.id])
+    ]);
+    const n = (f) => rows.filter(f).length, sent = n(r => r.status === 'sent'), measured = n(r => r.tracked && r.status === 'sent');
+    const state = s.status === 'unsubscribed' ? 'de baja' : s.status === 'bounced' ? 'no le llegan, ya no se le envía' : s.consent_marketing ? 'apuntado' : 'sin apuntar a la newsletter';
+    return `<h1>${esc(s.email)}</h1>${tabs('')}
+  <p>${s.first_name ? `${esc(s.first_name)} · ` : ''}${state}${s.consent_at ? ` · alta ${fmtDate(s.consent_at)}` : ''} · ${s.tracking_ok ? 'se mide si abre y pulsa' : 'sin permiso para medir'}</p>
+  <p>${num(sent)} enviados · ${num(n(r => r.first_at))} abiertos (${pct(n(r => r.first_at), measured)}) · ${num(n(r => r.clicks))} con clic (${pct(n(r => r.clicks), measured)}) · ${num(n(r => r.status === 'failed'))} no llegaron</p>${NOTE}
+  <div class="card scroll"><table><tr><th>Email</th><th>¿Lo abrió?</th><th>Qué pulsó</th><th>Resultado</th></tr>${rows.map(r => `<tr><td><a href="${BACK}/stats?id=${r.campaign_id}">${esc(r.subject)}</a><div class="mut">${fmtDate(r.attempted_at)}</div></td>
+    <td>${opened(r)}</td><td style="word-break:break-all">${links.filter(l => l.delivery_id === r.id).map(l => `${esc(l.url)}<div class="mut">${fmtDate(l.first_at)}${l.n > 1 ? `, ${num(l.n)} veces` : ''}</div>`).join('') || '—'}</td><td>${outcome(r)}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Todavía no se le ha enviado ninguno.</td></tr>'}</table></div>
+  ${outs.length ? `<div class="card scroll"><h2>Bajas</h2><table><tr><th>Cuándo</th><th>Motivo</th></tr>${outs.map(b => `<tr><td>${fmtDate(b.at)}</td><td>${esc(UNSUB_REASONS[b.reason] || 'Sin motivo')}${b.comment ? `<div class="mut">${esc(b.comment)}</div>` : ''}</td></tr>`).join('')}</table></div>` : ''}`;
+  }
+
   async function campaignStats(pool, ctx) {
     const c = await getCampaign(pool, ctx.query.id);
     if (!c) return `<h1>Estadísticas</h1>${tabs('')}<p>Ese email no existe.</p>`;
     const { rows } = await pool.query(`SELECT x.*, s.email, s.first_name FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id WHERE x.campaign_id = $1 ORDER BY (x.clicks > 0) DESC, (x.first_at IS NOT NULL) DESC, x.first_at, s.email LIMIT 2000`, [c.id]);
-    const n = (f) => rows.filter(f).length, sent = n(r => r.status === 'sent'), measured = n(r => r.tracked);
+    const n = (f) => rows.filter(f).length, sent = n(r => r.status === 'sent'), measured = n(r => r.tracked && r.status === 'sent');
     return `<h1>${esc(c.subject)}</h1>${tabs('')}
-  <p>${num(sent)} enviados · ${num(measured)} medidos · ${num(n(r => r.first_at))} abiertos (${pct(n(r => r.first_at), measured)}) · ${num(n(r => r.clicks))} con clic (${pct(n(r => r.clicks), measured)}) · ${num(n(r => r.unsub))} bajas · ${num(n(r => r.status === 'failed'))} fallidos</p>${NOTE}
-  <div class="card scroll"><table><tr><th>Persona</th><th>¿Lo abrió?</th><th>Clics</th><th>Resultado</th></tr>${rows.map(r => `<tr><td>${esc(r.email)}<div class="mut">${esc(r.first_name || '')}</div></td>
-    <td>${r.first_at ? `<span class="ok">sí</span> <span class="mut">${fmtDate(r.first_at)}${r.opens > 1 ? `, ${num(r.opens)} veces` : ''}</span>` : r.tracked ? 'no' : '<span class="mut">sin permiso</span>'}</td><td>${r.tracked ? num(r.clicks) : '—'}</td><td>${r.status === 'failed' ? `<span class="bad">no llegó</span><div class="mut">${esc(r.error || '')}</div>` : r.unsub ? 'se dio de baja' : 'enviado'}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Sin envíos.</td></tr>'}</table></div>`;
+  <p>${num(sent)} enviados · ${num(measured)} medidos · ${num(n(r => r.first_at))} abiertos (${pct(n(r => r.first_at), measured)}) · ${num(n(r => r.clicks))} con clic (${pct(n(r => r.clicks), measured)}) · ${num(n(r => r.unsub))} bajas · ${num(n(r => r.status === 'failed'))} no llegaron (${num(n(r => r.bounce === 'spam'))} por spam)</p>${NOTE}
+  <div class="card scroll"><table><tr><th>Persona</th><th>¿Lo abrió?</th><th>Clics</th><th>Resultado</th></tr>${rows.map(r => `<tr><td><a href="${personUrl(r.subscriber_id)}">${esc(r.email)}</a><div class="mut">${esc(r.first_name || '')}</div></td>
+    <td>${opened(r)}</td><td>${r.tracked && r.status === 'sent' ? num(r.clicks) : '—'}</td><td>${outcome(r)}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Sin envíos.</td></tr>'}</table></div>`;
   }
 
   async function exportStats(pool, ctx, res) {
-    const { rows } = await pool.query(`SELECT c.id email_id, c.subject, c.kind, s.email, s.first_name, x.status, x.attempted_at, x.tracked, x.first_at, x.opens, x.clicks, x.unsub FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id JOIN subscribers s ON s.id = x.subscriber_id ORDER BY x.id`);
+    const { rows } = await pool.query(`SELECT c.id email_id, c.subject, c.kind, s.email, s.first_name, x.status, x.bounce, x.error, x.attempted_at, x.tracked, x.first_at, x.opens, x.clicks, x.unsub FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id JOIN subscribers s ON s.id = x.subscriber_id ORDER BY x.id`);
     const cell = (v) => { let t = v instanceof Date ? v.toISOString() : String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
-    const cols = ['email_id', 'subject', 'kind', 'email', 'first_name', 'status', 'attempted_at', 'tracked', 'first_at', 'opens', 'clicks', 'unsub'];
+    const cols = ['email_id', 'subject', 'kind', 'email', 'first_name', 'status', 'bounce', 'error', 'attempted_at', 'tracked', 'first_at', 'opens', 'clicks', 'unsub'];
     await audit(pool, ctx.session, 'email_stats_exported', { rows: rows.length }, ctx.ip);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="emails.csv"');
@@ -217,6 +248,13 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const backTo = (b) => tplUrl(readFilter(b), { pg: Math.max(1, parseInt(b.pg, 10) || 1) });
 
   const actions = {
+    async 'emails/bounces'(pool) {
+      const to = `${BACK}/stats`;
+      try {
+        const r = await collectBounces(pool, { force: true });
+        return r.skipped ? [to, 'e', 'El correo no está configurado.'] : [to, 'm', `Buzón leído: ${r.bounced} emails que no llegaron.`];
+      } catch (err) { console.error('newsletter bounces error:', err); return [to, 'e', 'No se ha podido leer el buzón.']; }
+    },
     async 'emails/auto'(pool, ctx) {
       const n = (v, min, max, d) => Math.min(max, Math.max(min, parseInt(v, 10) || d));
       const cfg = await saveConfig(pool, { every: n(ctx.body.every, 1, 60, 3), time: /^(09|1\d|2[01]):[0-5]\d$/.test(String(ctx.body.time)) ? ctx.body.time : '18:30', max: n(ctx.body.max, 1, 7, 3), replace: ctx.body.replace === 'on', track: ctx.body.track === 'on', members: ctx.body.members === 'on' });

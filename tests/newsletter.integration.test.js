@@ -33,7 +33,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas']) await apply(f);
+    for (const f of ['001_init', '003_models_subscribers', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas', '026_newsletter_rebotes', '026_newsletter_rebotes']) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
     const subs = async () => (await pool.query('SELECT email, status, consent_marketing c, interests FROM subscribers ORDER BY email')).rows;
@@ -287,6 +287,22 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, /122 plantillas, 6 aprobadas/], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 medidos · 1 abiertos \(100 %\)/], ['emails/export', {}, /email_id,subject/]]) {
       const v = await call('GET', p, { cookie, query }); assert.equal(v.status, 200, p); assert.match(v.body, re);
     }
+    // Rebotes: un aviso del buzón marca el último envío; dos seguidos por la dirección retiran a la persona, uno por spam no
+    const { collectBounces, setMailboxReader } = await import('../api/_lib/newsletter/bounces.js');
+    process.env.SMTP_USER ||= 'pruebas@x.es'; process.env.SMTP_PASS ||= 'x';
+    const { rows: [who] } = await pool.query(`INSERT INTO subscribers (email, source, status, consent_marketing) VALUES ('rebota@x.es','prueba','active',true) RETURNING id`);
+    const { rows: cs } = await pool.query('SELECT id FROM email_campaigns ORDER BY id LIMIT 3');
+    for (const [i, { id }] of cs.entries()) await pool.query(`INSERT INTO email_deliveries (campaign_id, subscriber_id, status, attempted_at) VALUES ($1, $2, 'sent', now() - make_interval(hours => $3))`, [id, who.id, i + 1]);
+    const bounce = async (status) => { setMailboxReader(async () => ({ mails: [`Final-Recipient: rfc822; Rebota@x.es\r\nAction: failed\r\nStatus: ${status}\r\nDiagnostic-Code: smtp; <b>no</b>\r\n`, 'Hola'], validity: '1', uid: 5 })); const r = await collectBounces(pool); return [r.bounced, (await pool.query('SELECT status FROM subscribers WHERE id = $1', [who.id])).rows[0].status]; };
+    assert.deepEqual(await bounce('5.7.1'), [1, 'active']);
+    assert.deepEqual(await bounce('5.1.1'), [1, 'active']);
+    assert.deepEqual(await bounce('5.1.1'), [1, 'active'], 'el más reciente fue por spam');
+    assert.deepEqual(await bounce('5.1.1'), [0, 'active'], 'sin envíos a los que atribuirlo');
+    await pool.query(`UPDATE email_deliveries SET bounce = 'direccion', status = CASE WHEN campaign_id = $2 THEN 'sent' ELSE status END WHERE subscriber_id = $1`, [who.id, cs[1].id]);
+    assert.deepEqual(await bounce('5.1.1'), [1, 'bounced']);
+    { const { body } = await call('GET', 'emails/stats', { cookie }); assert.match(body, /Por qué no llegaron/); assert.match(body, /La dirección no existe/); }
+    { const { body } = await call('GET', 'emails/stats', { cookie, query: { persona: String(who.id) } }); assert.match(body, /ya no se le envía/); assert.match(body, /&lt;b&gt;no/); }
+    { const { rows: [r] } = await pool.query('SELECT id FROM subscribers WHERE email = $1', [mail.to]); const { body } = await call('GET', 'emails/stats', { cookie, query: { persona: String(r.id) } }); assert.match(body, /hVCS-uyGflk/); assert.match(body, /Recibo demasiados emails/); }
     for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, kind === 'cola' ? /Hola, Alfonso/ : /Vídeo|vídeo/);
   });
 }

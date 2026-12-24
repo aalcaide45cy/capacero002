@@ -1,6 +1,7 @@
 // api/_lib/newsletter/campaigns.js - Envío de campañas por tandas. Lo llaman el panel (/admin/emails) y el cron.
 import { mailConfigured, sendMail } from '../mail.js';
 import { MEMBERS_VIDEO, campaignEmail, unsubUrl, untrackUrl } from './core.js';
+import { classifyBounce, retireIfDead } from './bounces.js';
 import { getConfig } from './config.js';
 import { isSponsored } from './videoText.js';
 
@@ -67,9 +68,8 @@ export async function processCampaigns(pool, budgetMs = 20000) {
           stopped = 'error';
         } else {
           await mark('failed', msg); failed++;
-          // Dos emails distintos rechazados: la dirección no existe. Insistir daña la reputación del buzón.
-          await pool.query(`UPDATE subscribers SET status = 'bounced' WHERE id = $1 AND status = 'active'
-            AND (SELECT count(*) FROM (SELECT status FROM email_deliveries WHERE subscriber_id = $1 AND status IN ('sent','failed') ORDER BY attempted_at DESC LIMIT 2) x WHERE status = 'failed') = 2`, [d.subscriber_id]);
+          await pool.query('UPDATE email_deliveries SET bounce = $2 WHERE id = $1', [d.id, classifyBounce(err.responseCode, msg)]);
+          await retireIfDead(pool, d.subscriber_id);
         }
         continue;
       }
