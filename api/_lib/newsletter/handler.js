@@ -7,8 +7,10 @@ import { GUIDE_FILE, guideKeyOk, guideLink, INTERESTS, MAIL_BASE, cleanEmail, co
 import { addCounts, placeOf } from './signupStats.js';
 import { wake } from './campaigns.js';
 import { enqueue } from './guide.js';
+import { confirmVisit, laterVisit, LINK, markVisit, visitId } from './guideVisits.js';
 import { badEmail } from '../emailDomain.js';
 import { CONSENT_COPY, GUIDE_LINK_SOURCE, GUIDE_SOURCE, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
+import { JOIN_URL } from '../access/core.js';
 import { ORIGINS } from '../origins.js';
 
 const clientIp = (req) => String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
@@ -54,8 +56,8 @@ async function subscribe(pool, req, res) {
   const interests = INTERESTS.filter(i => Array.isArray(b.interests) && b.interests.includes(i));
   const token = randomToken(32);
   const { rows } = await pool.query(
-    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true]);
+    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted, visit) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true, LINK.on ? visitId(b.visit?.id) : null]);
   try {
     await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso'), guide: [GUIDE_SOURCE, GUIDE_LINK_SOURCE].includes(b.source) }) });
   } catch (err) {
@@ -63,6 +65,7 @@ async function subscribe(pool, req, res) {
     await pool.query('DELETE FROM newsletter_requests WHERE id = $1', [rows[0].id]);
     return res.status(502).json({ ok: false, error: 'correo' });
   }
+  if (b.visit) await markVisit(pool, req, b.visit, 'sent').catch(err => console.error('guide visit error:', err.message));
   return res.status(200).json({ ok: true });
 }
 
@@ -89,6 +92,7 @@ async function confirm(pool, req, res) {
     [r.id, `Formulario web con confirmación por email: «${CONSENT_COPY}»`, `Formulario web: «${CONSENT_COPY}»`]);
   const place = placeOf(r.source), hook = r.hook || '';
   await addCounts(pool, ['total', ...(r.counted ? ['confirm'] : [])].map(step => ({ place, step, hook }))).catch(err => console.error('newsletter stats error:', err.message));
+  if (r.visit) await confirmVisit(pool, r.visit).catch(err => console.error('guide visit error:', err.message));
   // Si algo falla aquí, el alta ya está hecha: la tarea programada retoma lo que quede en cola.
   const guide = s && await enqueue(pool, 'guia1', [s.id]).catch(err => { console.error('newsletter guide error:', err); return 0; });
   if (guide) {
@@ -147,7 +151,7 @@ const addEvent = (pool, id, type, url = null) => pool.query(
 
 async function opened(pool, req, res) {
   const id = readTrack(req.query.d);
-  if (id && req.method === 'GET') await addEvent(pool, id, 'open').catch(err => console.error('newsletter open error:', err.message));
+  if (id && req.method === 'GET') await Promise.all([addEvent(pool, id, 'open'), id !== TEST_ID && laterVisit(pool, id)]).catch(err => console.error('newsletter open error:', err.message));
   return res.status(200).setHeader('Content-Type', 'image/gif').send(PIXEL);
 }
 
@@ -157,6 +161,7 @@ async function clicked(pool, req, res) {
   if (!id || !url.startsWith('https://')) return html(res, 'Enlace no válido', '', 404);
   // Si la base de datos falla, la persona llega igual a su enlace.
   if (req.method === 'GET') await addEvent(pool, id, 'click', url.slice(0, 500)).catch(err => console.error('newsletter click error:', err.message));
+  if (req.method === 'GET' && id !== TEST_ID) await laterVisit(pool, id, { got: url === guideLink(), levels: url === JOIN_URL }).catch(err => console.error('guide visit error:', err.message));
   // La descarga desde un email de prueba se avisa, para que no cuente.
   return res.status(302).setHeader('Location', id === TEST_ID && url === guideLink() ? `${url}&prueba=1` : url).end();
 }
@@ -168,6 +173,16 @@ async function guide(pool, req, res) {
   return res.status(302).setHeader('Location', `${GUIDE_FILE}?k=${req.query.k}`).end();
 }
 
+/** La página /guia avisa de que se ha abierto y de que han empezado a escribir. */
+async function visited(pool, req, res) {
+  if (req.method !== 'POST') return res.status(405).end();
+  if (!ORIGINS.test(String(req.headers.origin || ''))) return res.status(403).end();
+  const b = req.body;
+  if (!b || typeof b !== 'object' || !visitId(b.id)) return res.status(400).end();
+  await markVisit(pool, req, b, b.step === 'fill' ? 'fill' : 'view');
+  return res.status(204).end();
+}
+
 export async function newsletterHandler(req, res, route, { pool }) {
   res.setHeader('Cache-Control', 'no-store, private');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
@@ -177,6 +192,7 @@ export async function newsletterHandler(req, res, route, { pool }) {
     if (sub === 'alta') return await subscribe(pool, req, res);
     if (sub === 'a') return await opened(pool, req, res);
     if (sub === 'c') return await clicked(pool, req, res);
+    if (sub === 'visita') return await visited(pool, req, res);
     if (sub === 'guia') return await guide(pool, req, res);
     if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
     if (sub === 'confirmar') return await confirm(pool, req, res);

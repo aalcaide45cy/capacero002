@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import NewsletterFields from './NewsletterFields';
 import V4CircuitBackground from './V4CircuitBackground';
 import V4Footer from './V4Footer';
@@ -7,8 +7,23 @@ import { initAnalyticsSession } from '../../utils/analytics';
 import { onConsentChange } from '../../utils/cookieConsent';
 import { countSignup } from '../../utils/signupStats';
 
-/** /guia: enlace directo a la guía para los vídeos de YouTube. El formulario ya está abierto, sin pasos previos. */
+// Recuento anónimo de la visita. El id nace al abrir la página y no se guarda en ningún sitio del dispositivo.
+const VISIT = {
+  id: [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join(''),
+  video: new URLSearchParams(window.location.search).get('v') || '',
+  ref: document.referrer,
+};
+const tell = (step) => fetch('/newsletter/visita', {
+  method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...VISIT, step }),
+}).catch(() => { /* contar nunca estorba a quien pide la guía */ });
+
+/** /guia?v=ID_DEL_VIDEO: enlace directo a la guía para los vídeos de YouTube. El formulario ya está abierto, sin pasos previos. */
 export default function GuidePage() {
+  const typed = useRef(false);
+  const onInput = () => { if (!typed.current) { typed.current = true; tell('fill'); } };
+
+  useEffect(() => { tell('view'); }, []);
+
   useEffect(() => {
     initAnalyticsSession();
     // Al llegar ya se ve el formulario. Si aún no ha respondido al aviso de cookies, se cuenta cuando las acepte.
@@ -34,7 +49,9 @@ export default function GuidePage() {
             </div>
           </div>
           <p className="mt-5 mb-3 text-sm text-zinc-300">{POPUP_COPY.form}</p>
-          <NewsletterFields source={SOURCE} button={POPUP_COPY.submit} goal={POPUP_COPY.done} compact />
+          <div onInput={onInput}>
+            <NewsletterFields source={SOURCE} button={POPUP_COPY.submit} goal={POPUP_COPY.done} visit={VISIT} compact />
+          </div>
         </div>
       </main>
       <div className="relative z-10"><V4Footer /></div>

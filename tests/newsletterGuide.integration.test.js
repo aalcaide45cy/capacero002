@@ -14,14 +14,15 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
   const { PACE, processCampaigns, sendNext, setWaker } = await import('../api/_lib/newsletter/campaigns.js');
   const { runAuto } = await import('../api/_lib/newsletter/auto.js');
   const { runGuide } = await import('../api/_lib/newsletter/guide.js');
+  const { LINK } = await import('../api/_lib/newsletter/guideVisits.js'); LINK.on = true;
   const { saveConfig } = await import('../api/_lib/newsletter/config.js');
   const { GUIDE_FILE, GUIDE_URL, guideKeyOk } = await import('../api/_lib/newsletter/core.js');
   const admin = (await import('../api/admin.js')).default;
   const pool = getPool(), ORIGIN = 'https://www.capacero3d.com';
-  const call = async (method, p, { body, query = {}, cookie, ip = '1.1.1.1' } = {}) => {
+  const call = async (method, p, { body, query = {}, cookie, ip = '1.1.1.1', headers = {} } = {}) => {
     const out = { status: 200, headers: {}, body: null };
     const res = { setHeader(k, v) { out.headers[k.toLowerCase()] = v; return res; }, status(s) { out.status = s; return res; }, send(b) { out.body = b; return res; }, json(b) { out.body = b; return res; }, end() { return res; } };
-    await admin({ method, query: { p, ...query }, body, headers: { host: 'www.capacero3d.com', origin: ORIGIN, cookie, 'x-real-ip': ip } }, res);
+    await admin({ method, query: { p, ...query }, body, headers: { host: 'www.capacero3d.com', origin: ORIGIN, cookie, 'x-real-ip': ip, ...headers } }, res);
     return out;
   };
 
@@ -34,7 +35,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
-    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|031|032|033|034|035|036|047)_/;
+    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|031|032|033|034|035|036|047|048)_/;
     for (const f of fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => wanted.test(f)).sort()) await pool.query(fs.readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'));
     let outbox = [], woken = 0;
     setMailTransport(async (m) => { outbox.push(m); }); setWaker(() => { woken++; });
@@ -107,6 +108,35 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
     const auto = async (d) => { outbox = []; await runAuto(pool, at(d)); await processCampaigns(pool); return outbox.map(m => m.to).sort(); };
     assert.deepEqual(await auto('2027-01-13'), ['antes@x.es'], 'nadie recibe dos emails el mismo día'); assert.deepEqual(await auto('2027-01-14'), ['antes@x.es', 'eva@x.es']);
 
+    await pool.query(`UPDATE email_templates SET approved = true WHERE kind = 'guia1'`);
+    // Enlace de YouTube: cada visita se cuenta una vez, sin IP, con su país, su vídeo y hasta dónde llega
+    {
+      const id = 'a'.repeat(32), UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148', from = { 'user-agent': UA, 'x-geo-country': 'MX', 'x-geo-region': encodeURIComponent('Yucatán'), 'x-geo-city': encodeURIComponent('Mérida'), 'accept-language': 'es-MX,es;q=0.9' };
+      const visit = { id, video: 'abcdefghijk', ref: 'https://m.youtube.com/watch?v=x' }, hit = (body, headers = from) => call('POST', 'newsletter/visita', { body, headers });
+      await pool.query(`INSERT INTO videos (youtube_id, slug, title) VALUES ('abcdefghijk', 'v', 'Mi vídeo <1>')`);
+      assert.equal((await hit({ ...visit, step: 'view' })).status, 204); await hit({ ...visit, step: 'view' }); await hit({ ...visit, step: 'fill' });
+      assert.equal((await hit({ id: 'x' })).status, 400);
+      await hit({ id: 'b'.repeat(32) }, { 'user-agent': 'Googlebot/2.1 (+http://www.google.com/bot.html)' });
+      await hit({ id: 'c'.repeat(32), video: '<script>', step: 'view' }, { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'x-geo-country': 'ES' });
+      const seen = async () => one(`SELECT video, country, region, city, lang, device, os, origin, filled_at IS NOT NULL f, sent_at IS NOT NULL s, confirmed_at IS NOT NULL c, downloaded_at IS NOT NULL d, levels_at IS NOT NULL l FROM guide_visits WHERE id = $1`, [id]);
+      assert.deepEqual(await seen(), { video: 'abcdefghijk', country: 'MX', region: 'Yucatán', city: 'Mérida', lang: 'es-mx', device: 'Móvil', os: 'iPhone o iPad', origin: 'YouTube', f: true, s: false, c: false, d: false, l: false });
+      outbox = []; assert.equal((await call('POST', 'newsletter/alta', { ip: 'mx', headers: from, body: { name: 'Mex', email: 'mex@x.es', consent: true, tracking: true, elapsed: 5000, source: 'web: guia', visit } })).status, 200);
+      assert.equal((await seen()).s, true);
+      await call('POST', 'newsletter/confirmar', { body: { t: /confirmar\?t=([\w-]+)/.exec(outbox[0].text)[1] } }); assert.equal((await seen()).c, true);
+      outbox = []; await processCampaigns(pool); await follow(link(outbox.find(m => m.to === 'mex@x.es').html)); assert.equal((await seen()).d, true);
+      const html = outbox.find(m => m.to === 'mex@x.es').html, [, d, u] = /newsletter\/c\?d=([\w.-]+)&amp;u=([^"]*join)"/.exec(html);
+      assert.equal((await seen()).l, false); await call('GET', 'newsletter/c', { query: { d, u: decodeURIComponent(u) } }); assert.equal((await seen()).l, true);
+      assert.equal((await one('SELECT count(*)::int n FROM guide_visits')).n, 2, 'ni robots ni repetidas');
+      for (const dias of ['1', '30', '0']) {
+        const { status, body } = await call('GET', 'emails/guide', { cookie, query: { dias } }); assert.equal(status, 200);
+        for (const re of [/Latinoamérica<\/td><td>1</, /España<\/td><td>1</, /México<\/td><td>1</, /Mérida, Yucatán<\/td><td>1</, /español de México/, /Mi vídeo &lt;1&gt;/, /Sin vídeo indicado/, /Fue a «Hazte miembro»/, /Solo la abrió/, /iPhone o iPad/]) assert.match(body, re);
+        if (process.env.PANEL_HTML) fs.writeFileSync(process.env.PANEL_HTML, body);
+      }
+      const csv = (await call('GET', 'emails/guide-export', { cookie })).body; assert.equal(csv.split('\n').length, 3); assert.match(csv, /"México";"Yucatán";"Mérida"/); assert.doesNotMatch(csv, /mex@x\.es/);
+      assert.equal((await call('GET', 'emails/guide-export')).body?.includes?.('Mérida') || false, false, 'sin sesión no hay datos');
+    }
+
+    await pool.query(`UPDATE email_templates SET approved = false`);
     // Con la plantilla sin aprobar, el alta sigue funcionando y no promete nada
     assert.match((await (await signUp('nueva@x.es')).ok()).body, /ya estás dentro/); setWaker(null);
   });

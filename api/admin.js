@@ -839,12 +839,13 @@ export default async function handler(req, res) {
 
     if (route === 'password') return await handlePassword(pool, req, res, nonce, ctx);
     if (route === 'emails/export' && req.method === 'GET') return await NEWSLETTER.exportStats(pool, ctx, res);
+    if (route === 'emails/guide-export' && req.method === 'GET') return await NEWSLETTER.exportGuide(pool, ctx, res);
     if (route === 'emails/preview' && req.method === 'GET') return await NEWSLETTER.preview(pool, req, res);
 
     const views = { ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     if (!(route in views)) return page(res, 'No encontrado', '<h1>No encontrado</h1>', { nonce, session, status: 404, route });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? LIST_JS + SENDING_JS : route === 'emails/calendar' ? CALENDAR_JS : route === 'emails/stats' || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
+    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? LIST_JS + SENDING_JS : route === 'emails/calendar' ? CALENDAR_JS : ['emails/stats', 'emails/guide'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
     return page(res, route || 'Inicio', body, { nonce, session, script: route.startsWith('emails') ? script + READ_JS : script, route });
   } catch (err) {
     console.error('admin error:', err);

@@ -63,7 +63,10 @@ async function callApi(request, env, ctx) {
     const hit = await caches.default.match(request);
     if (hit) return hit;
   }
-  const res = await apiServer(env).fetch(request);
+  // Lugar aproximado de la visita, solo para el enlace de la guía. Se pisa lo que mande el navegador.
+  const headers = new Headers(request.headers);
+  for (const k of ['country', 'region', 'city']) headers.set(`x-geo-${k}`, encodeURIComponent(request.cf?.[k] || ''));
+  const res = await apiServer(env).fetch(new Request(request, { headers }));
   if (cacheable && res.status === 200 && /\bpublic\b.*s-maxage/.test(res.headers.get('Cache-Control') || '') && !res.headers.has('Set-Cookie')) {
     ctx.waitUntil(caches.default.put(request, res.clone()));
   }

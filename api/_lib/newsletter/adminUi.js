@@ -7,6 +7,7 @@ import { madrid } from './auto.js';
 import { BOUNCES, bounceState, collectBounces } from './bounces.js';
 import { getConfig } from './config.js';
 import { guideStats } from './guide.js';
+import { guideCsv, makeGuideVisitsView } from './guideVisits.js';
 import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
 import { PACE, campaignVideo, dispatch, startCampaign, startSelected } from './campaigns.js';
@@ -63,7 +64,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const field = (ctx, id) => `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">${id ? `<input type="hidden" name="id" value="${id}">` : ''}`;
   const getCampaign = async (pool, id) => (await pool.query('SELECT * FROM email_campaigns WHERE id = $1', [parseInt(id, 10) || 0])).rows[0];
 
-  const tabs = (on) => `<div class="tabs">${[[BACK, 'Envíos'], [CAL, 'Calendario'], [TPL, 'Plantillas'], [`${BACK}/stats`, 'Estadísticas']].map(([h, l]) => `<a href="${h}"${h === on ? ' class="on" aria-current="page"' : ''}>${l}</a>`).join('')}</div>`;
+  const tabs = (on) => `<div class="tabs">${[[BACK, 'Envíos'], [CAL, 'Calendario'], [TPL, 'Plantillas'], [`${BACK}/stats`, 'Estadísticas'], [`${BACK}/guide`, 'Enlace de la guía']].map(([h, l]) => `<a href="${h}"${h === on ? ' class="on" aria-current="page"' : ''}>${l}</a>`).join('')}</div>`;
   /** Con un decimal: en captación lo normal es menos del 5 %. */
   const rate = (a, b) => b ? `${(a * 100 / b).toLocaleString('es-ES', { maximumFractionDigits: 1 })} %` : '—';
   const pct = (a, b) => b ? `${Math.round(a * 100 / b)} %` : '—';
@@ -251,7 +252,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <table><tr><th>Dónde</th><th>La ven</th><th>La abren</th><th>Empiezan a escribir</th><th>Envían el formulario</th><th>Confirman</th><th>La cierran</th></tr>
   ${[['linea', 'Línea del buscador'], ['ventana', 'Ventana'], ['enlace', 'Enlace de la guía (YouTube)']].map(([k, l]) => { const r = sum(k); return `<tr><td>${l}</td><td>${num(r.view)}</td>${['open', 'fill', 'sent', 'confirm', 'close'].map(s => cell(r, s)).join('')}</tr>`; }).join('')}</table>
   <p>Altas confirmadas en total: <b>${num(total)}</b></p>
-  <p class="mut">La tabla solo cuenta a quien aceptó las cookies, sin guardar quién es. El total incluye a todos.</p></div>
+  <p class="mut">La tabla solo cuenta a quien aceptó las cookies, sin guardar quién es. El total incluye a todos. Quien pulsa el enlace de la guía se ve entero en <a href="${BACK}/guide">Enlace de la guía</a>.</p></div>
   <div class="card scroll"><h2>Por frase</h2><p class="mut">Con pocas visitas, el porcentaje engaña: compara frases cuando cada una se haya visto al menos 100 veces.</p>
   ${listBar('hooks', 'Buscar frase', [['Vistas', 'Todas', { muchas: 'Vistas 100 veces o más', pocas: 'Vistas menos de 100' }], ['Altas', 'Con y sin altas', { si: 'Con altas', no: 'Sin altas' }]])}<table id="hooks"><tr><th>Frase</th><th>La ven</th><th>La abren</th><th>Envían</th><th>Confirman</th><th>Altas en total</th></tr>
   ${hooks.map(r => `<tr${row(r.view >= 100 ? 'muchas' : 'pocas', r.total ? 'si' : 'no')}><td>${esc(r.hook)}</td><td>${num(r.view)}</td>${['open', 'sent', 'confirm'].map(s => cell(r, s)).join('')}<td>${num(r.total)}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no hay datos.</td></tr>'}</table></div>`;
@@ -341,6 +342,14 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="emails.csv"');
     return res.status(200).send('\ufeff' + [cols.join(','), ...rows.map(r => cols.map(k => cell(r[k])).join(','))].join('\n'));
+  }
+
+  async function exportGuide(pool, ctx, res) {
+    const { n, csv } = await guideCsv(pool);
+    await audit(pool, ctx.session, 'guide_visits_exported', { rows: n }, ctx.ip);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="enlace-guia.csv"');
+    return res.status(200).send(csv);
   }
 
   const getTemplate = async (pool, id) => (await pool.query('SELECT * FROM email_templates WHERE id = $1', [parseInt(id, 10) || 0])).rows[0];
@@ -521,5 +530,5 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   }
 
   const calendar = makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field });
-  return { views: { emails: pageEmails, 'emails/templates': pageTemplates, 'emails/stats': pageStats, ...calendar.views }, actions: { ...actions, ...calendar.actions }, preview, exportStats };
+  return { views: { emails: pageEmails, 'emails/templates': pageTemplates, 'emails/stats': pageStats, 'emails/guide': makeGuideVisitsView({ esc, num, rate, tabs, listBar, row }), ...calendar.views }, actions: { ...actions, ...calendar.actions }, preview, exportStats, exportGuide };
 }
