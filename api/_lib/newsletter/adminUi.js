@@ -37,6 +37,21 @@ find.addEventListener('input',filter);find.addEventListener('keydown',function(e
 if(go)go.form.addEventListener('submit',function(e){if(e.submitter!==go)return;if(go.dataset.ask&&!go.dataset.ok){e.preventDefault();go.dataset.ok='1';go.textContent='Confirmar: '+go.textContent.toLowerCase();return}if(go.form.dataset.sent)e.preventDefault();go.form.dataset.sent='1';setTimeout(function(){go.disabled=true},0)});
 filter()})})();`;
 
+/** «Leer» abre el email en una ventana dentro de la página, sin perder el sitio, los filtros ni lo marcado. Con Ctrl o el botón central sigue abriéndose aparte. */
+export const READ_JS = `(function(){var SEL='a[href^="/admin/emails/preview"]',d,links,at,frame,title,mark,pos;
+function box(){return links[at].closest('tr')&&links[at].closest('tr').querySelector('input[name=ids]')}
+function show(i){at=i;var a=links[i],r=a.closest('tr'),b=r&&r.querySelector('b'),f=document.createElement('iframe');f.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');f.title='Email';f.src=a.getAttribute('href');frame.replaceChildren(f);
+title.textContent=b?b.textContent:'Email';pos.textContent=links.length>1?(i+1)+' de '+links.length:'';d.querySelector('[data-go="-1"]').disabled=i===0;d.querySelector('[data-go="1"]').disabled=i===links.length-1;
+[].forEach.call(d.querySelectorAll('[data-go]'),function(x){x.hidden=links.length<2});var c=box();mark.parentNode.hidden=!c;if(c)mark.checked=c.checked}
+function build(){d=document.createElement('dialog');d.className='read';d.innerHTML='<header><b></b><span class="mut"></span><button type="button" class="sec" data-x>Cerrar</button></header><div class="mail"></div><footer><button type="button" class="sec" data-go="-1">Anterior</button><label><input type="checkbox">Marcar</label><button type="button" class="sec" data-go="1">Siguiente</button></footer>';document.body.appendChild(d);
+frame=d.querySelector('.mail');title=d.querySelector('b');pos=d.querySelector('span');mark=d.querySelector('input');
+d.addEventListener('click',function(e){var g=e.target.closest('[data-go]');if(g)show(at+Number(g.dataset.go));else if(e.target===d||e.target.closest('[data-x]'))history.back()});
+d.addEventListener('cancel',function(e){e.preventDefault();history.back()});d.addEventListener('keydown',function(e){var n=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(n&&links[at+n])show(at+n)});
+mark.addEventListener('change',function(){var c=box();if(c){c.checked=mark.checked;c.dispatchEvent(new Event('change',{bubbles:true}))}})}
+document.addEventListener('click',function(e){var a=e.target.closest(SEL);if(!a||e.ctrlKey||e.metaKey||e.shiftKey||e.button)return;e.preventDefault();if(!d)build();links=[].filter.call(document.querySelectorAll(SEL),function(x){return x.closest('table')===a.closest('table')&&x.offsetParent});show(links.indexOf(a));history.pushState({leer:1},'');d.showModal()});
+window.addEventListener('popstate',function(){if(d&&d.open){d.close();frame.replaceChildren()}});
+if(history.state&&history.state.leer)history.replaceState(null,'')})();`;
+
 /** Refresca cada pocos segundos la cuenta del envío en marcha, sin tocar el resto de la página. */
 export const SENDING_JS = `(function(){var box=document.getElementById('sending');if(!box)return;
 function tick(){if(!box.querySelector('[data-live]'))return;setTimeout(function(){if(document.hidden)return tick();fetch('/admin/emails?parte=envio',{credentials:'same-origin'}).then(function(r){return r.text()}).then(function(h){var n=new DOMParser().parseFromString(h,'text/html').getElementById('sending');if(n)box.innerHTML=n.innerHTML}).catch(function(){}).then(tick)},5000)}tick()})();`;
@@ -463,8 +478,9 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const c = t ? null : await getCampaign(pool, req.query.id);
     if (!t && !c) return res.status(404).send('No encontrado');
     const mail = t ? await renderTemplate(pool, t) : campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: 'Alfonso', members: (c.kind !== 'manual' || c.template_id) && (await getConfig(pool)).members });
-    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
-    return res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(mail.html);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    return res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(mail.html.replace('<head>', '<head><base target="_blank">'));
   }
 
   const calendar = makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field });

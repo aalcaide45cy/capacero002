@@ -438,5 +438,6 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     { const { body } = await call('GET', 'emails/stats', { cookie, query: { persona: String(who.id) } }); assert.match(body, /ya no se le envía/); assert.match(body, /&lt;b&gt;no/); }
     { const { rows: [r] } = await pool.query('SELECT id FROM subscribers WHERE email = $1', [mail.to]); const { body } = await call('GET', 'emails/stats', { cookie, query: { persona: String(r.id) } }); assert.match(body, /hVCS-uyGflk/); assert.match(body, /Recibo demasiados emails/); }
     for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, kind === 'cola' ? /Hola, Alfonso/ : /Vídeo|vídeo/);
+    { const r = await call('GET', 'emails/preview', { cookie, query: { t: '1' } }); assert.match(r.headers['content-security-policy'], /frame-ancestors 'self'/); assert.equal(r.headers['x-frame-options'], 'SAMEORIGIN'); assert.match((await call('GET', 'emails', { cookie })).headers['content-security-policy'], /frame-ancestors 'none'/); }
   });
 }
