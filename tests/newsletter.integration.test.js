@@ -327,13 +327,27 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match(await post('subscribers/status', { id: await idOf('w3@x.es'), status: 'active' }), /no se puede deshacer/);
     assert.match((await call('GET', 'emails/stats', { cookie, query: { persona: await idOf('w1@x.es') } })).body, /desactivado en el panel/);
 
+    // Editar: valida, no pisa a otra persona, no activa a nadie y conserva permiso e historial
+    { const row = async (id) => (await pool.query('SELECT email, first_name, status, receives, consent_marketing FROM subscribers WHERE id = $1', [id])).rows[0];
+      const w2 = await idOf('w2@x.es'), w3 = await idOf('w3@x.es'); const before = await row(w2);
+      assert.match(await post('subscribers/edit', { id: w2, email: 'W1@x.es', first_name: 'Dos' }), /ya es de otra persona/);
+      for (const email of ['mal', 'a@gmail.con']) assert.match(await post('subscribers/edit', { id: w2, email, first_name: 'Dos' }), /no está bien escrito/);
+      assert.deepEqual(await row(w2), before);
+      assert.match(await post('subscribers/edit', { id: w2, email: 'w2@x.es', first_name: 'Dora' }), /Guardado/); assert.deepEqual(await row(w2), { ...before, first_name: 'Dora' }); await post('subscribers/edit', { id: w2, email: 'w2@x.es', first_name: 'Dos' });
+      assert.match(await post('subscribers/edit', { id: w3, email: 'otro@x.es' }), /no se puede cambiar/); assert.equal((await row(w3)).status, 'unsubscribed');
+      const { rows: [bad] } = await pool.query(`INSERT INTO subscribers (email, source, status) VALUES ('w9@gmail.con','lista-espera-curso-bambu','invalid') RETURNING id`);
+      assert.match(await post('subscribers/edit', { id: bad.id, email: 'w9@x.es', first_name: 'Nueve' }), /Sigue sin recibir/);
+      assert.deepEqual(await row(bad.id), { email: 'w9@x.es', first_name: 'Nueve', status: 'active', receives: false, consent_marketing: false });
+      assert.match((await call('GET', 'emails/stats', { cookie, query: { persona: String(bad.id) } })).body, /Editar datos/);
+      await pool.query('DELETE FROM subscribers WHERE id = $1', [bad.id]); }
+
     // Reutilizar: enviar una plantilla solo a los elegidos, y devolver una enviada a la cola
     const { rows: [tpl] } = await pool.query(`SELECT t.id, t.subject FROM email_templates t JOIN email_campaigns c ON c.template_id = t.id AND c.kind = 'cola' LIMIT 1`);
     { const { body } = await call('GET', 'emails/templates', { cookie, query: { enviar: String(tpl.id) } }); assert.match(body, /w2@x\.es/); assert.doesNotMatch(body, /w1@x\.es/); assert.match(body, /getElementById\('send'\)/); }
     outbox = [];
     assert.match(await post('emails/send-to', { id: tpl.id, ids: [await idOf('w1@x.es')] }), /Ninguna de esas personas/);
     assert.match(await post('emails/send-to', { id: tpl.id, ids: [await idOf('w1@x.es'), await idOf('w2@x.es')] }), /Enviados 1\./);
-    assert.deepEqual(outbox.map(m => m.to), ['w2@x.es']); assert.match(outbox[0].html, /Hola, Dos/); assert.match(outbox[0].html, /miembro/i);
+    assert.deepEqual(outbox.map(m => m.to), ['w2@x.es']); assert.match(outbox[0].html, /Hola, Dos/); assert.match(outbox[0].html, /no respondas a este email/); assert.equal(outbox[0].replyTo, undefined); assert.match(outbox[0].html, /miembro/i);
     { const { sentThisWeek, nextTemplate, madrid } = await import('../api/_lib/newsletter/auto.js');
       const week = await sentThisWeek(pool, madrid().day); await post('emails/send-to', { id: tpl.id, ids: await idOf('w2@x.es') }); assert.equal(await sentThisWeek(pool, madrid().day), week, 'las pruebas no gastan el tope');
       await pool.query(`UPDATE email_templates SET approved = (id = $1)`, [tpl.id]); assert.equal(await nextTemplate(pool), undefined, 'ya enviada');

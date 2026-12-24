@@ -1,4 +1,6 @@
 // api/_lib/newsletter/importContacts.js - Lee filas pegadas desde Excel (columnas separadas por tabulador, punto y coma o coma).
+import { looksMistyped } from './core.js';
+
 const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 
 /** Con cabecera se usan las columnas «email», «nombre» y «país». Sin ella, se busca el email y el primer nombre de la fila. */
@@ -14,8 +16,7 @@ export function parseContacts(text, { cleanEmail, firstName }) {
     const raw = hasHead ? r[col.email] : r.find(c => c.includes('@'));
     if (!raw) continue;
     const email = cleanEmail(raw);
-    // «gmail.con» tiene forma de email pero no existe: enviarle solo da rebotes.
-    if (!email || /\.(con|cmo|comm|cim)$/.test(email) || /@(gmial|gmai|gamil|hotmal|hotmai)\./.test(email)) { bad.push(raw.slice(0, 60)); continue; }
+    if (!email || looksMistyped(email)) { bad.push(raw.slice(0, 60)); continue; }
     const name = firstName(hasHead ? r[col.name] : r.find(c => !c.includes('@') && firstName(c)));
     if (!seen.has(email)) seen.set(email, { email, name: name || null, country: (hasHead && r[col.country]?.slice(0, 60)) || null });
   }

@@ -2,22 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { Mail, X } from 'lucide-react';
 import NewsletterFields from './NewsletterFields';
 import { LINE_COPY } from '../../utils/newsletterCopy';
-import { signedUp } from '../../utils/newsletterPopup';
 
 const linked = () => window.location.hash === '#newsletter';
 
-/** Línea fina bajo el buscador que se abre al pulsarla. Con /#newsletter llega ya abierta. */
+/** Línea fina bajo el buscador, siempre a la vista, que se abre al pulsarla. Con /#newsletter llega ya abierta. */
 export default function NewsletterLine() {
   const [open, setOpen] = useState(linked);
-  // Se mira solo al cargar: si se acaba de apuntar, tiene que poder leer el aviso de confirmar.
-  const [show] = useState(() => linked() || !signedUp());
 
   // La portada se pinta después de cargar la página, así que el salto a /#newsletter se hace a mano.
   useEffect(() => {
     if (linked()) document.getElementById('newsletter')?.scrollIntoView({ block: 'center' });
   }, []);
-
-  if (!show) return null;
 
   return (
     <section id="newsletter" aria-label="Newsletter" className={`newsletter-glow mt-4 mx-auto text-left ${open ? 'rounded-2xl' : 'w-full sm:w-fit rounded-full'}`}>
