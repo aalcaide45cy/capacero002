@@ -54,6 +54,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     // Confirmación: abrir el enlace no confirma, pulsar el botón sí
     const tok = /confirmar\?t=([\w-]+)/.exec(outbox[0].text)[1];
     assert.match((await call('GET', 'newsletter/confirmar', { query: { t: tok } })).body, /<button>Confirmar/);
+    assert.match((await call('GET', 'newsletter/confirmar', { query: { t: tok } })).headers['content-security-policy'], /script-src 'sha256-/);
     assert.equal((await subs()).filter(s => s.c).length, 0);
     assert.match((await call('POST', 'newsletter/confirmar', { body: { t: tok } })).body, /ya estás dentro/);
     assert.deepEqual((await subs()).find(s => s.email === 'ana@x.es'), { email: 'ana@x.es', status: 'active', c: true, interests: ['curso'] });

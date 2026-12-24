@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { trackEvent } from '../../utils/analytics';
 import { CONSENT_COPY } from '../../utils/newsletterCopy';
 import { stopPopup } from '../../utils/newsletterPopup';
@@ -50,9 +50,15 @@ export default function NewsletterFields({ source, button = 'Apúntame', compact
 
   if (status === 'done') {
     return (
-      <div role="status" className="flex items-start gap-3 text-sm text-zinc-200">
-        <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" aria-hidden="true" />
-        <p>Te hemos enviado un email a <strong className="text-white break-all">{email}</strong>. Ábrelo y confirma para terminar. Si no lo ves, mira en spam.</p>
+      <div role="status" className="space-y-3">
+        <div className="flex items-start gap-3 text-sm text-zinc-200">
+          <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" aria-hidden="true" />
+          <p>Te hemos enviado un email a <strong className="text-white break-all">{email}</strong>. Ábrelo y pulsa el botón para terminar.</p>
+        </div>
+        <p className="flex items-center gap-3 rounded-xl border-2 border-amber-400 bg-amber-400/15 px-4 py-3 text-base font-bold text-amber-200">
+          <AlertTriangle className="w-6 h-6 text-amber-400 shrink-0" aria-hidden="true" />
+          <span>¿No te llega? Mira en la carpeta de spam.</span>
+        </p>
       </div>
     );
   }
