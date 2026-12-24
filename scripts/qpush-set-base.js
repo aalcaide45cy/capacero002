@@ -1,7 +1,7 @@
 // Cambia la ruta de Llamadas rápidas en vercel.json (por defecto /qpush). Uso:
 //   npm run qpush:base -- /otra-ruta     (subcarpeta)
 //   npm run qpush:base -- /              (raíz del dominio: solo para un despliegue propio, tapa el resto de la web)
-// Después define la variable BASE_PATH en Vercel con el mismo valor y vuelve a desplegar.
+// Después define la variable BASE_PATH en Cloudflare (secretos del Worker) con el mismo valor.
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -23,4 +23,4 @@ const mk = [
 ];
 cfg.rewrites = [...mk, ...rest];
 fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + '\n');
-console.log(`vercel.json actualizado: Llamadas rápidas en "${base || '/'}". Pon BASE_PATH=${base || '/'} en Vercel y redespliega.`);
+console.log(`vercel.json actualizado: Llamadas rápidas en "${base || '/'}". Pon BASE_PATH=${base || '/'} en Cloudflare y publica.`);

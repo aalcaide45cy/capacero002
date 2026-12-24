@@ -4,9 +4,9 @@ import { fileURLToPath } from 'url';
 
 export default defineConfig({
   plugins: [react()],
-  // El formulario de la newsletter aparece en Cloudflare (NEWSLETTER_FORM=1), que envía los emails, y en la producción de Vercel, que le pasa las altas.
+  // El formulario de la newsletter solo aparece donde el servidor puede enviar emails: la compilación de Cloudflare lleva NEWSLETTER_FORM=1.
   define: {
-    __NEWSLETTER__: JSON.stringify(process.env.NEWSLETTER_FORM === '1' || process.env.VERCEL_ENV === 'production'),
+    __NEWSLETTER__: JSON.stringify(process.env.NEWSLETTER_FORM === '1'),
   },
   resolve: {
     alias: {

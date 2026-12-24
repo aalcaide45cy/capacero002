@@ -46,7 +46,8 @@ jobs:
             echo "Sin cambios nuevos en estadísticas."
           else
             git commit -m "Auto-sync: Actualizar estadísticas de YouTube, videoteca, sitemap y HTML estático"
-            git push origin main
+            # Si alguien ha publicado mientras tanto, se pone encima de lo último y se reintenta.
+            git push origin main || { git pull --rebase origin main && git push origin main; }
             echo "pushed=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -54,6 +55,6 @@ jobs:
         if: steps.guardar.outputs.pushed == 'true'
         continue-on-error: true
         run: |
-          # Espera a que Vercel despliegue el sitemap nuevo antes de avisar
+          # Espera a que Cloudflare publique el sitemap nuevo antes de avisar
           sleep 150
           node scripts/indexnow.js

@@ -4,7 +4,7 @@
 
 import { getGeoLocation } from './analytics';
 
-// Clave Pública VAPID de Capa Cero 3D (el servidor envía con la privada de Vercel; suscripciones en Neon)
+// Clave Pública VAPID de Capa Cero 3D (el servidor envía con la privada, guardada en Cloudflare; suscripciones en Neon)
 export const VAPID_PUBLIC_KEY = 'BNLvt9k8wzf45vxslR0tjKXLbUELsdzBHq2vAlGlj0J4BSEcSJfTLwSdPoqwxiwbqSMEqj2GIV6XjKf56vVtAu4';
 
 /** Guarda la suscripción en Neon a través de /api/push-subscribe. */

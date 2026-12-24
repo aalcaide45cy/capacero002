@@ -1,13 +1,13 @@
 // Almacén del «saludo» WebRTC entre el móvil y el PC del teleprompter (/tp/monitor).
 // En producción usa la tabla tp_remote_rooms de Neon (db/migrations/005_tp_remote.sql).
-// Sin base de datos (solo en local, nunca en Vercel) usa memoria para poder probarlo.
+// Sin base de datos (solo en local, nunca en la web publicada) usa memoria para poder probarlo.
 import { getPool } from './db.js';
 
 // La sala vive hasta que el PC cierre sesión; si nadie la usa en 30 días se borra
 const TTL_HOURS = 24 * 30;
 const memory = new Map();
 
-const useMemory = () => !process.env.DATABASE_URL && !process.env.VERCEL;
+const useMemory = () => !process.env.DATABASE_URL;
 
 export async function createRoom(id, offer) {
   if (useMemory()) {

@@ -7,7 +7,7 @@ Función oculta, aditiva y de uso personal: desde Chrome (clic derecho) se enví
 ## Piezas
 | Pieza | Dónde |
 |---|---|
-| PWA, manifest, service worker, iconos y API | `api/_lib/qpush/` (se sirve desde `api/admin.js`, ruta `p=qpush`, para no superar el límite de funciones de Vercel) |
+| PWA, manifest, service worker, iconos y API | `api/_lib/qpush/` (se sirve desde `api/admin.js`, ruta `p=qpush`, para no añadir otra función) |
 | Reglas de ruta | `vercel.json` (solo `/qpush` y `/qpush/*`) |
 | Tablas nuevas | `db/migrations/008_quick_calls.sql` y `009_quick_calls_links.sql` (`call_subscriptions`, `call_history`, `call_links`, `call_link_codes`, `call_hits`) |
 | Extensión de Chrome | `chrome-extension/` |
@@ -15,7 +15,7 @@ Función oculta, aditiva y de uso personal: desde Chrome (clic derecho) se enví
 
 No se modifica ninguna tabla, ruta ni herramienta existente. La ruta no está en menús, ni en `sitemap.xml`, ni en `robots.txt`; se sirve con `noindex` (cabecera `X-Robots-Tag` y meta).
 
-## Variables de entorno (Vercel → Project → Settings → Environment Variables)
+## Variables de entorno (secretos del Worker en Cloudflare)
 | Variable | Qué es |
 |---|---|
 | `CALL_API_TOKEN` | **Opcional.** Token de administrador: permite enviar a todos los iPhone vinculados (p. ej. con `curl`). Para el uso normal no hace falta. |
@@ -33,7 +33,7 @@ Después de añadir o cambiar variables hay que volver a desplegar. Los secretos
 npm run qpush:base -- /otra-ruta     # subcarpeta
 npm run qpush:base -- /              # raíz (solo en un despliegue propio: tapa el resto del sitio)
 ```
-Luego pon `BASE_PATH` con el mismo valor en Vercel, redespliega, y en la extensión cambia la URL base. Si `BASE_PATH` y `vercel.json` no coinciden, la API responde un error de configuración explícito. Hay que reinstalar la PWA en el iPhone si cambia la ruta.
+Luego pon `BASE_PATH` con el mismo valor en Cloudflare, publica, y en la extensión cambia la URL base. Si `BASE_PATH` y `vercel.json` no coinciden, la API responde un error de configuración explícito. Hay que reinstalar la PWA en el iPhone si cambia la ruta.
 
 ## API (`{BASE_PATH}/api/call/...`)
 - `POST link/start` — sin autenticación (límite 10/hora por IP). La extensión recibe `{ key, code, url, qr }`: su clave propia (solo se guarda el hash) y un código de un solo uso (10 min) con su QR en SVG.
@@ -49,7 +49,7 @@ Luego pon `BASE_PATH` con el mismo valor en Vercel, redespliega, y en la extensi
 ## Guía de pruebas manuales
 1. **Despliegue**: abre `https://capacero3d.com/qpush/`, `…/manifest.webmanifest` (Content-Type `application/manifest+json`) y `…/sw.js` (`text/javascript`, `Service-Worker-Allowed`).
 2. **Instalar la PWA en el iPhone (iOS 16.4+)**: en Safari abre `https://capacero3d.com/qpush/` → Compartir → **Añadir a pantalla de inicio** → abre la app desde el icono (las notificaciones solo funcionan con la app instalada).
-3. **Raíz y subcarpeta**: la ruta por defecto es `/qpush`. Para probar otra: `npm run qpush:base -- /prueba`, `BASE_PATH=/prueba` en Vercel, redespliega e instala de nuevo; el manifest debe tener `scope: "/prueba/"`. Vuelve a `/qpush` al terminar.
+3. **Raíz y subcarpeta**: la ruta por defecto es `/qpush`. Para probar otra: `npm run qpush:base -- /prueba`, `BASE_PATH=/prueba` en Cloudflare, publica e instala de nuevo; el manifest debe tener `scope: "/prueba/"`. Vuelve a `/qpush` al terminar.
 4. **Extensión**: descarga el ZIP desde la página, cárgalo en `chrome://extensions` (modo desarrollador) y en sus Opciones pulsa **Vincular iPhone**.
 5. **Vincular**: en la app del iPhone pulsa **Escanear QR** (acepta notificaciones y cámara) y apunta al QR de Chrome. Las Opciones muestran «✓ iPhone vinculado». Alternativa sin cámara: escribir el código de 8 letras.
 6. **Push**: botón **Enviar prueba** en las Opciones; después, selecciona un teléfono (p. ej. `600 11 22 33`) → clic derecho → *Llamar con iPhone*. Toca la notificación: se abre la app con el botón **Llamar**.

@@ -166,7 +166,7 @@ async function main() {
 
         console.log('\n🎉 ¡REFRESH TOKEN OBTENIDO CON ÉXITO!');
         console.log(`📁 Guardado en: .secrets/youtube-oauth.json (ignorado por git)`);
-        console.log('\nVariables para Vercel (Fase 11):');
+        console.log('\nSecretos para Cloudflare (Fase 11):');
         console.log(`YT_CLIENT_ID=${clientId}`);
         console.log(`YT_CLIENT_SECRET=${clientSecret}`);
         console.log(`YT_REFRESH_TOKEN=${refreshToken || '(revisa .secrets/youtube-oauth.json)'}\n`);

@@ -170,7 +170,7 @@ function redirect(res, to, kind, msg) {
 }
 
 // ---------- Utilidades ----------
-const clientIp = (req) => String(req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
+const clientIp = (req) => String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'desconocida';
 
 async function audit(pool, session, action, detail, ip) {
   await pool.query('INSERT INTO audit_log (admin_id, action, detail, ip) VALUES ($1,$2,$3,$4)', [session?.adminId ?? null, action, JSON.stringify(detail || {}), ip]).catch(() => {});
@@ -369,7 +369,7 @@ async function pageDashboard(pool, ctx) {
     missing.length && `Lo buscan en la web y no hay vídeo (30 días): ${missing.map((m) => `<b>${esc(m.term)}</b> (${num(m.sessions)})`).join(', ')}.`
   ].filter(Boolean);
   const checks = [
-    ['Despliegue automático (Deploy Hook)', process.env.DEPLOY_HOOK_URL || process.env.VERCEL_DEPLOY_HOOK_URL],
+    ['Despliegue automático (Deploy Hook)', process.env.DEPLOY_HOOK_URL],
     ['Notificaciones push (claves VAPID)', process.env.VAPID_PRIVATE_KEY && process.env.VAPID_PUBLIC_KEY],
     ['Envío de emails (SMTP_USER y SMTP_PASS)', mailConfigured()],
     ['Clave de la API de YouTube (estadísticas en vivo)', process.env.YOUTUBE_API_KEY]
@@ -750,7 +750,7 @@ function qpushAccess(pool) {
 
 // ---------- Enrutador ----------
 export default async function handler(req, res) {
-  // Llamadas rápidas (/qpush): PWA oculta + API propia, aditiva. Se enruta aquí para no añadir otra función de Vercel.
+  // Llamadas rápidas (/qpush): PWA oculta + API propia, aditiva. Se enruta aquí para no añadir otra función.
   const qroute = String(req.query.p || '').replace(/^\/+|\/+$/g, '');
   if (qroute === 'qpush' || qroute.startsWith('qpush/')) {
     const [{ qpushHandler }, { pgStore }] = await Promise.all([import('./_lib/qpush/handler.js'), import('./_lib/qpush/store.js')]);
@@ -784,7 +784,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'public, max-age=3600');
     return res.status(410).setHeader('Content-Type', 'text/html; charset=utf-8').send('<!doctype html><html lang="es"><meta charset="utf-8"><meta name="robots" content="noindex"><title>Página eliminada</title><body style="font-family:system-ui;text-align:center;padding:60px"><h1>Esta página ya no existe</h1><p><a href="https://www.capacero3d.com/">Ir a Capa Cero 3D</a></p></body></html>');
   }
-  // Módulo privado /dieta: API JSON propia (se sirve aquí para no añadir otra función de Vercel).
+  // Módulo privado /dieta: API JSON propia (se sirve aquí para no añadir otra función).
   if (route === 'dieta' || route.startsWith('dieta/')) {
     const { dietaHandler } = await import('./_lib/dieta/handler.js');
     return dietaHandler(req, res, route);

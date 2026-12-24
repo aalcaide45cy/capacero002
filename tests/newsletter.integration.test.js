@@ -56,21 +56,6 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.equal(outbox.length, 1);
     assert.equal((await subs()).filter(s => s.c).length, 0, 'sin confirmar no hay consentimiento');
 
-    // En Vercel, sin correo, el alta se pasa firmada a Cloudflare con la IP del visitante
-    {
-      const { relayedIp } = await import('../api/_lib/newsletter/handler.js');
-      const real = globalThis.fetch, env = { VERCEL: process.env.VERCEL, SMTP_USER: process.env.SMTP_USER }; let sent;
-      delete process.env.SMTP_USER; process.env.VERCEL = '1'; setMailTransport(null);
-      globalThis.fetch = async (url, o) => { sent = { url, ...o }; return new Response('{"ok":true}', { status: 200 }); };
-      const r = await alta({ email: 'desde@x.es' }, { ip: '9.9.9.9' });
-      assert.equal(r.status, 200); assert.match(sent.url, /workers\.dev\/newsletter\/alta$/); assert.equal(sent.headers.Origin, ORIGIN); assert.equal(JSON.parse(sent.body).email, 'desde@x.es');
-      const h = sent.headers['X-Newsletter-Relay'], ipOf = (v, now) => relayedIp({ headers: { 'x-newsletter-relay': v } }, now);
-      assert.equal(ipOf(h), '9.9.9.9'); assert.equal(ipOf(h.replace('9.9.9.9', '8.8.8.8')), null); assert.equal(ipOf(h, Date.now() + 600000), null); assert.equal(ipOf(undefined), null);
-      globalThis.fetch = async () => { throw new Error('caído'); }; assert.equal((await alta({ email: 'desde@x.es' })).status, 502);
-      globalThis.fetch = real; for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-      setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
-    }
-
     // Confirmación: abrir el enlace no confirma, pulsar el botón sí
     const tok = /confirmar\?t=([\w-]+)/.exec(outbox[0].text)[1];
     assert.match((await call('GET', 'newsletter/confirmar', { query: { t: tok } })).body, /<button>Confirmar/);

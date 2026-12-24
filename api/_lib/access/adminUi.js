@@ -34,7 +34,7 @@ export function makeAccessAdmin(h) {
     const nameOf = Object.fromEntries(tools.rows.map(t => [t.slug, t.name]));
     const configured = googleConfigured();
     return `<h1>Miembros y accesos</h1>${flashBox(ctx.query)}
-  ${configured ? '' : '<div class="flash err">Faltan <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> en Vercel. Mientras no estén, el inicio de sesión con Google no funciona y las herramientas siguen abiertas.</div>'}
+  ${configured ? '' : '<div class="flash err">Faltan <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> en Cloudflare. Mientras no estén, el inicio de sesión con Google no funciona y las herramientas siguen abiertas.</div>'}
   <div class="card"><h2>Conexión con el canal de YouTube</h2>
     ${o.connected
       ? `<p>Conectado con <b>${esc(o.account_email || 'cuenta de Google')}</b> desde ${fmtDate(o.connected_at)}.</p>

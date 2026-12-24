@@ -1,6 +1,6 @@
 # La web en Cloudflare Workers
 
-Estado: es la web publicada en www.capacero3d.com. Vercel sigue compilando el mismo repositorio como reserva.
+Estado: es la web publicada en www.capacero3d.com. El proyecto de Vercel está en pausa desde el 24-12-2026; `vercel.json` se sigue usando como lista de rutas.
 
 ## Cómo encaja
 
@@ -29,15 +29,14 @@ Para probar en local: `npm run build` y `npx wrangler@4 dev`, con las variables 
 
 En el Worker, como secretos, las mismas de la tabla del README. Cambian o se añaden:
 
-- `DEPLOY_HOOK_URL`: enlace de despliegue de Workers Builds (sustituye a `VERCEL_DEPLOY_HOOK_URL`).
-- `STAGING_ORIGIN`: solo durante las pruebas, la dirección `https://capacero3d.<cuenta>.workers.dev`. Se quita al terminar.
-- `ADMIN_ENC_KEY` tiene que ser la misma que en Vercel. Con otra dejan de valer el código de acceso al panel y los enlaces de baja de los emails.
+- `DEPLOY_HOOK_URL`: enlace de despliegue de Workers Builds.
+- `ADMIN_ENC_KEY` no se puede cambiar: con otra dejan de valer el código de acceso al panel y los enlaces de baja de los emails.
 
 En la compilación hacen falta `DATABASE_URL`, `DATABASE_URL_MIGRATIONS`, `YOUTUBE_API_KEY` y `NEWSLETTER_FORM=1` (muestra el formulario de la newsletter). La API de Workers Builds solo acepta tokens personales (My Profile > API Tokens): uno de la cuenta da 401.
 
 ## Migraciones
 
-Las de `db/migrations` se aplican solas al fusionar en `main`, al principio de la compilación de Cloudflare. Vercel, las demás ramas y las compilaciones locales no las aplican. Si una falla, se deshace, la compilación se para y la web publicada no cambia. Mientras siga en marcha la versión anterior del código, la base ya tiene la estructura nueva: añadir columnas y tablas, no quitar ni renombrar lo que aún se usa.
+Las de `db/migrations` se aplican solas al fusionar en `main`, al principio de la compilación de Cloudflare. Las demás ramas y las compilaciones locales no las aplican. Si una falla, se deshace, la compilación se para y la web publicada no cambia. Mientras siga en marcha la versión anterior del código, la base ya tiene la estructura nueva: añadir columnas y tablas, no quitar ni renombrar lo que aún se usa.
 
 ## Dominio
 
@@ -45,4 +44,4 @@ Las de `db/migrations` se aplican solas al fusionar en `main`, al principio de l
 - Los registros de correo (MX, SPF, DKIM, DMARC, autodiscover) y los de verificación van sin proxy.
 - `www.capacero3d.com` y `capacero3d.com` son dominios del Worker; la raíz redirige a www.
 - Los horarios de `api/cron-sync` están en `wrangler.jsonc`. No ponerlos también en `vercel.json`: se harían dos veces las mismas tareas.
-- Para volver a Vercel: quitar esos dos dominios del Worker, crear `A @ 216.198.79.1` y el CNAME de www hacia Vercel sin proxy, pasar los horarios a `vercel.json` y cambiar en `scripts/db/migrate.js` dónde se aplican las migraciones.
+- La dirección `workers.dev` tiene que seguir activa: los emails ya enviados cargan de ahí sus ilustraciones.

@@ -97,7 +97,7 @@ export async function runSync(pool, source = 'cron') {
     }
     const updated = refresh.updated;
 
-    // Un vídeo nuevo visible requiere regenerar su página: lanzar un despliegue en Vercel.
+    // Un vídeo nuevo visible requiere regenerar su página: lanzar un despliegue.
     // Los retenidos no aparecen todavía; se liberan (con su despliegue y aviso) cuando vence el plazo.
     const immediate = newVideos.filter(v => !v.held);
     let deployTriggered = immediate.length > 0 || refresh.needsDeploy ? await triggerDeploy() : false;

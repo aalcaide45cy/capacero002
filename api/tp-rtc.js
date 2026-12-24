@@ -34,7 +34,7 @@ export default async function handler(req, res) {
     }
     if (req.method !== 'POST') return res.status(405).end();
     // Solo desde nuestra propia web (en local, sin base de datos, no se comprueba)
-    if (process.env.DATABASE_URL || process.env.VERCEL) {
+    if (process.env.DATABASE_URL) {
       if (!ORIGINS.test(String(req.headers.origin || ''))) return res.status(403).end();
     }
     let b = req.body;

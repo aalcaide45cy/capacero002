@@ -1,4 +1,4 @@
-// api/counter.js - Vercel Serverless Function to manage files edited count
+// api/counter.js - Function to manage files edited count
 export default async function handler(req, res) {
     // Enable CORS
     res.setHeader('Access-Control-Allow-Origin', '*');

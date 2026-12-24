@@ -210,7 +210,7 @@ export async function insertVideo(pool, v, { source = 'youtube', category = null
 
 /** Lanza un despliegue de la web (necesario para generar la página del vídeo). */
 export async function triggerDeploy() {
-  const hook = process.env.DEPLOY_HOOK_URL || process.env.VERCEL_DEPLOY_HOOK_URL;
+  const hook = process.env.DEPLOY_HOOK_URL;
   if (!hook) return false;
   try {
     const res = await fetch(hook, { method: 'POST', signal: AbortSignal.timeout(8000) });

@@ -2,15 +2,15 @@
 
 - **Buzón**: SMTP de IONOS (`api/_lib/mail.js`). Secretos del Worker en Cloudflare: `SMTP_USER` (dirección del buzón) y `SMTP_PASS`. Opcionales:
   `SMTP_HOST` (por defecto `smtp.ionos.es`), `SMTP_PORT` (465), `SMTP_FROM_NAME` y `COLLAB_TO`. Al guardarlas se aplican solas.
-  Sin ellas no se envía nada. El formulario se muestra con la variable de compilación `NEWSLETTER_FORM=1` y en la producción de Vercel, que no tiene correo y pasa las altas firmadas a la copia de Cloudflare (`relay` en `handler.js`). Al retirar Vercel, se puede quitar. Cambiar de proveedor es cambiar estas variables.
+  Sin ellas no se envía nada. El formulario se muestra con la variable de compilación `NEWSLETTER_FORM=1`. Cambiar de proveedor es cambiar estas variables.
 - **Alta**: línea bajo el buscador de la portada (`NewsletterLine.jsx`, enlace directo `/#newsletter`) o ventana (`NewsletterPopup.jsx`; cuándo sale, en `src/utils/newsletterPopup.js`; textos de los dos, en `src/utils/newsletterCopy.js`) → `/newsletter/alta` → email de confirmación → `/newsletter/confirmar`.
   Solo al confirmar se crea o actualiza la fila de `subscribers` con consentimiento. La página se confirma sola al abrirse en el navegador; una simple visita al enlace (filtros de correo) no confirma, y sin JavaScript queda el botón. Contra robots, sin molestar: campo trampa, tiempo mínimo de 2 s y topes por IP, por dirección y en total. La suma está desactivada (`ASK_SUM` en `NewsletterFields.jsx`).
 - **Baja**: enlace firmado en cada email (`/newsletter/baja`) y botón de baja de Gmail/Outlook (`List-Unsubscribe`, al momento y sin página). La página pide un motivo opcional, que se guarda en `newsletter_bajas` y se ve en `/admin/emails/stats`. En las pruebas y vistas previas el enlace hace la baja sobre un suscriptor inventado y la deshace: sirve para comprobar que funciona sin dar de baja a nadie.
 - **Envío**: `/admin/emails` (borrador, vista previa, prueba y envío). Solo a suscriptores activos con consentimiento.
   Todos los envíos a personas (manuales, elegidos y automáticos) salen de uno en uno, con 5 segundos entre uno y otro y un máximo de 30 por hora, 40 para la guía (`PACE` en `campaigns.js`). IONOS admite 50 por hora con 0 a 7 días de contrato, 100 hasta el día 14, 400 hasta el 30 y 500 después: subir los topes entonces.
   Los mueve la alarma del Durable Object (`alarm()` en `cloudflare/worker.js`): cada una envía un email con `sendNext` y se cita para el siguiente, aunque nadie tenga el panel abierto. El turno (`settings.newsletter_turn`) es común, así que dos procesos nunca envían a la vez. Si algo se corta, `api/cron-sync.js` vuelve a ponerlo en marcha; un email a medias no se repite. En Envíos se ve la cuenta y se puede parar, seguir o cancelar el resto. Las confirmaciones de alta y las pruebas salen al momento, fuera de este ritmo.
-- **Envío automático** (`auto.js`, apagado por defecto; se activa y ajusta en `/admin/emails`). Lo llama `api/cron-sync.js`, que Vercel ejecuta
-  cada hora de 7 a 20 UTC y más a menudo a partir de las 18:30 de Madrid (en Hobby cada cron salta en cualquier minuto de su hora).
+- **Envío automático** (`auto.js`, apagado por defecto; se activa y ajusta en `/admin/emails`). Lo llama `api/cron-sync.js`, que Cloudflare ejecuta
+  cada media hora y más a menudo a partir de las 18:30 de Madrid (`wrangler.jsonc`).
   Como mucho un email automático al día y 3 en 7 días (ajustable, cuenta los manuales), desde las 18:30 y en este orden:
   0. La felicitación de ese día, si la hay.
   0. Lo fijado a mano para ese día en el calendario (`email_plan`): sale aunque el tope esté lleno o el día desmarcado; un vídeo nuevo espera al día siguiente.

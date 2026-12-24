@@ -4,12 +4,12 @@ Web oficial del canal [Capa Cero 3D](https://www.capacero3d.com): videoteca, pá
 
 ## Arquitectura
 
-Sitio estático (React + Vite + Tailwind) desplegado en Vercel, con funciones serverless en `api/` y base de datos Postgres en Neon. No depende de Google Sheets ni de Apps Script. El paso a Cloudflare está preparado: `docs/cloudflare.md`.
+Sitio estático (React + Vite + Tailwind) publicado en Cloudflare Workers (`docs/cloudflare.md`), con la API en `api/` y base de datos Postgres en Neon. No depende de Google Sheets ni de Apps Script.
 
 ```text
 YouTube (API o RSS) ──► api/cron-sync.js ──► Neon (tabla videos) ──► scripts/update-videos.js ──► src/data/videos_v4.json
                                                                                                       │
-Vite build ──► scripts/prerender-videos.js ──► dist/video/<slug>/index.html ──► Vercel ◄──────────────┘
+Vite build ──► scripts/prerender-videos.js ──► dist/video/<slug>/index.html ──► Cloudflare ◄──────────┘
 ```
 
 - **Vídeos:** `api/cron-sync.js` busca vídeos nuevos del canal y los guarda en Neon. Si hay alguno, lanza un despliegue y encola el aviso push. `scripts/update-videos.js` lee Neon en cada compilación, refresca estadísticas con la YouTube Data API y genera `src/data/videos_v4.json`. Sin acceso a Neon (por ejemplo en la Action de GitHub sin `DATABASE_URL`), parte del último JSON guardado y solo refresca estadísticas.
@@ -49,7 +49,7 @@ Vite build ──► scripts/prerender-videos.js ──► dist/video/<slug>/ind
 
 ## Variables de entorno
 
-Se configuran en Vercel (y `YOUTUBE_API_KEY`, `DATABASE_URL` y `CRON_SECRET` también como secretos de GitHub para las Actions). Nunca van en el repo.
+Se configuran en Cloudflare, como secretos del Worker o variables de compilación (y `YOUTUBE_API_KEY`, `DATABASE_URL` y `CRON_SECRET` también como secretos de GitHub para las Actions). Nunca van en el repo.
 
 | Variable | Uso |
 | :--- | :--- |
@@ -57,7 +57,7 @@ Se configuran en Vercel (y `YOUTUBE_API_KEY`, `DATABASE_URL` y `CRON_SECRET` tam
 | `DATABASE_URL_MIGRATIONS` | Conexión a Neon para migraciones |
 | `YOUTUBE_API_KEY` | Estadísticas y duraciones de YouTube |
 | `CRON_SECRET` | Protege `api/cron-sync` |
-| `DEPLOY_HOOK_URL` o `VERCEL_DEPLOY_HOOK_URL` | Despliegue automático al detectar un vídeo nuevo |
+| `DEPLOY_HOOK_URL` | Despliegue automático al detectar un vídeo nuevo |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Avisos push |
 | `STATS_PASSWORD`, `STATS_SECRET` | Acceso a `/estadisticas` |
 | `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` | YouTube Analytics (`scripts/get-youtube-refresh-token.js` genera el token) |
