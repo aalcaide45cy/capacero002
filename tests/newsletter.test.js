@@ -25,7 +25,7 @@ test('el texto se convierte en HTML sin dejar pasar etiquetas ni enlaces peligro
   assert.match(html, /<br>segunda/);
   assert.match(html, /<li[^>]*>uno<\/li>/);
   assert.match(html, /href="https:\/\/a\.es\/\?a=1&amp;b=2"/);
-  assert.match(html, /href="https:\/\/www\.capacero3d\.com\/video\/x"/);
+  assert.match(html, /href="https:\/\/capacero3d\.aalcaide45cy\.workers\.dev\/video\/x"/);
   assert.doesNotMatch(html, /href="javascript/);
   assert.equal(bodyToText('**a** [b](https://c.es)'), 'a b (https://c.es)');
 });
