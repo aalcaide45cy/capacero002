@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Mail, X } from 'lucide-react';
 import NewsletterFields from './NewsletterFields';
 import { LINE_COPY } from '../../utils/newsletterCopy';
+import { visitHook } from '../../utils/newsletterHooks';
 
 const linked = () => window.location.hash === '#newsletter';
 
 /** Línea fina bajo el buscador, siempre a la vista, que se abre al pulsarla. Con /#newsletter llega ya abierta. */
 export default function NewsletterLine() {
   const [open, setOpen] = useState(linked);
+  const [hook] = useState(visitHook);
 
   // La portada se pinta después de cargar la página, así que el salto a /#newsletter se hace a mano.
   useEffect(() => {
@@ -20,20 +22,20 @@ export default function NewsletterLine() {
         <div className="p-4 sm:p-5">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-white">{LINE_COPY.title}</h2>
+              <h2 className="text-base sm:text-lg font-extrabold text-white">{hook}</h2>
               <p className="text-sm text-zinc-300">{LINE_COPY.text}</p>
             </div>
             <button type="button" onClick={() => setOpen(false)} aria-label="Cerrar" className="-mt-2 -mr-2 w-11 h-11 shrink-0 flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer">
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
-          <NewsletterFields source="web: portada" />
+          <NewsletterFields source="web: portada" hook={hook} />
         </div>
       ) : (
         <button type="button" onClick={() => setOpen(true)} aria-expanded="false" className="w-full min-h-11 pl-4 pr-1.5 py-1.5 flex items-center gap-2.5 text-left text-[13px] sm:text-sm text-zinc-100 cursor-pointer">
           <Mail className="w-4 h-4 text-cyan-300 shrink-0" aria-hidden="true" />
           <span className="flex-1 leading-tight">
-            <strong className="text-white">{LINE_COPY.title}.</strong> {LINE_COPY.line}
+            <strong className="text-white">{hook}{hook.endsWith('?') ? '' : '.'}</strong> {LINE_COPY.line}
           </span>
           <span className="shrink-0 rounded-full bg-[#2575c4] px-4 py-2 text-[13px] font-bold text-white">{LINE_COPY.button}</span>
         </button>
