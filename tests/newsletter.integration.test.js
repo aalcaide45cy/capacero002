@@ -27,7 +27,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
   test('alta, confirmación, envío y baja', async (t) => {
     t.after(() => pool.end());
     const ALL = { days: ['1', '2', '3', '4', '5', '6', '7'], v1: 'on', v2: 'on', v2days: '1', videoAny: 'on' };
-    PACE.gapMs = 0; // el ritmo se prueba aparte, abajo
+    PACE.gapMs = 0; PACE.hourly = PACE.guideHourly = 400; // el ritmo se prueba aparte, abajo
     // Las tablas del panel se crearon fuera de las migraciones: aquí basta con las columnas que se usan.
     await pool.query(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;
       CREATE TABLE settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz);
@@ -36,7 +36,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     const apply = (f) => pool.query(fs.readFileSync(new URL(`../db/migrations/${f}.sql`, import.meta.url), 'utf8'));
-    const tandas = fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => /^0[4-9]\d_newsletter_tanda/.test(f)).sort().map(f => f.replace('.sql', '')).concat('044_nombres_niveles', '045_nombres_niveles_vuelta', '045_nombres_niveles_vuelta', '046_newsletter_oferta_iphone', '046_newsletter_oferta_iphone'); // las tandas de plantillas se añaden solas
+    const tandas = fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => /^0[4-9]\d_newsletter_tanda/.test(f)).sort().map(f => f.replace('.sql', '')).concat('044_nombres_niveles', '045_nombres_niveles_vuelta', '045_nombres_niveles_vuelta', '046_newsletter_oferta_iphone', '046_newsletter_oferta_iphone', '047_newsletter_guia', '047_newsletter_guia'); // las tandas de plantillas se añaden solas
     for (const f of ['001_init', '003_models_subscribers', '006_sheets_migration', '010_new_video_delay', '014_public_videos_only', '015_newsletter', '015_newsletter', '016_newsletter_auto', '016_newsletter_auto', '017_newsletter_ajustes', '017_newsletter_ajustes', '018_newsletter_plantillas', '018_newsletter_plantillas', '019_newsletter_miembros', '019_newsletter_miembros', '020_newsletter_gestion', '020_newsletter_gestion', '021_newsletter_niveles', '021_newsletter_niveles', '022_newsletter_tanda1', '022_newsletter_tanda1', '023_newsletter_imagenes', '023_newsletter_imagenes', '024_newsletter_medicion', '024_newsletter_medicion', '025_newsletter_bajas', '025_newsletter_bajas', '026_newsletter_rebotes', '026_newsletter_rebotes', '027_newsletter_medir_todos', '029_newsletter_elegir_personas', '029_newsletter_elegir_personas', '031_newsletter_reactivar', '031_newsletter_reactivar', '032_newsletter_parar', '032_newsletter_parar', '033_newsletter_calendario', '033_newsletter_calendario', '034_newsletter_frases', '034_newsletter_frases', '035_newsletter_captacion', '035_newsletter_captacion', '036_newsletter_fiestas', '036_newsletter_fiestas', '037_newsletter_oferta_100', '037_newsletter_oferta_100', '038_newsletter_oferta_nombre', '038_newsletter_oferta_nombre', ...tandas, ...tandas]) await apply(f);
     let outbox = [], fail = null;
     setMailTransport(async (m) => { if (fail) { const e = fail(m); if (e) throw e; } outbox.push(m); });
@@ -61,7 +61,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match((await call('GET', 'newsletter/confirmar', { query: { t: tok } })).body, /<button>Confirmar/);
     assert.match((await call('GET', 'newsletter/confirmar', { query: { t: tok } })).headers['content-security-policy'], /script-src 'sha256-/);
     assert.equal((await subs()).filter(s => s.c).length, 0);
-    assert.match((await call('POST', 'newsletter/confirmar', { body: { t: tok } })).body, /ya estás dentro/);
+    assert.match((await call('POST', 'newsletter/confirmar', { body: { t: tok } })).body, /La guía va de camino/);
     assert.deepEqual((await subs()).find(s => s.email === 'ana@x.es'), { email: 'ana@x.es', status: 'active', c: true, interests: ['curso'] });
     const perms = (await pool.query(`SELECT tracking_ok, tracking_at IS NOT NULL dated, tracking_note, consent_note FROM subscribers WHERE email = 'ana@x.es'`)).rows[0];
     assert.ok(perms.tracking_ok && perms.dated); assert.match(perms.tracking_note, /según la política de privacidad»/); assert.match(perms.consent_note, /Acepto recibir/);
@@ -86,6 +86,9 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.equal((await alta({ email: 'h@x.es' }, { ip: '4.4.4.4' })).status, 502);
     fail = null;
 
+    // La guía tiene su propia prueba (newsletterGuide.integration.test.js): aquí se aparta para no mezclar envíos
+    await pool.query(`DELETE FROM email_campaigns; UPDATE subscribers SET guide_at = NULL; UPDATE email_templates SET approved = false WHERE topic = 'Guía'; DELETE FROM email_plan`);
+
     // Panel: sesión de administrador
     const token = crypto.randomBytes(32).toString('base64url');
     const { rows: [u] } = await pool.query(`INSERT INTO admin_users (email, password_hash, totp_secret_enc) VALUES ('admin@x.es','x','x') RETURNING id`);
@@ -93,7 +96,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     const cookie = `__Host-cc_admin=${token}`;
     const post = async (p, body) => decodeURIComponent((await call('POST', p, { cookie, body: { csrf: csrfFor(token), ...body } })).headers.location);
     assert.equal((await call('POST', 'emails/send', { body: { id: 1 } })).headers.location, '/admin/login');
-    assert.match(await post('emails/save', { subject: 'Hola', body: 'Nuevo **vídeo**', audience: 'all' }), /guardado/);
+    assert.match(await post('emails/save', { subject: 'Hola', body: 'Nuevo **vídeo** [aquí](https://www.youtube.com/@CapaCero0)', audience: 'all' }), /guardado/);
     const id = (await pool.query('SELECT id FROM email_campaigns')).rows[0].id;
     const list = await call('GET', 'emails', { cookie });
     assert.equal(list.status, 200); assert.match(list.body, /Enviar a 4 personas/);
@@ -101,6 +104,9 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     outbox = [];
     assert.match(await post('emails/test', { id }), /admin@x\.es/);
     assert.equal(outbox[0].to, 'admin@x.es');
+    // Los enlaces de una prueba pasan por el contador como los de verdad: llevan a su destino y no apuntan nada
+    { const [, d, u] = /newsletter\/c\?d=([\w.-]+)&amp;u=([^"]+)/.exec(outbox[0].html), n = async () => (await pool.query('SELECT count(*)::int n FROM email_events')).rows[0].n, had = await n();
+      const go = await call('GET', 'newsletter/c', { query: { d, u: decodeURIComponent(u) } }); assert.equal(go.status, 302); assert.equal(go.headers.location, 'https://www.youtube.com/@CapaCero0'); assert.equal(await n(), had); }
     // El enlace de baja de una prueba recorre la baja entera sin tocar a nadie
     {
       const before = await subs(), t0 = /baja\?t=([\w.-]+)/.exec(outbox[0].text)[1];
@@ -158,7 +164,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.match(await post('emails/auto-switch', { on: '1' }), /activado/);
     await pool.query(`UPDATE settings SET value = value || '{"since":"2027-01-09T00:00:00Z"}' WHERE key = 'newsletter_auto'`);
     assert.equal((await go('2027-01-10', 18)).skipped, 'nada pendiente', 'sin aprobar no sale nada');
-    for (const { id: tid } of (await pool.query('SELECT id FROM email_templates WHERE kind <> \'cola\' OR position IN (1, 7, 13, 19)')).rows) await post('emails/template-approve', { id: tid, on: '1' });
+    for (const { id: tid } of (await pool.query('SELECT id FROM email_templates WHERE kind LIKE \'video%\' OR (kind = \'cola\' AND position IN (1, 7, 13, 19))')).rows) await post('emails/template-approve', { id: tid, on: '1' });
     assert.equal((await go('2027-01-10', 17)).skipped, 'hora');
     assert.equal((await runAuto(pool, new Date('2027-01-10T17:29:00Z'))).skipped, 'hora');
     assert.equal((await go('2027-01-10', 23)).skipped, 'hora');
@@ -213,17 +219,17 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
 
     // Nadie invita a responder al email, y ningún marcador se queda sin rellenar
     const { rows: tpls } = await pool.query('SELECT * FROM email_templates');
-    for (const t of tpls) { assert.doesNotMatch(t.body, /responde (a este|y)|escríbeme|déjala en los comentarios/i, t.subject); assert.doesNotMatch(t.body, /\{\{|\}\}/); if (!t.yearly) assert.doesNotMatch(t.body, /\/join\)/); 
+    for (const t of tpls) { assert.doesNotMatch(t.body, /responde (a este|y)|escríbeme|déjala en los comentarios/i, t.subject); assert.doesNotMatch(t.body, /\{\{|\}\}/); if (!t.yearly && t.kind !== 'guia2') assert.doesNotMatch(t.body, /\/join\)/); 
       // Cada email pide una cosa: suscribirse (vídeos nuevos y bienvenida del curso) o la membresía (los demás; los que llevan otro vídeo, con el recuadro final)
-      assert.equal(t.body.includes('sub_confirmation'), t.kind !== 'cola' || t.position === 1, t.subject);
-      if (!t.youtube_id && t.kind === 'cola' && !t.yearly) { assert.ok(t.body.includes('skuAHe8m0oQ'), t.subject); assert.match(t.body, /Taller Pro/, t.subject); assert.ok(t.topic, t.subject); } }
+      assert.equal(t.body.includes('sub_confirmation'), t.kind.startsWith('video') || (t.kind === 'cola' && t.position === 1), t.subject);
+      if (!t.youtube_id && t.kind === 'cola' && !t.yearly && t.topic !== 'Guía') { assert.ok(t.body.includes('skuAHe8m0oQ'), t.subject); assert.match(t.body, /Taller Pro/, t.subject); assert.ok(t.topic, t.subject); } }
     const cola = tpls.filter(t => t.kind === 'cola'), enCola = cola.filter(t => !t.yearly);
     assert.deepEqual(enCola.map(t => t.position).sort((a, b) => a - b), Array.from({ length: enCola.length }, (_, i) => i + 1)); assert.ok(cola.length >= 120);
     assert.equal(new Set(cola.map(t => t.subject.toLowerCase())).size, cola.length, 'asuntos repetidos');
     assert.equal(new Set(cola.map(t => t.body)).size, cola.length, 'textos repetidos');
     assert.equal(cola.filter(t => t.approved && t.position > 120).length, 0, 'las tandas nuevas entran sin aprobar');
     // Las que no llevan vídeo tienen cada una su ilustración, y el archivo existe
-    for (const t of tpls) assert.equal(Boolean(t.image), t.kind === 'cola' && !t.youtube_id, t.subject);
+    for (const t of tpls) assert.equal(Boolean(t.image), !t.kind.startsWith('video') && !t.youtube_id, t.subject);
     const images = cola.filter(t => t.image).map(t => t.image);
     assert.equal(images.length, cola.filter(t => !t.youtube_id).length); assert.equal(new Set(images).size, images.length, 'imágenes repetidas');
     for (const f of images) assert.ok(fs.existsSync(new URL(`../public${f}`, import.meta.url)), f);
@@ -437,6 +443,10 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       assert.equal(new Set(times.map(x => x[0])).size, times.length, 'nadie dos veces');
       // Tope por hora: espera justo hasta que se libera el hueco
       PACE.gapMs = 0; PACE.hourly = 3; await post('emails/send-to', { id: tpl.id, ids }); { const r = await sendNext(pool); assert.equal(r.stopped, 'cupo'); assert.ok(r.wait > 3000000 && r.wait <= 3602000); } PACE.hourly = 400;
+      // Si el buzón llega a su cupo, nadie se pierde aunque se reintente muchas veces
+      setMailTransport(async () => { throw Object.assign(new Error('450 Mail send limit exceeded.'), { responseCode: 450 }); });
+      for (let i = 0; i < 40; i++) await sendNext(pool);
+      { const { rows: [r] } = await pool.query(`SELECT count(*) FILTER (WHERE status = 'failed')::int malos, max(attempts)::int veces FROM email_deliveries WHERE error LIKE '%limit exceeded%'`); assert.equal(r.malos, 0); assert.ok(r.veces > 3); }
       await pool.query(`DELETE FROM email_campaigns WHERE status = 'sending'; DELETE FROM subscribers WHERE source = 'ritmo'`);
       await post('emails/save', { subject: 'B1', body: 'x' }); await post('emails/save', { subject: 'B2', body: 'x' });
       { const { rows } = await pool.query(`SELECT id FROM email_campaigns WHERE status = 'draft'`); assert.match(await post('emails/delete', { ids: rows.map(r => String(r.id)) }), new RegExp(`${rows.length} borradores borrados`)); }
@@ -458,7 +468,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     { const { body } = await call('GET', 'emails/stats', { cookie }); assert.match(body, /Por qué no llegaron/); assert.match(body, /La dirección no existe/); }
     { const { body } = await call('GET', 'emails/stats', { cookie, query: { persona: String(who.id) } }); assert.match(body, /ya no se le envía/); assert.match(body, /&lt;b&gt;no/); }
     { const { rows: [r] } = await pool.query('SELECT id FROM subscribers WHERE email = $1', [mail.to]); const { body } = await call('GET', 'emails/stats', { cookie, query: { persona: String(r.id) } }); assert.match(body, /hVCS-uyGflk/); assert.match(body, /Recibo demasiados emails/); }
-    for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, kind === 'cola' ? /Hola, Alfonso/ : /Vídeo|vídeo/);
+    for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, !kind.startsWith('video') ? /Hola, Alfonso/ : /Vídeo|vídeo/);
     { const r = await call('GET', 'emails/preview', { cookie, query: { t: '1' } }); assert.match(r.headers['content-security-policy'], /frame-ancestors 'self'/); assert.equal(r.headers['x-frame-options'], 'SAMEORIGIN'); assert.match((await call('GET', 'emails', { cookie })).headers['content-security-policy'], /frame-ancestors 'none'/); }
   });
 }

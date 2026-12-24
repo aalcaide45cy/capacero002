@@ -7,6 +7,12 @@ export const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) 
 export const weekday = (day) => new Date(`${day}T12:00:00Z`).getUTCDay() || 7;
 export const isPaused = (cfg, day) => cfg.pauses.some(p => p.from <= day && day <= p.to);
 
+/** Días de bienvenida: quien pide la guía recibe la guía, a los dos días la invitación, y después ya los emails normales. Así nadie recibe dos el mismo día. */
+export const WELCOME_DAYS = 2;
+/** A quién llega un email: `audience` y `day` son expresiones SQL; sin día (envíos a mano) no se mira la bienvenida. */
+export const reaches = (audience, day) => `${CAN_RECEIVE} AND (${audience} = 'all' OR ${audience} = ANY(s.interests) OR (${audience} = 'sin_guia' AND s.guide_at IS NULL))
+  AND (${day} IS NULL OR s.guide_at IS NULL OR (s.guide_at AT TIME ZONE 'Europe/Madrid')::date + ${WELCOME_DAYS} < ${day})`;
+
 /** Años de una felicitación: {año} es el del envío y {año_nuevo}, el siguiente. Lo que va entre {solo 2026} y {/solo} sale solo si se envía ese año. */
 export const fillYear = (text, day) => String(text).replace(/\{solo (\d{4})\}([\s\S]*?)\{\/solo\}/g, (_, y, t) => y === day.slice(0, 4) ? t : '').replaceAll('{año_nuevo}', Number(day.slice(0, 4)) + 1).replaceAll('{año}', day.slice(0, 4));
 /** Próxima vez que toca una felicitación ('MM-DD'), contando hoy. */
@@ -69,7 +75,7 @@ export async function queueList(pool, { day, all = false, people = false, limit 
     `SELECT t.id, t.subject, t.topic, t.approved FROM email_templates t WHERE t.kind = 'cola' AND t.yearly IS NULL AND ($2 OR t.approved) AND ${SENDABLE}
        AND NOT EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola' AND (t.requeued_at IS NULL OR c.created_at > t.requeued_at))
        AND NOT EXISTS (SELECT 1 FROM email_plan p WHERE p.template_id = t.id AND p.day >= $3::date)
-       AND (NOT $4 OR EXISTS (SELECT 1 FROM subscribers s WHERE ${CAN_RECEIVE} AND (t.audience = 'all' OR t.audience = ANY(s.interests))))
+       AND (NOT $4 OR EXISTS (SELECT 1 FROM subscribers s WHERE ${reaches('t.audience', '$3::date')}))
      ORDER BY t.requeued_at NULLS FIRST, t.position LIMIT $5`, [MEMBERS_VIDEO.youtube_id, all, day, people, limit]);
   return rows;
 }

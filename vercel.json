@@ -503,6 +503,10 @@
             "destination": "/politica-privacidad/index.html"
         },
         {
+            "source": "/guia",
+            "destination": "/guia/index.html"
+        },
+        {
             "source": "/dieta/:path*",
             "destination": "/index.html"
         }

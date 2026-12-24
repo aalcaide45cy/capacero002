@@ -1,0 +1,54 @@
+// Inicio del panel («Qué hacer») y entrada en /estadisticas con la sesión del panel, contra un Postgres de PRUEBA
+// (nunca producción): borra el esquema public de esa base. Uso: TEST_DATABASE_URL=postgres://... npm run test:integration
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+const URL_DB = process.env.TEST_DATABASE_URL;
+if (!URL_DB) { test('integración mejoras (omitida: falta TEST_DATABASE_URL)', { skip: true }, () => {}); } else {
+  Object.assign(process.env, { DATABASE_URL: URL_DB, ADMIN_ENC_KEY: crypto.randomBytes(32).toString('base64'), STATS_PASSWORD: 'prueba', STATS_SECRET: 'prueba' });
+  const { getPool } = await import('../api/_lib/db.js');
+  const { sha256 } = await import('../api/_lib/adminSecurity.js');
+  const { verifyToken } = await import('../api/_lib/auth.js');
+  const admin = (await import('../api/admin.js')).default;
+  const authStats = (await import('../api/auth-stats.js')).default;
+  const pool = getPool();
+  const call = async (handler, req) => {
+    const out = { status: 200, body: null };
+    const res = { setHeader() { return res; }, status(s) { out.status = s; return res; }, send(b) { out.body = b; return res; }, json(b) { out.body = b; return res; }, end() { return res; } };
+    await handler({ query: {}, ...req, headers: { host: 'a.com', origin: 'https://a.com', ...req.headers } }, res);
+    return out;
+  };
+
+  test('inicio del panel y estadísticas sin segunda contraseña', async (t) => {
+    t.after(() => pool.end());
+    await pool.query(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;
+      CREATE TABLE admin_users (id bigserial PRIMARY KEY, email text UNIQUE);
+      CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, expires_at timestamptz, revoked_at timestamptz);
+      CREATE TABLE videos (youtube_id text PRIMARY KEY, slug text, title text, description text DEFAULT '', key_tip text, views bigint DEFAULT 0, published_at timestamptz,
+        hidden boolean DEFAULT false, is_short boolean DEFAULT false, yt_public boolean DEFAULT true, delay_hold boolean DEFAULT false, extra jsonb NOT NULL DEFAULT '{}');
+      CREATE TABLE analytics_sessions (session_id text PRIMARY KEY, ts timestamptz, searches jsonb NOT NULL DEFAULT '[]');
+      CREATE TABLE push_subscriptions (status text); CREATE TABLE notifications (status text, sent_at timestamptz);
+      CREATE TABLE visits (ts timestamptz); CREATE TABLE sync_runs (id bigserial PRIMARY KEY);`);
+    const token = crypto.randomBytes(32).toString('base64url');
+    await pool.query(`INSERT INTO admin_users (email) VALUES ('admin@x.es')`);
+    await pool.query(`INSERT INTO admin_sessions (admin_id, token_hash, expires_at) SELECT id, $1, now() + interval '1 hour' FROM admin_users`, [sha256(token)]);
+    const headers = { cookie: `__Host-cc_admin=${token}` };
+    const home = async () => (await call(admin, { method: 'GET', headers })).body;
+
+    assert.ok((await home()).includes('Nada pendiente.'));
+    await pool.query(`INSERT INTO videos (youtube_id, slug, title, extra, delay_hold) VALUES
+      ('aaaaaaaaaaa', 'a', 'Soportes fáciles', '{}', false), ('bbbbbbbbbbb', 'b', 'Otro', '{"category":"Curso IA"}', true)`);
+    await pool.query(`INSERT INTO analytics_sessions (session_id, ts, searches) VALUES ('ses_aaaaaa1', now(), '["Lego <b>","soporte"]'), ('ses_aaaaaa2', now(), '["lego <b>"]'), ('ses_aaaaaa3', now() - interval '60 days', '["dragon"]')`);
+    const html = await home();
+    assert.ok(html.includes('1 vídeo sin categoría') && html.includes('1 vídeo retenido'));
+    assert.ok(html.includes('<b>lego b</b> (2)'));
+    assert.ok(!html.includes('dragon') && !html.includes('<b>soporte</b>'));
+
+    const enter = async (h) => (await call(authStats, { method: 'POST', body: { session: true }, headers: h })).body;
+    assert.ok(verifyToken((await enter(headers)).token, 'prueba'));
+    assert.deepEqual(await enter({ ...headers, origin: 'https://b.com' }), { success: false });
+    await pool.query('UPDATE admin_sessions SET revoked_at = now()');
+    assert.deepEqual(await enter(headers), { success: false });
+  });
+}

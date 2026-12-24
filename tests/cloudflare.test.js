@@ -29,6 +29,7 @@ test('rutas: páginas, ficheros y redirecciones', () => {
   for (const p of ['/estadisticas', '/editor/', '/dieta', '/dieta/semana/2', '/tp/monitor', '/tp/monitor-obs/', '/herramientas']) assert.deepEqual(route(p), { type: 'page', path: '/index.html' }, p);
   assert.deepEqual(route('/tp'), { type: 'page', path: '/tp/index.html' });
   assert.deepEqual(route('/video/un-slug'), { type: 'page', path: '/video/un-slug/index.html' });
+  assert.deepEqual(route('/guia'), { type: 'page', path: '/guia/index.html' });
   assert.equal(route('/no-existe').type, 'file');
   assert.equal(route('/administrador').type, 'file');
   assert.deepEqual(route('/cursos/a/b'), { type: 'redirect', location: '/', status: 308 });

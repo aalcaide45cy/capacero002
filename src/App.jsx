@@ -9,6 +9,7 @@ const AnalyticsDashboard = lazy(() => import('./components/AnalyticsDashboard'))
 const LazyEditor = lazy(() => import('./components/EditorMD/EditorEntry'));
 const LazyTeleprompter = lazy(() => import('./components/Teleprompter/TeleprompterEntry'));
 const LazyMonitor = lazy(() => import('./components/Teleprompter/remote/MonitorEntry'));
+const GuidePage = lazy(() => import('./components/V4/GuidePage'));
 const V4VideoPage = lazy(() => import('./components/V4/V4VideoPage'));
 const LazyDieta = lazy(() => import('./components/Dieta/DietaApp'));
 const ToolGate = lazy(() => import('./components/Access/ToolGate'));
@@ -110,6 +111,15 @@ function App() {
         return (
             <Suspense fallback={<RouteLoadingFallback />}>
                 <ToolsHub />
+            </Suspense>
+        );
+    }
+
+    // 4e. Enlace directo a la guía gratis, para los vídeos de YouTube
+    if (currentPath === '/guia' || currentPath === '/guia/') {
+        return (
+            <Suspense fallback={<RouteLoadingFallback />}>
+                <GuidePage />
             </Suspense>
         );
     }

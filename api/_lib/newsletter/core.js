@@ -1,11 +1,19 @@
 // api/_lib/newsletter/core.js - Piezas puras de la newsletter: validación, enlaces de baja y plantilla de los emails.
+import { checkEmail } from '../../../src/utils/emailCheck.js';
 import { JOIN_URL } from '../access/core.js';
 import { hmac, safeEqual } from '../adminSecurity.js';
 
-export const SITE = 'https://www.capacero3d.com';
-// Las ilustraciones se piden a la dirección propia de Cloudflare: mientras se reparte el cambio de DNS, a parte de la gente www aún le lleva a la copia de Vercel, que no tiene las nuevas.
-export const IMAGES = 'https://capacero3d.aalcaide45cy.workers.dev';
+// Todo lo que va dentro de un email (enlaces, baja, medición e imágenes) usa la dirección propia de Cloudflare: mientras se reparte el cambio de DNS,
+// a parte de la gente www aún le lleva a la copia de Vercel, que está parada y da error. Cuando el DNS esté repartido, puede volver a https://www.capacero3d.com.
+export const MAIL_BASE = 'https://capacero3d.aalcaide45cy.workers.dev';
 export const INTERESTS = ['curso'];
+/** Descarga de la guía: cuenta y lleva al PDF. El archivo puede cambiar sin tocar los emails ya enviados. */
+export const GUIDE_URL = `${MAIL_BASE}/newsletter/guia`;
+export const GUIDE_FILE = '/guia/por-que-ha-fallado.pdf';
+/** La clave de la descarga solo viaja en los emails. Sin ella, el enlace y el PDF llevan al formulario de /guia. */
+const guideKey = () => hmac('guia', 'newsletter-guia');
+export const guideKeyOk = (key) => safeEqual(String(key || ''), guideKey());
+export const guideLink = () => `${GUIDE_URL}?k=${guideKey()}`;
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const EMAIL = /^[^\s@<>"(),;:\\[\]]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
@@ -14,7 +22,7 @@ export function cleanEmail(value) {
   return email.length <= 200 && EMAIL.test(email) ? email : null;
 }
 /** «gmail.con» tiene forma de email pero no existe: enviarle solo da rebotes. */
-export const looksMistyped = (email) => /\.(con|cmo|comm|cim)$/.test(email) || /@(gmial|gmai|gamil|hotmal|hotmai)\./.test(email);
+export const looksMistyped = (email) => Boolean(checkEmail(email)?.sure);
 export const oneLine = (s, max) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
 
 // ---------- Enlace de baja (firmado, sin caducidad) ----------
@@ -31,20 +39,20 @@ export const UNSUB_REASONS = {
   recuerdo: 'No recuerdo haberme apuntado',
   otro: 'Otro motivo'
 };
-export const unsubUrl = (id, base = SITE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
+export const unsubUrl = (id, base = MAIL_BASE) => `${base}/newsletter/baja?t=${unsubToken(id)}`;
 /** Quién recibe emails: activo, con permiso y con el interruptor del panel encendido. */
 export const CAN_RECEIVE = `s.status = 'active' AND s.consent_marketing AND s.receives`;
 /** Nota de quien se mide sin haberlo aceptado (importados y añadidos a mano). Nunca lleva fecha: no hubo aceptación. */
 export const ADMIN_TRACKING = 'Medido por decisión del administrador, sin aceptación de la persona';
 /** Los de la lista del curso: aceptaron allí, no en la casilla de la web. */
 export const COURSE_TRACKING = 'Aceptó al apuntarse al curso, según Alfonso';
-/** Id de los emails de prueba y vistas previas: su enlace recorre toda la baja sin tocar a ningún suscriptor. */
+/** Id de los emails de prueba y vistas previas: su baja y sus enlaces hacen el mismo recorrido que los de verdad, sin tocar a ningún suscriptor ni contar nada. */
 export const TEST_ID = '0';
 
 // ---------- Estadísticas: aperturas y clics, con la dirección de destino firmada para que nadie la cambie ----------
 const trackSig = (id, url) => hmac(`${id}|${url}`, 'newsletter-track');
-export const openUrl = (id, base = SITE) => `${base}/newsletter/a?d=${id}.${trackSig(id, '')}`;
-export const clickUrl = (id, url, base = SITE) => `${base}/newsletter/c?d=${id}.${trackSig(id, url)}&u=${encodeURIComponent(url)}`;
+export const openUrl = (id, base = MAIL_BASE) => `${base}/newsletter/a?d=${id}.${trackSig(id, '')}`;
+export const clickUrl = (id, url, base = MAIL_BASE) => `${base}/newsletter/c?d=${id}.${trackSig(id, url)}&u=${encodeURIComponent(url)}`;
 export function readTrack(token, url = '') {
   const m = /^(\d{1,18})\.([\w-]{20,})$/.exec(String(token || ''));
   return m && safeEqual(m[2], trackSig(m[1], url)) ? m[1] : null;
@@ -64,7 +72,7 @@ export function fillName(text, name) {
 // ---------- Texto del editor: párrafos, ## títulos, listas con -, **negrita** y [enlaces](https://...) ----------
 const LINK = /\[([^\]\n]+)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)/g;
 const BUTTON = /^\[\[([^\]\n]+)\]\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/;
-const absolute = (url) => url.startsWith('/') ? SITE + url : url;
+const absolute = (url) => { const u = url.startsWith('/') ? MAIL_BASE + url : url; return u === GUIDE_URL ? guideLink() : u; };
 function inline(text) {
   let out = '', last = 0;
   const plain = (s) => esc(s).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -94,7 +102,7 @@ function layout({ preheader = '', hero = '', content, footer }) {
 <div style="display:none;max-height:0;overflow:hidden">${esc(preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden">
-<tr><td style="background:#0a0b10;padding:18px 26px"><a href="${SITE}/" style="color:#ffffff;text-decoration:none;font-weight:700;font-size:17px"><img src="${SITE}/logo-emblem.png" width="36" height="36" alt="" style="vertical-align:middle;border:0;margin-right:10px">Capa Cero 3D</a></td></tr>
+<tr><td style="background:#0a0b10;padding:18px 26px"><a href="${MAIL_BASE}/" style="color:#ffffff;text-decoration:none;font-weight:700;font-size:17px"><img src="${MAIL_BASE}/logo-emblem.png" width="36" height="36" alt="" style="vertical-align:middle;border:0;margin-right:10px">Capa Cero 3D</a></td></tr>
 ${hero && `<tr><td style="padding:0">${hero}</td></tr>`}
 <tr><td style="padding:28px 26px;font-size:16px;line-height:1.6">${content}</td></tr>
 <tr><td style="padding:18px 26px;border-top:1px solid #e5e7eb;font-size:12px;line-height:1.6;color:#6b7280">${footer}</td></tr>
@@ -102,7 +110,7 @@ ${hero && `<tr><td style="padding:0">${hero}</td></tr>`}
 }
 
 const NO_REPLY = 'Este buzón no se atiende: por favor, no respondas a este email.';
-const PRIVACY = `${SITE}/politica-privacidad#newsletter`;
+const PRIVACY = `${MAIL_BASE}/politica-privacidad#newsletter`;
 export const youtubeUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 
 // Vídeo que explica la membresía. En YouTube está «oculto» (solo con enlace), así que no figura entre los vídeos de la web.
@@ -120,12 +128,13 @@ const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) =
  * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
  * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics: nunca a quien lo retiró.
  * `members` añade al final un bloque sobre la membresía, salvo que el email ya trate de eso.
- * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía, salvo en las felicitaciones (`/email/fiestas-…`).
+ * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía, salvo en las felicitaciones (`/email/fiestas-…`) y en la guía (`/email/guia-…`), que lleva a su descarga.
  */
 export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
   // Una felicitación es solo eso: su imagen no enlaza y el recuadro de miembros es siempre el más neutro, o ninguno si ya lleva su propia oferta.
   const greeting = String(campaign.image || '').startsWith('/email/fiestas-');
-  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) && !(greeting && campaign.body.includes(JOIN_URL)) ? (greeting ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
+  const guide = String(campaign.image || '').startsWith('/email/guia-');
+  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) && !campaign.body.includes(JOIN_URL) ? (greeting || guide ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
   const membersUrl = youtubeUrl(MEMBERS_VIDEO.youtube_id);
   const fill = (t) => fillName(t, name);
   const url = video && youtubeUrl(video.youtube_id);
@@ -136,8 +145,8 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const [before, ...rest] = fill(campaign.body).replace(/\r\n?/g, '\n').split(/^\s*\{video\}\s*$/m);
   const after = rest.join('\n\n');
   let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention ? `<div style="margin:28px 0 0;padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(JOIN_URL)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '');
-  const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? IMAGES + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
-  let hero = picture && !greeting ? `<a href="${esc(membersUrl)}">${picture}</a>` : picture;
+  const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? MAIL_BASE + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : guide ? 'Guía «¿Por qué ha fallado?»' : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
+  let hero = picture && !greeting ? `<a href="${esc(guide ? guideLink() : membersUrl)}">${picture}</a>` : picture;
   if (delivery) {
     const unesc = (u) => u.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     const tracked = (html) => html.replace(/href="(https:[^"]+)"/g, (_, u) => `href="${esc(clickUrl(delivery, unesc(u)))}"`);
@@ -155,7 +164,16 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   };
 }
 
-export function confirmEmail(url, { course } = {}) {
+export function confirmEmail(url, { course, guide } = {}) {
+  if (guide) return {
+    subject: 'Confirma tu email y te mando la guía',
+    html: layout({
+      preheader: 'Falta un toque para recibirla.',
+      content: `<p style="margin:0 0 16px">¡Hola!</p><p style="margin:0 0 20px">Has pedido la guía con los 10 fallos más típicos de la impresión 3D. Confirma que este correo es tuyo y te la envío:</p><p style="margin:0 0 20px">${button(url, 'Confirmar y recibir la guía')}</p><p style="margin:0 0 16px">Con ella también recibirás mis trucos por email. Te das de baja cuando quieras.</p><p style="margin:0;color:#6b7280;font-size:14px">El enlace vale 7 días.</p>`,
+      footer: `Si no has sido tú, ignora este mensaje: no te enviaremos nada más. ${NO_REPLY}`
+    }),
+    text: `Has pedido la guía con los 10 fallos más típicos de la impresión 3D. Confirma que este correo es tuyo y te la envío:\n${url}\n\nCon ella también recibirás mis trucos por email. Te das de baja cuando quieras.\n\nEl enlace vale 7 días. Si no has sido tú, ignora este mensaje: no te enviaremos nada más. ${NO_REPLY}`
+  };
   const what = course ? 'las novedades de Capa Cero 3D y el aviso del curso' : 'las novedades de Capa Cero 3D';
   return {
     subject: 'Confirma tu suscripción a Capa Cero 3D',
