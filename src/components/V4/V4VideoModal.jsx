@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import {
-  X, Download, Lightbulb, ExternalLink, Check, Heart, Youtube, Play, BookOpen,
+  Crown, X, Download, Lightbulb, ExternalLink, Check, Heart, Youtube, Play, BookOpen,
   FastForward, Bookmark, Trash2, Clock, Plus, Calendar, Edit3, AlertCircle, ChevronLeft, Share2, Layers, ThumbsUp
 } from 'lucide-react';
 import { trackVideoOpen, trackDownload, trackSubscribe, trackSocialClick } from '../../utils/analytics';
@@ -17,6 +17,7 @@ import {
 import { extractCourseKey, getCourseVideos, getNextVideo, getYouTubeWatchUrl } from '../../utils/recommendVideo';
 import { useLessonPlayer } from './useLessonPlayer';
 import VideoDescription from './VideoDescription';
+import { JOIN_URL, trackJoin } from '../../utils/joinChannel';
 import { NextVideoCard, RejectedCookiesNotice, ResumeNotice, VideoChannelButtons } from './V4VideoActions';
 
 // Formateador de fecha amigable en español (ej: 12 may 2024)
@@ -332,6 +333,20 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, allVideos 
               >
                 <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-pink-400 fill-pink-400/40 shrink-0" />
                 <span className="hidden sm:inline">Suscribirme</span>
+              </a>
+
+              {/* Botón Hacerme miembro */}
+              <a
+                href={JOIN_URL}
+                target="_blank"
+                rel="noopener"
+                onClick={() => trackJoin('Cabecera del vídeo')}
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-950/60 hover:bg-amber-900/70 border border-amber-500/50 text-amber-200 hover:text-white text-xs font-bold transition-all active:scale-95 cursor-pointer shadow-sm"
+                title="Hacerme miembro del canal"
+                aria-label="Hacerme miembro del canal"
+              >
+                <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 fill-amber-400/40 shrink-0" />
+                <span className="hidden xl:inline whitespace-nowrap">Hacerme miembro</span>
               </a>
 
               {/* Botón Cerrar */}

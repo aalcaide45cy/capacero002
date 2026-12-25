@@ -24,6 +24,14 @@ test('unirme: cuenta personas y no robots de vista previa', () => {
   assert.equal(isPerson(req(ios + 'Safari', 'GET', { 'sec-purpose': 'prefetch' })), false);
 });
 
+test('unirme: los botones de la web se cuentan aparte', async () => {
+  const seen = [];
+  const res = { setHeader() { return res; }, status() { return res; }, end() { return res; } };
+  const pool = { query: async (_, params) => { seen.push(params[0]); } };
+  for (const net of ['web', 'ig', 'nada']) await joinRedirect(req('Mozilla/5.0 (Windows NT 10.0) Chrome/143'), res, net, () => pool);
+  assert.deepEqual(seen, ['web', 'ig', 'otro']);
+});
+
 test('unirme: redirige aunque la base falle', async () => {
   const out = { headers: {} };
   const res = { setHeader(k, v) { out.headers[k] = v; return res; }, status(s) { out.status = s; return res; }, end() { return res; } };
