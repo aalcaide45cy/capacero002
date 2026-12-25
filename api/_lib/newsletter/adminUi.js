@@ -4,7 +4,7 @@ import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, guideLink, TEST_ID, campa
 import { makeCalendarAdmin, upcoming } from './calendarUi.js';
 import { fillYear, nextYearly } from './schedule.js';
 import { madrid } from './auto.js';
-import { BOUNCES, bounceState, collectBounces } from './bounces.js';
+import { BOUNCES, REJECTED, bounceState, collectBounces } from './bounces.js';
 import { getConfig } from './config.js';
 import { guideStats } from './guide.js';
 import { guideCsv, makeGuideVisitsView } from './guideVisits.js';
@@ -448,7 +448,8 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       for (const c of contacts) {
         // Las bajas y las direcciones que no existen se respetan. El consentimiento ya guardado tampoco se pisa.
         const r = await pool.query(
-          `INSERT INTO subscribers (email, first_name, country, interests, source, status, consent_marketing, consent_note, consent_at, tracking_ok, tracking_note) VALUES ($1,$2,$3,$4,'importado','active',true,$5,now(),true,$6)
+          `INSERT INTO subscribers (email, first_name, country, interests, source, status, consent_marketing, consent_note, consent_at, tracking_ok, tracking_note)
+           SELECT $1::text,$2,$3,$4::text[],'importado','active',true,$5,now(),true,$6 WHERE NOT ${REJECTED('$1::text')}
            ON CONFLICT (lower(email)) DO UPDATE SET consent_marketing = true, first_name = coalesce(subscribers.first_name, EXCLUDED.first_name), country = coalesce(subscribers.country, EXCLUDED.country),
              interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests)),
              consent_note = CASE WHEN subscribers.consent_marketing THEN subscribers.consent_note ELSE EXCLUDED.consent_note END,
@@ -459,7 +460,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
         done += r.rowCount;
       }
       await audit(pool, ctx.session, 'subscribers_imported', { done, skipped: contacts.length - done, bad: bad.length }, ctx.ip);
-      return [BACK, 'm', `${done} contactos listos.${contacts.length > done ? ` ${contacts.length - done} se habían dado de baja y se respetan.` : ''}${bad.length ? ` Emails mal escritos, sin importar: ${bad.slice(0, 5).join(', ')}` : ''}`];
+      return [BACK, 'm', `${done} contactos listos.${contacts.length > done ? ` ${contacts.length - done} se habían dado de baja o su dirección falla, y se respetan.` : ''}${bad.length ? ` Emails mal escritos, sin importar: ${bad.slice(0, 5).join(', ')}` : ''}`];
     },
     async 'emails/save'(pool, ctx) {
       const b = ctx.body, id = parseInt(b.id, 10) || 0;
