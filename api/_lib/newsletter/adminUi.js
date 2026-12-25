@@ -12,7 +12,7 @@ import { makeWebTrailView } from './webTrail.js';
 import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
 import { PACE, campaignVideo, dispatch, startCampaign, startSelected } from './campaigns.js';
-import { btn, head } from '../panel/layout.js';
+import { btn, head, readSort, sortHead, sortPick } from '../panel/layout.js';
 
 const BACK = '/admin/emails', TPL = '/admin/emails/templates', CAL = '/admin/emails/calendar', PAGE = 25;
 const AUDIENCES = { all: 'Todos los suscriptores', curso: 'Solo la lista de espera del curso' };
@@ -30,16 +30,17 @@ function reset(){delete f.dataset.ok;btn.forEach(function(x){x.style.display='';
 sel.addEventListener('change',reset);box.forEach(function(b){b.addEventListener('change',reset)});if(all)all.addEventListener('change',function(){sel.value='sel';reset()});
 f.addEventListener('submit',function(e){var b=e.submitter;if(sel.value==='all'&&b&&!f.dataset.ok){e.preventDefault();btn.forEach(function(x){if(x!==b)x.style.display='none'});b.textContent='Confirmar: '+b.dataset.t.toLowerCase()+' '+sel.options[1].textContent.toLowerCase();f.dataset.ok='1'}});up()})();`;
 
-/** Listas con buscador, filtros y marcado sin recargar: una barra [data-list=id de la tabla] y filas con data-row="|estado|origen|". Lo marcado se conserva al filtrar. Se busca en todo el texto de la fila, o solo en data-find si la fila lo trae. */
+/** Listas con buscador, filtros y marcado sin recargar: una barra [data-list=id de la tabla] y filas con data-row="|estado|origen|". Lo marcado se conserva al filtrar. Se busca en todo el texto de la fila, o solo en data-find si la fila lo trae. Las filas que oculta el filtro de una columna (data-off, ver tableTools en panel/layout.js) tampoco cuentan. */
 export const LIST_JS = `(function(){[].forEach.call(document.querySelectorAll('[data-list]'),function(bar){var t=document.getElementById(bar.dataset.list);if(!t)return;
 var rows=[].slice.call(t.querySelectorAll('tr[data-row]')),find=bar.querySelector('input[type=search]'),sel=[].slice.call(bar.querySelectorAll('select')),out=bar.querySelector('[data-count]'),go=bar.querySelector('[data-many]');
 var txt=rows.map(function(r){return (r.dataset.find||r.textContent).toLowerCase()}),box=function(r){return r.querySelector('input[name=ids]')};
-function up(){var n=0,hid=0,vis=0;rows.forEach(function(r){var b=box(r),s=r.style.display!=='none';if(s)vis++;if(b&&b.checked){n++;if(!s)hid++}});
+function seen(r){return r.style.display!=='none'&&!r.hasAttribute('data-off')}
+function up(){var n=0,hid=0,vis=0;rows.forEach(function(r){var b=box(r),s=seen(r);if(s)vis++;if(b&&b.checked){n++;if(!s)hid++}});
 if(out)out.textContent=vis+' de '+rows.length+(go?' · '+n+(n===1?' marcada':' marcadas')+(hid?' ('+hid+' fuera de este filtro)':''):'');
 if(go){go.disabled=!n;delete go.dataset.ok;go.textContent=!n?go.dataset.zero:n===1?go.dataset.one:go.dataset.many.replace('{n}',n)}}
 function filter(){var q=find.value.trim().toLowerCase();rows.forEach(function(r,i){r.style.display=(!q||txt[i].indexOf(q)>=0)&&sel.every(function(s){return !s.value||r.dataset.row.indexOf('|'+s.value+'|')>=0})?'':'none'});up()}
-find.addEventListener('input',filter);find.addEventListener('keydown',function(e){if(e.key==='Enter')e.preventDefault()});sel.forEach(function(s){s.addEventListener('change',filter)});t.addEventListener('change',up);
-[].forEach.call(bar.querySelectorAll('[data-mark]'),function(b){b.addEventListener('click',function(){var on=b.dataset.mark==='all';rows.forEach(function(r){var x=box(r);if(x&&(!on||r.style.display!=='none'))x.checked=on});up()})});
+find.addEventListener('input',filter);find.addEventListener('keydown',function(e){if(e.key==='Enter')e.preventDefault()});sel.forEach(function(s){s.addEventListener('change',filter)});t.addEventListener('change',up);t.addEventListener('cc:list',up);
+[].forEach.call(bar.querySelectorAll('[data-mark]'),function(b){b.addEventListener('click',function(){var on=b.dataset.mark==='all';rows.forEach(function(r){var x=box(r);if(x&&(!on||seen(r)))x.checked=on});up()})});
 if(go)go.form.addEventListener('submit',function(e){if(e.submitter!==go)return;if(go.dataset.ask&&!go.dataset.ok){e.preventDefault();go.dataset.ok='1';go.textContent='Confirmar: '+go.textContent.toLowerCase();return}if(go.form.dataset.sent)e.preventDefault();go.form.dataset.sent='1';setTimeout(function(){go.disabled=true},0)});
 filter()})})();`;
 
@@ -167,8 +168,12 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
 
   // ---------- Filtros de plantillas: los usan la lista y las acciones en lote ----------
   const STATES = { '': 'Todas', no: 'Sin aprobar', si: 'Aprobadas', enviada: 'Ya enviadas', fuera: 'Descartadas' };
+  // Por qué se puede ordenar la lista (?orden=clave, o -clave al revés). Sin elegir nada, el orden de la cola.
+  const TPL_SORTS = { email: 'lower(t.subject)', estado: '(CASE WHEN t.discarded THEN 2 WHEN t.approved THEN 0 ELSE 1 END)' };
+  const TPL_COLS = [['email', 'Email'], ['estado', 'Estado']];
   function readFilter(src = {}) {
-    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', topic: oneLine(src.topic, 40) };
+    const sort = readSort(src.orden, Object.keys(TPL_SORTS));
+    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', topic: oneLine(src.topic, 40), orden: sort.value, sort };
     const params = [], where = [f.st === 'fuera' ? 't.discarded' : 'NOT t.discarded'];
     if (f.q) { params.push(`%${f.q.replace(/[\\%_]/g, '\\$&')}%`); where.push(`(t.subject ILIKE $${params.length} OR t.preheader ILIKE $${params.length} OR t.body ILIKE $${params.length})`); }
     if (f.topic) { params.push(f.topic); where.push(`t.topic = $${params.length}`); }
@@ -177,8 +182,8 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (f.st === 'enviada') where.push('EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind <> \'manual\')');
     return { ...f, params, where: where.join(' AND ') };
   }
-  const tplUrl = (f, extra = {}) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, topic: f.topic, ...extra }).filter(([, v]) => v && v !== 1)); return `${TPL}${u.size ? `?${u}` : ''}`; };
-  const filterFields = (f, pg) => Object.entries({ q: f.q, st: f.st, topic: f.topic, pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
+  const tplUrl = (f, extra = {}) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, topic: f.topic, orden: f.orden, ...extra }).filter(([, v]) => v && v !== 1)); return `${TPL}${u.size ? `?${u}` : ''}`; };
+  const filterFields = (f, pg) => Object.entries({ q: f.q, st: f.st, topic: f.topic, orden: f.orden, pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
 
   async function pageTemplates(pool, ctx) {
     if (ctx.query.enviar) return pageSendTo(pool, ctx);
@@ -192,7 +197,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const pages = Math.max(1, Math.ceil(found / PAGE)), pg = Math.min(pages, Math.max(1, parseInt(ctx.query.pg, 10) || 1));
     const { rows } = await pool.query(`SELECT t.*, (SELECT to_char(max(auto_day), 'DD/MM/YYYY') FROM email_campaigns c WHERE c.template_id = t.id) used,
       EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola' AND (t.requeued_at IS NULL OR c.created_at > t.requeued_at)) spent FROM email_templates t WHERE ${f.where}
-      ORDER BY (t.kind = 'cola'), t.kind, t.position LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
+      ORDER BY ${f.sort.key ? `${TPL_SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'}, ` : ''}(t.kind = 'cola'), t.kind, t.position LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
     const out = f.st === 'fuera';
     const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
     return `${top(TPL, `${num(tot.n)} plantillas, ${num(tot.ok)} aprobadas${tot.out ? `, ${num(tot.out)} descartadas` : ''}. Una plantilla sin aprobar nunca sale sola.`)}${flashBox(ctx.query)}
@@ -205,11 +210,11 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <form method="get" action="${TPL}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar en el asunto o el texto" aria-label="Buscar">
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
     <select name="topic" aria-label="Tema">${opt('', 'Todos los temas', !f.topic)}${topics.map(t => opt(t.topic, `${t.topic} (${t.n})`, t.topic === f.topic)).join('')}</select>
-    <button class="sec">Buscar</button>${f.q || f.st || f.topic ? `<a href="${TPL}">Quitar filtros</a>` : ''}</form>
+    ${sortPick(f.sort, TPL_COLS)}<button class="sec">Buscar</button>${f.q || f.st || f.topic || f.orden ? `<a class="btn sec" href="${TPL}">Quitar filtros</a>` : ''}</form>
   <form method="post" action="/admin/emails/template-bulk" id="bulk" class="acts bulk">${field(ctx)}${filterFields(f, pg)}<input type="hidden" name="expect" value="${found}">
     <select name="scope" aria-label="A cuáles"><option value="sel" data-label="Marcadas">Marcadas</option><option value="all">Las ${num(found)} de esta búsqueda</option></select>
     ${out ? '<button name="act" value="back" class="go">Recuperar</button>' : '<button name="act" value="on" class="go">Aprobar</button><button name="act" value="off">Quitar aprobación</button><button name="act" value="out" class="del">Descartar</button>'}</form>
-  <div class="card scroll"><table class="rows"><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th><th>Email</th><th>Estado</th><th></th></tr>
+  <div class="card scroll"><table class="rows" data-server><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th>${TPL_COLS.map(([key, label]) => sortHead(label, key, f.sort, (o) => tplUrl({ ...f, orden: o }), { pick: key === 'estado' ? 'st' : '' })).join('')}<th></th></tr>
   ${rows.map(t => `<tr><td class="pick"><input type="checkbox" name="ids" value="${t.id}" form="bulk" aria-label="Marcar ${esc(t.subject)}"></td><td><b>${esc(t.subject)}</b><div class="mut">${t.yearly ? `Felicitación: sale sola cada ${t.yearly.split('-').reverse().join('/')}` : t.kind === 'cola' ? `n.º ${t.position}${t.topic ? ` · ${esc(t.topic)}` : ''}` : KINDS[t.kind]}${t.audience === 'curso' ? ' · solo lista del curso' : t.audience === 'sin_guia' ? ' · solo quien no la ha pedido en la web' : ''}</div></td>
     <td>${t.discarded ? '<span class="tag">Descartada</span>' : t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}${t.kind === 'cola' && !t.spent && !t.yearly ? ', otra vez en la cola' : ''}</div>` : ''}</td>
     <td><div class="acts wrap"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${esc(tplUrl(f, { pg, edit: t.id }))}">Editar</a>
@@ -273,7 +278,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   ${hooks.map(r => `<tr${row(r.view >= 100 ? 'muchas' : 'pocas', r.total ? 'si' : 'no')}><td>${esc(r.hook)}</td><td>${num(r.view)}</td>${['open', 'sent', 'confirm'].map(s => cell(r, s)).join('')}<td>${num(r.total)}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no hay datos.</td></tr>'}</table></div>`;
   }
 
-  const guideCard = (g) => `<div class="card scroll" id="guia"><h2>La guía</h2><table><tr><th>Paso</th><th>Personas</th></tr>
+  const guideCard = (g) => `<div class="card scroll" id="guia"><h2>La guía</h2><table data-nosort><tr><th>Paso</th><th>Personas</th></tr>
   ${[['Les llegó la guía', g.sent, g.sent], ['Abrieron ese email', g.opened, g.sent], ['La descargaron', g.got, g.sent], ['Recibieron la invitación al Taller', g.invited, g.sent], ['Abrieron la invitación', g.invite_opened, g.invited], ['Fueron a ver los niveles', g.levels, g.invited]].map(([l, n, of], i) => `<tr><td>${l}</td><td>${num(n)}${i ? ` <span class="mut">${pct(n, of)}</span>` : ''}</td></tr>`).join('')}</table>
   <p>Descargas en total: <b>${num(g.downloads)}</b> <span class="mut">Incluye a quien la descarga varias veces, a quien la abre desde un email reenviado y a los filtros de correo que visitan los enlaces.</span></p></div>`;
 

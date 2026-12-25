@@ -12,6 +12,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
   const { getPool } = await import('../api/_lib/db.js');
   const { setMailTransport } = await import('../api/_lib/mail.js');
   const { csrfFor, sha256 } = await import('../api/_lib/adminSecurity.js');
+  const { esc } = await import('../api/_lib/panel/layout.js');
   const { PACE, processCampaigns, sendNext, setWaker } = await import('../api/_lib/newsletter/campaigns.js');
   const admin = (await import('../api/admin.js')).default;
   const tracker = (await import('../api/track.js')).default;
@@ -350,6 +351,23 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     await pool.query('INSERT INTO newsletter_bajas (subscriber_id) VALUES ($1)', [await idOf('w4@x.es')]); // se dio de baja y alguien lo reactivó a mano
     const gets = async () => (await pool.query(`SELECT email FROM subscribers WHERE email LIKE 'w_@x.es' AND status = 'active' AND consent_marketing AND receives ORDER BY 1`)).rows.map(r => r.email[1]).join('');
     assert.match((await call('GET', 'subscribers', { cookie, query: { q: 'w', st: 'no' } })).body, /Las 4 de esta búsqueda/);
+    // Ordenar pulsando el título de una columna: lo hace el servidor, porque la lista va por páginas. La fecha de alta tiene columna propia
+    { const list = async (orden) => (await call('GET', 'subscribers', { cookie, query: { q: 'w', orden } })).body;
+      const order = (html) => [...html.matchAll(/>(w\d)@x\.es<\/a>/g)].map(m => m[1]);
+      const usual = await list(''), up = order(await list('persona')), down = await list('-persona');
+      assert.match(usual, /<th aria-sort="descending"><a class="th" href="\/admin\/subscribers\?q=w&amp;orden=alta"[^>]*>Se apuntó<\/a><\/th>/);
+      assert.match(usual, /data-l="Se apuntó"[^>]*>\d{1,2}\/\d{1,2}\/\d{2}, \d{1,2}:\d{2}</);
+      assert.doesNotMatch(usual, /name="orden" value="[^"]/); // el orden de siempre no viaja en la dirección
+      assert.equal(up.length, 5); assert.deepEqual(up, [...up].sort()); assert.deepEqual(order(down), [...up].reverse());
+      assert.match(down, /<a class="btn sec" href="\/admin\/subscribers">Quitar filtros<\/a>/); assert.match(down, /<input type="hidden" name="orden" value="-persona">/);
+      assert.match(down, /<th aria-sort="descending"><a class="th" href="\/admin\/subscribers\?q=w&amp;orden=persona"/);
+      assert.deepEqual(order(await list('id; DROP TABLE subscribers')), order(usual)); // una clave que no está en la lista no llega a la consulta
+      assert.match(await post('subscribers/receive', { act: 'x', q: 'w', orden: '-persona' }), /^\/admin\/subscribers\?q=w&orden=-persona&e=/); // las acciones vuelven a la lista como estaba
+      const first = async (orden) => { const html = (await call('GET', 'emails/templates', { cookie, query: { orden } })).body; return [/<td><b>([^<]+)<\/b>/.exec(html)[1], html]; };
+      const [queue, plain] = await first(''), [az, sorted] = await first('email'), [za] = await first('-email');
+      const edge = async (dir) => esc((await pool.query(`SELECT subject FROM email_templates WHERE NOT discarded ORDER BY lower(subject) ${dir} LIMIT 1`)).rows[0].subject);
+      assert.equal(az, await edge('ASC')); assert.equal(za, await edge('DESC')); assert.notEqual(queue, za); assert.doesNotMatch(plain, /<th aria-sort/);
+      assert.match(sorted, /<th aria-sort="ascending"><a class="th" href="\/admin\/emails\/templates\?orden=-email"/); assert.match(sorted, /pg=2[^"]*orden=email|orden=email[^"]*pg=2/); }
     assert.match(await post('subscribers/receive', { act: 'on', scope: 'all', q: 'w', expect: '3' }), /La lista ha cambiado/);
     assert.match(await post('subscribers/receive', { act: 'on', scope: 'all', q: 'w', expect: '5' }), /2 personas activadas\. 3 sin cambiar/); assert.equal(await gets(), '12');
     { const { rows: [w] } = await pool.query(`SELECT interests, consent_note, consent_at FROM subscribers WHERE email = 'w1@x.es'`); assert.deepEqual(w.interests, ['curso']); assert.match(w.consent_note, /^Aceptó al apuntarse al curso/); assert.equal(w.consent_at, null); }

@@ -1,6 +1,6 @@
 // api/_lib/newsletter/subscribersUi.js - /admin/subscribers: quién recibe los emails, con buscador, filtros y cambios en lote.
 import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, cleanEmail, looksMistyped, oneLine } from './core.js';
-import { btn, head } from '../panel/layout.js';
+import { btn, head, readSort, sortHead, sortPick } from '../panel/layout.js';
 
 const PAGE = 50, URL_BASE = '/admin/subscribers';
 const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', baja: 'Bajas y direcciones que fallan', falla: 'Solo direcciones que fallan' };
@@ -8,9 +8,14 @@ const OUT = { unsubscribed: 'Baja', bounced: 'No le llegan', invalid: 'Direcció
 // Se puede activar a quien ya aceptó, y a los del curso, que aceptaron al apuntarse. Nunca a quien se dio de baja: eso se deshace persona a persona, en su ficha.
 const CAN_ENABLE = `s.status = 'active' AND (s.consent_marketing OR (s.source LIKE 'lista-espera-curso%' AND s.unsubscribed_at IS NULL AND NOT EXISTS (SELECT 1 FROM newsletter_bajas b WHERE b.subscriber_id = s.id)))`;
 
+// Por qué se puede ordenar la lista (?orden=clave, o -clave al revés). Sin elegir nada, primero quien se apuntó hace menos.
+const SORTS = { persona: 'lower(s.email)', origen: 'lower(s.source)', alta: 's.created_at', estado: `(CASE WHEN s.status <> 'active' THEN 2 WHEN ${CAN_RECEIVE} THEN 0 ELSE 1 END)` };
+const USUAL = '-alta', SORT_COLS = [['persona', 'Persona'], ['origen', 'Origen'], ['alta', 'Se apuntó'], ['estado', 'Estado']];
+
 export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   function readFilter(src = {}) {
-    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', o: oneLine(src.o, 60) };
+    const sort = readSort(src.orden, Object.keys(SORTS), USUAL);
+    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', o: oneLine(src.o, 60), orden: sort.value, sort };
     const params = [], where = ['true'];
     if (f.q) { params.push(`%${f.q.replace(/[\\%_]/g, '\\$&')}%`); where.push(`(s.email ILIKE $1 OR concat_ws(' ', s.first_name, s.last_name) ILIKE $1)`); }
     if (f.o) { params.push(f.o); where.push(`s.source = $${params.length}`); }
@@ -20,7 +25,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (f.st === 'falla') where.push(`s.status = 'bounced'`);
     return { ...f, params, where: where.join(' AND ') };
   }
-  const listUrl = (f, pg) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, o: f.o, pg: pg > 1 ? pg : '' }).filter(([, v]) => v)); return `${URL_BASE}${u.size ? `?${u}` : ''}`; };
+  const listUrl = (f, pg, orden = f.orden) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, o: f.o, orden: orden === USUAL ? '' : orden, pg: pg > 1 ? pg : '' }).filter(([, v]) => v)); return `${URL_BASE}${u.size ? `?${u}` : ''}`; };
 
   async function page(pool, ctx) {
     const f = readFilter(ctx.query);
@@ -30,9 +35,9 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
       pool.query('SELECT source, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC')
     ]);
     const pages = Math.max(1, Math.ceil(found / PAGE)), pg = Math.min(pages, Math.max(1, parseInt(ctx.query.pg, 10) || 1));
-    const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can FROM subscribers s WHERE ${f.where} ORDER BY s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
+    const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can FROM subscribers s WHERE ${f.where} ORDER BY ${SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'}, s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
     const csrf = `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">`;
-    const keep = csrf + Object.entries({ q: f.q, st: f.st, o: f.o, pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
+    const keep = csrf + Object.entries({ q: f.q, st: f.st, o: f.o, orden: f.orden, pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
     const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
     const state = (r) => r.status !== 'active' ? `<span class="tag">${OUT[r.status] || esc(r.status)}</span>` : r.gets ? '<span class="tag ok">Recibe emails</span>' : `<span class="tag">No recibe</span>${r.can ? '' : '<div class="mut">sin permiso</div>'}`;
     const one = (r, act, label, cls = '') => `<form method="post" action="${URL_BASE}/receive">${keep}<input type="hidden" name="scope" value="sel"><input type="hidden" name="ids" value="${r.id}"><button name="act" value="${act}"${cls}>${label}</button></form>`;
@@ -47,15 +52,15 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <form method="get" action="${URL_BASE}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar por email o nombre" aria-label="Buscar">
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
     <select name="o" aria-label="Origen">${opt('', 'Todos los orígenes', !f.o)}${sources.map(s => opt(s.source, `${s.source} (${s.n})`, s.source === f.o)).join('')}</select>
-    <button class="sec">Buscar</button>${f.q || f.st || f.o ? `<a href="${URL_BASE}">Quitar filtros</a>` : ''}</form>
+    ${sortPick(f.sort, SORT_COLS)}<button class="sec">Buscar</button>${f.q || f.st || f.o || f.orden ? `<a class="btn sec" href="${URL_BASE}">Quitar filtros</a>` : ''}</form>
   <form method="post" action="${URL_BASE}/receive" id="bulk" class="acts bulk">${keep}<input type="hidden" name="expect" value="${found}">
     <select name="scope" aria-label="A cuáles"><option value="sel">Marcadas</option><option value="all">Las ${num(found)} de esta búsqueda</option></select>
     <button name="act" value="on" class="go">Activar</button><button name="act" value="off">Desactivar</button></form>
-  <div class="card scroll"><table class="rows"><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th><th>Persona</th><th>Origen</th><th>Estado</th><th></th></tr>
+  <div class="card scroll"><table class="rows" data-server><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th>${SORT_COLS.map(([key, label]) => sortHead(label, key, f.sort, (o) => listUrl(f, 1, o), { desc: key === 'alta', pick: { origen: 'o', estado: 'st' }[key] })).join('')}<th></th></tr>
   ${rows.map(r => `<tr><td class="pick"><input type="checkbox" name="ids" value="${r.id}" form="bulk" aria-label="Marcar ${esc(r.email)}"></td>
     <td><a href="/admin/emails/stats?persona=${r.id}">${esc(r.email)}</a><div class="mut">${esc([[r.first_name, r.last_name].filter(Boolean).join(' '), r.country].filter(Boolean).join(' · '))}</div></td>
-    <td class="mut">${esc(r.source)}<div>${fmtDate(r.created_at)}</div></td><td>${state(r)}</td>
-    <td><div class="acts"><a href="/admin/emails/stats?persona=${r.id}#editar">Editar</a>${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="5" class="mut">Sin resultados.</td></tr>'}
+    <td class="mut" data-l="Origen">${esc(r.source)}</td><td class="mut" data-l="Se apuntó" style="white-space:nowrap">${fmtDate(r.created_at)}</td><td>${state(r)}</td>
+    <td><div class="acts"><a href="/admin/emails/stats?persona=${r.id}#editar">Editar</a>${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin resultados.</td></tr>'}
   </table>${pages > 1 ? `<div class="acts pager">${pg > 1 ? `<a href="${esc(listUrl(f, pg - 1))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(listUrl(f, pg + 1))}">Siguiente</a>` : ''}</div>` : ''}</div>
   <p class="mut">«Descargar CSV» incluye solo a quienes reciben emails.</p>`;
   }
