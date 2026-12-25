@@ -26,6 +26,8 @@ if (!URL_DB) { test('integración mensajes (omitida: falta TEST_DATABASE_URL)', 
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
     await pool.query(fs.readFileSync(new URL('../db/migrations/030_mensajes_privados.sql', import.meta.url), 'utf8'));
+    await pool.query('CREATE TABLE guide_visits (id text PRIMARY KEY)');
+    await pool.query(fs.readFileSync(new URL('../db/migrations/052_guia_por_mensaje.sql', import.meta.url), 'utf8'));
     const token = crypto.randomBytes(32).toString('base64url');
     await pool.query(`INSERT INTO admin_users (email) VALUES ('admin@x.es'); `);
     await pool.query(`INSERT INTO admin_sessions (admin_id, token_hash, expires_at) VALUES (1, $1, now() + interval '1 hour')`, [sha256(token)]);
@@ -35,7 +37,8 @@ if (!URL_DB) { test('integración mensajes (omitida: falta TEST_DATABASE_URL)', 
 
     assert.equal((await call('GET', 'messages')).status, 303);
     let html = await view();
-    assert.equal(html.match(/data-dm="/g).length, 11);
+    assert.equal(html.match(/data-dm="/g).length, 12);
+    assert.ok(html.includes('{guia}') && html.includes('data-guide="https://www.capacero3d.com/guia"'));
     if (process.env.DUMP_HTML) fs.writeFileSync(process.env.DUMP_HTML, html);
 
     await post('messages/save', { id: '1', title: 'Uno <b>', hint: '', body: 'Hola\r\n{enlace}' });
@@ -47,10 +50,10 @@ if (!URL_DB) { test('integración mensajes (omitida: falta TEST_DATABASE_URL)', 
     assert.match((await post('messages/delete', { id: 'x' })).headers.location, /\?e=/);
     await post('messages/delete', { id: '1' });
     html = await view();
-    assert.equal(html.match(/data-dm="/g).length, 11);
+    assert.equal(html.match(/data-dm="/g).length, 12);
     assert.ok(html.includes('Borrados (1)'));
     await post('messages/restore', { id: '1' });
-    assert.equal((await view()).match(/data-dm="/g).length, 12);
+    assert.equal((await view()).match(/data-dm="/g).length, 13);
 
     for (const p of ['unirme/ig', 'unirme/ig/', 'unirme', 'unirme/loquesea']) assert.equal((await call('GET', p)).status, 302, p);
     await call('GET', 'unirme/ig', { ua: 'facebookexternalhit/1.1 (+http://www.facebook.com)' });

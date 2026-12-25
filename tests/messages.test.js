@@ -12,6 +12,7 @@ test('mensajes: las marcas vacías desaparecen sin dejar huecos', () => {
   assert.equal(fill('No te preocupes, {nombre}, no hace falta', '', '', 'L'), 'No te preocupes, no hace falta');
   assert.equal(fill('Te entiendo, {nombre}, y sigo', 'Ana', '', 'L'), 'Te entiendo, Ana, y sigo');
   assert.equal(fill('Hola, {nombre}. Gracias', '', '', 'L'), 'Hola. Gracias');
+  assert.equal(fill('{guia} {enlace}', '', '', 'L', 'G?r=ig'), 'G?r=ig L');
   assert.doesNotThrow(() => new Function(MESSAGES_JS));
 });
 

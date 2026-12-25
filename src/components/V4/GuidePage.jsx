@@ -11,13 +11,14 @@ import { countSignup } from '../../utils/signupStats';
 const VISIT = {
   id: [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join(''),
   video: new URLSearchParams(window.location.search).get('v') || '',
+  net: new URLSearchParams(window.location.search).get('r') || '',
   ref: document.referrer,
 };
 const tell = (step) => fetch('/newsletter/visita', {
   method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...VISIT, step }),
 }).catch(() => { /* contar nunca estorba a quien pide la guía */ });
 
-/** /guia?v=ID_DEL_VIDEO: enlace directo a la guía para los vídeos de YouTube. El formulario ya está abierto, sin pasos previos. */
+/** /guia?v=ID_DEL_VIDEO: enlace directo a la guía para los vídeos de YouTube. /guia?r=ig (fb, tiktok, yt): el de los mensajes privados. El formulario ya está abierto, sin pasos previos. */
 export default function GuidePage() {
   const typed = useRef(false);
   const onInput = () => { if (!typed.current) { typed.current = true; tell('fill'); } };

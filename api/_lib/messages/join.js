@@ -3,6 +3,8 @@
 import { JOIN_URL } from '../access/core.js';
 
 export const SHORT_LINK = 'https://www.capacero3d.com/unirme';
+/** Página de la guía. Con ?r=<red> se sabe desde qué red se mandó el enlace. */
+export const GUIDE_PAGE = 'https://www.capacero3d.com/guia';
 export const NETWORKS = { ig: 'Instagram', fb: 'Facebook', tiktok: 'TikTok', yt: 'YouTube' };
 // Lo que se cuenta: las redes y los botones «Hacerme miembro» de la propia web (src/utils/joinChannel.js).
 export const SOURCES = { ...NETWORKS, web: 'Botones de la web' };
