@@ -53,6 +53,18 @@ export const TEST_ID = '0';
 const trackSig = (id, url) => hmac(`${id}|${url}`, 'newsletter-track');
 export const openUrl = (id, base = MAIL_BASE) => `${base}/newsletter/a?d=${id}.${trackSig(id, '')}`;
 export const clickUrl = (id, url, base = MAIL_BASE) => `${base}/newsletter/c?d=${id}.${trackSig(id, url)}&u=${encodeURIComponent(url)}`;
+/**
+ * Copia guardada de un email, lista para mirarla en el panel sin tocar a quien lo recibió: sin el píxel de apertura,
+ * y con sus enlaces de medición y de baja cambiados por los de prueba (que no cuentan ni dan de baja a nadie).
+ */
+export function viewCopy(html) {
+  return String(html || '')
+    .replace(/<img\b[^>]*\/newsletter\/a\?d=[^>]*>/g, '')
+    .replace(/(https:\/\/[^"'\s<>?]+)\/newsletter\/c\?d=\d+\.[\w-]+(&amp;|&)u=([^"'\s<>&]+)/g, (all, base, amp, u) => {
+      try { return clickUrl(TEST_ID, decodeURIComponent(u), base).replace('&u=', `${amp}u=`); } catch { return `${base}/`; }
+    })
+    .replace(/\/newsletter\/baja\?t=\d+\.[\w-]+/g, `/newsletter/baja?t=${unsubToken(TEST_ID)}`);
+}
 export function readTrack(token, url = '') {
   const m = /^(\d{1,18})\.([\w-]{20,})$/.exec(String(token || ''));
   return m && safeEqual(m[2], trackSig(m[1], url)) ? m[1] : null;

@@ -88,8 +88,9 @@ async function deliver(pool, c) {
   const mark = (status, error = null) => pool.query('UPDATE email_deliveries SET status = $2, error = $3 WHERE id = $1', [d.id, status, error]);
   if (!d.ok) { await mark('skipped'); await finish(pool); return { wait: PACE.gapMs }; } // se dio de baja mientras se enviaba
   const url = unsubUrl(d.subscriber_id), measured = track && d.tracking_ok;
+  const mail = campaignEmail(c, video, url, { name: d.first_name, delivery: measured ? d.id : null, members: members && (c.kind !== 'manual' || c.template_id) });
   try {
-    await sendMail({ to: d.email, ...campaignEmail(c, video, url, { name: d.first_name, delivery: measured ? d.id : null, members: members && (c.kind !== 'manual' || c.template_id) }), headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+    await sendMail({ to: d.email, ...mail, headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
   } catch (err) {
     const msg = String(err.message || err).slice(0, 300);
     if (retryable(err)) {
@@ -106,6 +107,8 @@ async function deliver(pool, c) {
     return { wait: PACE.gapMs, failed: 1 };
   }
   await pool.query(`UPDATE email_deliveries SET status = 'sent', error = NULL, tracked = $2 WHERE id = $1`, [d.id, measured]);
+  // La copia de lo que salió se guarda aparte: si falla, el email ya está enviado y anotado, y solo falta la copia.
+  await pool.query('UPDATE email_deliveries SET sent_subject = $2, sent_html = $3 WHERE id = $1', [d.id, mail.subject, mail.html]).catch(err => console.error('newsletter copy error:', err.message));
   await pool.query('UPDATE email_campaigns SET last_error = NULL WHERE id = $1 AND last_error IS NOT NULL', [c.id]);
   await finish(pool);
   return { wait: PACE.gapMs, sent: 1 };
