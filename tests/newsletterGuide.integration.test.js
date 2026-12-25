@@ -34,7 +34,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
-    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|031|032|033|034|035|036|047|048|049|050)_/;
+    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|034|035|036|047|048|049|050|052)_/;
     for (const f of fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => wanted.test(f)).sort()) await pool.query(fs.readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'));
     let outbox = [], woken = 0;
     setMailTransport(async (m) => { outbox.push(m); }); setWaker(() => { woken++; });
@@ -116,7 +116,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       assert.equal((await hit({ ...visit, step: 'view' })).status, 204); await hit({ ...visit, step: 'view' }); await hit({ ...visit, step: 'fill' });
       assert.equal((await hit({ id: 'x' })).status, 400);
       await hit({ id: 'b'.repeat(32) }, { 'user-agent': 'Googlebot/2.1 (+http://www.google.com/bot.html)' });
-      await hit({ id: 'c'.repeat(32), video: '<script>', step: 'view' }, { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'x-geo-country': 'ES' });
+      await hit({ id: 'c'.repeat(32), video: '<script>', net: 'ig', step: 'view' }, { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'x-geo-country': 'ES' });
       const seen = async () => one(`SELECT video, country, region, city, lang, device, os, origin, filled_at IS NOT NULL f, sent_at IS NOT NULL s, confirmed_at IS NOT NULL c, downloaded_at IS NOT NULL d, levels_at IS NOT NULL l FROM guide_visits WHERE id = $1`, [id]);
       assert.deepEqual(await seen(), { video: 'abcdefghijk', country: 'MX', region: 'Yucatán', city: 'Mérida', lang: 'es-mx', device: 'Móvil', os: 'iPhone o iPad', origin: 'YouTube', f: true, s: false, c: false, d: false, l: false });
       outbox = []; assert.equal((await call('POST', 'newsletter/alta', { ip: 'mx', headers: from, body: { name: 'Mex', email: 'mex@x.es', consent: true, tracking: true, elapsed: 5000, source: 'web: guia', visit } })).status, 200);
@@ -129,10 +129,10 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       await call('POST', 'newsletter/alta', { ip: 'mx2', body: { name: 'Duda', email: 'duda@x.es', consent: true, tracking: true, elapsed: 5000, source: 'web: guia' } });
       for (const dias of ['1', '30', '0']) {
         const { status, body } = await call('GET', 'emails/guide', { cookie, query: { dias } }); assert.equal(status, 200);
-        for (const re of [/Latinoamérica<\/td><td>1</, /España<\/td><td>1</, /México<\/td><td>1</, /Mérida, Yucatán<\/td><td>1</, /español de México/, /Mi vídeo &lt;1&gt;/, /Sin vídeo indicado/, /Fue a «Hazte miembro»/, /Solo la abrió/, /iPhone o iPad/, /mex@x\.es<\/a>.*?<td>Enlace<\/td><td><a [^>]*>Mi vídeo &lt;1&gt;<\/a><\/td><td>[^<]*Mérida, México<\/td><td>Sí<\/td><td>1 de 1<\/td><td>2<\/td><td>Sí<\/td><td>Sí</, /data-row="\|enlace\|pendiente\|"><td>duda@x\.es/]) assert.match(body, re);
+        for (const re of [/Latinoamérica<\/td><td>1</, /España<\/td><td>1</, /México<\/td><td>1</, /Mérida, Yucatán<\/td><td>1</, /español de México/, /Mi vídeo &lt;1&gt;/, /Sin vídeo indicado/, /Instagram<\/td><td>1</, /<td>Mensaje de Instagram<\/td>/, /Fue a «Hazte miembro»/, /Solo la abrió/, /iPhone o iPad/, /mex@x\.es<\/a>.*?<td>Enlace<\/td><td><a [^>]*>Mi vídeo &lt;1&gt;<\/a><\/td><td>[^<]*Mérida, México<\/td><td>Sí<\/td><td>1 de 1<\/td><td>2<\/td><td>Sí<\/td><td>Sí</, /data-row="\|enlace\|pendiente\|"><td>duda@x\.es/]) assert.match(body, re);
         if (process.env.PANEL_HTML) fs.writeFileSync(process.env.PANEL_HTML, body);
       }
-      const csv = (await call('GET', 'emails/guide-export', { cookie })).body; assert.equal(csv.split('\n').length, 3); assert.match(csv, /"México";"Yucatán";"Mérida"/); assert.doesNotMatch(csv, /mex@x\.es/);
+      const csv = (await call('GET', 'emails/guide-export', { cookie })).body; assert.equal(csv.split('\n').length, 3); assert.match(csv, /;"Instagram";/); assert.match(csv, /"México";"Yucatán";"Mérida"/); assert.doesNotMatch(csv, /mex@x\.es/);
       assert.equal((await call('GET', 'emails/guide-export')).body?.includes?.('Mérida') || false, false, 'sin sesión no hay datos');
     }
 
