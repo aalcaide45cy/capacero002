@@ -1,6 +1,6 @@
 // api/_lib/sync.js - Sincronización de vídeos del canal con Neon (la usan el cron y el panel /admin).
 import { getDelayDays, queueNewVideoNotifications, releaseDueVideos } from './delay.js';
-import { fetchCandidatesApi, fetchCandidatesRss, fetchMembersOnlyIds, fetchPublicVideos, generateSlug, triggerDeploy } from './youtube.js';
+import { fetchCandidatesApi, fetchCandidatesRss, fetchMembersOnlyIds, fetchPlaylistIds, fetchPublicVideos, COURSE_PLAYLISTS, generateSlug, triggerDeploy } from './youtube.js';
 
 /**
  * Pone al día los vídeos guardados con lo que hay ahora en YouTube. Los que ya no son públicos (ocultos, privados
@@ -39,6 +39,26 @@ export async function refreshKnownVideos(pool, ids, apiKey, membersOnly = new Se
     if (visible && (!row.yt_public || description !== row.description)) result.needsDeploy = true;
   }
   return result;
+}
+
+/**
+ * Mete en su curso los vídeos que están en la lista de YouTube de ese curso. Solo toca los que no tienen categoría:
+ * la que se ponga a mano en el panel manda. Devuelve cuántos vídeos visibles han cambiado.
+ */
+export async function assignCourseCategory(pool, apiKey) {
+  const { rows } = await pool.query(`SELECT youtube_id FROM videos WHERE coalesce(extra->>'category', '') = ''`);
+  const pending = new Set(rows.map(r => r.youtube_id));
+  let changed = 0;
+  for (const { playlistId, category } of COURSE_PLAYLISTS) {
+    if (!pending.size) break;
+    const ids = [...await fetchPlaylistIds(playlistId, apiKey)].filter(id => pending.delete(id));
+    if (!ids.length) continue;
+    const r = await pool.query(
+      `UPDATE videos SET extra = coalesce(extra, '{}'::jsonb) || jsonb_build_object('category', $2::text), updated_at = now()
+       WHERE youtube_id = ANY($1) RETURNING hidden, delay_hold, yt_public`, [ids, category]);
+    changed += r.rows.filter(v => !v.hidden && !v.delay_hold && v.yt_public).length;
+  }
+  return changed;
 }
 
 export async function runSync(pool, source = 'cron') {
@@ -96,6 +116,12 @@ export async function runSync(pool, source = 'cron') {
       catch (err) { console.error('refresh error:', err); refresh.error = 'fallo'; }
     }
     const updated = refresh.updated;
+
+    // Las lecciones nuevas entran solas en su curso. Si YouTube falla, se reintenta en la próxima sincronización.
+    if (apiKey) {
+      try { if (await assignCourseCategory(pool, apiKey)) refresh.needsDeploy = true; }
+      catch (err) { console.error('course error:', err); }
+    }
 
     // Un vídeo nuevo visible requiere regenerar su página: lanzar un despliegue.
     // Los retenidos no aparecen todavía; se liberan (con su despliegue y aviso) cuando vence el plazo.

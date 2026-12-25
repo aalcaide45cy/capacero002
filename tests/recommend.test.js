@@ -10,6 +10,12 @@ test('en un curso recomienda la siguiente lección por número, no por orden de 
   assert.equal(getNextVideo(all[3], all).youtubeId, 'c3');
 });
 
+test('las lecciones van por fecha aunque unas lleven número y otras no', () => {
+  const l = (id, day, chapterNumber = null) => v(id, 'Curso BambuStudio', { chapterNumber, publishedAt: `2026-01-${day}` });
+  const all = [l('d', '22', 9), l('a', '01', 1), l('c', '15'), l('b', '08')];
+  assert.deepEqual(['a', 'b', 'c'].map((id) => getNextVideo(all.find((x) => x.youtubeId === id), all).youtubeId), ['b', 'c', 'd']);
+});
+
 test('al acabar un curso pasa a un vídeo del mismo tema o al más visto, sin volver a las lecciones', () => {
   const last = v('c2', 'Curso Fusion 360', { chapterNumber: 2 });
   const first = v('c1', 'Curso Fusion 360', { chapterNumber: 1, views: 999 });

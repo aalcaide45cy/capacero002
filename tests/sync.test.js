@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixChannelHandle, fetchPublicVideos } from '../api/_lib/youtube.js';
 import { releaseVideo } from '../api/_lib/delay.js';
-import { refreshKnownVideos } from '../api/_lib/sync.js';
+import { assignCourseCategory, refreshKnownVideos } from '../api/_lib/sync.js';
 
 const item = (id, privacyStatus = 'public', description = 'desc') => ({ id, snippet: { description }, statistics: { viewCount: '5' }, status: { privacyStatus } });
 function mockYouTube(t, reply) {
@@ -76,4 +76,24 @@ test('releaseVideo: publica solo el vídeo pedido y no hace nada si no estaba re
   calls.length = 0;
   assert.equal(await releaseVideo(pool([]), 'b'), null);
   assert.equal(calls.length, 1);
+});
+
+test('assignCourseCategory: mete en el curso solo los vídeos sin categoría que están en su lista, aunque tenga varias páginas', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = async (url) => {
+    const second = new URL(url).searchParams.get('pageToken') === 'p2';
+    const ids = second ? ['nueva'] : ['conCategoria', 'privada'];
+    return { ok: true, json: async () => ({ items: ids.map(videoId => ({ contentDetails: { videoId } })), nextPageToken: second ? undefined : 'p2' }) };
+  };
+  const updates = [];
+  const pool = { query: async (sql, params) => {
+    if (sql.startsWith('SELECT')) return { rows: ['nueva', 'otroTema'].map(youtube_id => ({ youtube_id })) };
+    updates.push(params);
+    return { rows: params[0].map(() => ({ hidden: false, delay_hold: false, yt_public: true })) };
+  } };
+  assert.equal(await assignCourseCategory(pool, 'k'), 1);
+  assert.deepEqual(updates, [[['nueva'], 'Curso BambuStudio']]);
+  globalThis.fetch = async () => ({ ok: false, status: 500 });
+  await assert.rejects(assignCourseCategory(pool, 'k'), /500/);
 });

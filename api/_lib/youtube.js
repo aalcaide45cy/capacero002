@@ -2,6 +2,8 @@
 export const CHANNEL_ID = 'UCWKLBuYTfVEDwsCFc5GyEOQ';
 const UPLOADS_PLAYLIST_ID = 'UU' + CHANNEL_ID.slice(2);
 const MEMBERS_PLAYLIST_ID = 'UUMO' + CHANNEL_ID.slice(2); // la crea YouTube con los vídeos exclusivos para miembros
+// Listas de YouTube que son un curso en la web: sus vídeos entran con esa categoría.
+export const COURSE_PLAYLISTS = [{ playlistId: 'PLx_NFEfuEgOs2zMG5wlSo-qLIj_SSrlJV', category: 'Curso BambuStudio' }];
 const SHORT_MAX_SECONDS = 180;
 
 /** Un Short puede durar hasta 3 minutos, pero un vídeo largo de 3 minutos no lo es: /shorts/ID solo responde 200 si es un Short. */
@@ -54,6 +56,20 @@ export async function fetchMembersOnlyIds(apiKey) {
     if (!res.ok) return null;
     return new Set(((await res.json()).items || []).map(i => i.contentDetails?.videoId).filter(Boolean));
   } catch { return null; }
+}
+
+/** Todos los vídeos de una lista de reproducción. */
+export async function fetchPlaylistIds(playlistId, apiKey) {
+  const ids = new Set();
+  let page = '';
+  do {
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${playlistId}&maxResults=50${page && `&pageToken=${page}`}&key=${apiKey}`, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`YouTube playlistItems HTTP ${res.status}`);
+    const data = await res.json();
+    for (const i of data.items || []) if (i.contentDetails?.videoId) ids.add(i.contentDetails.videoId);
+    page = data.nextPageToken || '';
+  } while (page);
+  return ids;
 }
 
 /** Últimos vídeos subidos, más los de `extraIds` aunque sean antiguos. Solo los públicos. */

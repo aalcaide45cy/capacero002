@@ -19,6 +19,7 @@ import {
   getAllStudyNotes
 } from '../../utils/courseProgress';
 import { filterVideos } from '../../utils/videoFilter';
+import { compareLessons } from '../../utils/recommendVideo';
 import { lazyModal, preloadModals } from './LazyModal';
 
 const NotesSearchModal = lazyModal(() => import('./NotesSearchModal'));
@@ -233,16 +234,8 @@ export default function V4VideoGrid({
       }
     });
 
-    // Ordenar las lecciones dentro de cada curso en orden ascendente (Lección 1 -> Lección 2 -> ... -> Lección 15)
     Object.values(map).forEach((course) => {
-      course.videos.sort((a, b) => {
-        if (a.chapterNumber !== null && b.chapterNumber !== null) {
-          return a.chapterNumber - b.chapterNumber;
-        }
-        if (a.chapterNumber !== null) return -1;
-        if (b.chapterNumber !== null) return 1;
-        return new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime();
-      });
+      course.videos.sort(compareLessons);
       if (course.videos.length > 0 && (!course.thumbnail || course.thumbnail.includes('small.png'))) {
         course.thumbnail = course.videos[0].thumbnail;
       }
@@ -670,7 +663,7 @@ export default function V4VideoGrid({
                                    (activeCourseProgress.lastYoutubeId && v.youtubeId === activeCourseProgress.lastYoutubeId)
                           );
                           const targetVideo = lastIdx !== -1 ? activeCourse.videos[lastIdx] : activeCourse.videos[0];
-                          const lessonNum = targetVideo.chapterNumber !== null ? targetVideo.chapterNumber : (lastIdx !== -1 ? lastIdx + 1 : 1);
+                          const lessonNum = lastIdx !== -1 ? lastIdx + 1 : 1;
 
                           return (
                             <>
@@ -723,7 +716,7 @@ export default function V4VideoGrid({
               {/* Grid de lecciones del curso ordenadas */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                 {activeCourse.videos.map((video, idx) => {
-                  const lessonNumber = video.chapterNumber !== null ? video.chapterNumber : idx + 1;
+                  const lessonNumber = idx + 1;
                   const isCompleted = activeCourseProgress?.completedVideoIds?.includes(video.id) || 
                                       activeCourseProgress?.completedVideoIds?.includes(video.youtubeId);
                   const isCurrent = activeCourseProgress && (
