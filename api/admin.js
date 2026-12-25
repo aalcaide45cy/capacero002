@@ -621,7 +621,7 @@ const POST_ACTIONS = {
     if (before.category === category && before.tip === tip) return ['/admin/videos', 'm', 'No había cambios.'];
     await pool.query(
       `UPDATE videos SET key_tip = $2, updated_at = now(),
-         extra = CASE WHEN $3 = '' THEN coalesce(extra, '{}'::jsonb) - 'category' ELSE coalesce(extra, '{}'::jsonb) || jsonb_build_object('category', $3::text) END
+         extra = CASE WHEN $3 = '' THEN coalesce(extra, '{}'::jsonb) - 'category' - 'categoryAuto' ELSE (coalesce(extra, '{}'::jsonb) - 'categoryAuto') || jsonb_build_object('category', $3::text) END
        WHERE youtube_id = $1`, [id, tip || null, category]);
     await audit(pool, ctx.session, 'video_edited', { id, before, after: { category, tip } }, ctx.ip);
     const deployed = await triggerDeploy();

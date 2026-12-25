@@ -6,6 +6,21 @@ const MEMBERS_PLAYLIST_ID = 'UUMO' + CHANNEL_ID.slice(2); // la crea YouTube con
 export const COURSE_PLAYLISTS = [{ playlistId: 'PLx_NFEfuEgOs2zMG5wlSo-qLIj_SSrlJV', category: 'Curso BambuStudio' }];
 const SHORT_MAX_SECONDS = 180;
 
+const TOPICS = [
+  ['Grabado Láser', /\b(laser|algolaser)\b/],
+  ['Multicolor y AMS', /\b(ams|multicolor|purga|p3c|h3c)\b/],
+  ['Perfiles y Calibración', /\b(soportes|costuras?|calibra\w*|perfil(es)?|primera capa|warping)\b/],
+  ['Modelado 3D', /\b(model(ar|ado|ando|os?)|mallas?|logos?|logotipos?|textos?|bocetos?|llaveros?|disen(o|a|ar|ando)|cad|solidcraft|hi3d|tolerancias?)\b/]
+];
+/** Categoría según el título. Null si no habla de ningún tema conocido o habla de varios: esa la decide Alfonso en el panel. */
+export function categoryFromTitle(title) {
+  const t = String(title || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (/\bfusion ?360\b/.test(t)) return 'Fusion 360';
+  const found = TOPICS.filter(([, re]) => re.test(t));
+  if (found.length) return found.length === 1 ? found[0][0] : null;
+  return /\btrucos?\b/.test(t) ? 'Trucos Rápidos' : null;
+}
+
 /** Un Short puede durar hasta 3 minutos, pero un vídeo largo de 3 minutos no lo es: /shorts/ID solo responde 200 si es un Short. */
 async function isShortVideo(id, seconds) {
   if (!(seconds > 0 && seconds <= SHORT_MAX_SECONDS)) return false;

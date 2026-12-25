@@ -1,6 +1,6 @@
 // api/_lib/sync.js - Sincronización de vídeos del canal con Neon (la usan el cron y el panel /admin).
 import { getDelayDays, queueNewVideoNotifications, releaseDueVideos } from './delay.js';
-import { fetchCandidatesApi, fetchCandidatesRss, fetchMembersOnlyIds, fetchPlaylistIds, fetchPublicVideos, COURSE_PLAYLISTS, generateSlug, triggerDeploy } from './youtube.js';
+import { categoryFromTitle, fetchCandidatesApi, fetchCandidatesRss, fetchMembersOnlyIds, fetchPlaylistIds, fetchPublicVideos, COURSE_PLAYLISTS, generateSlug, triggerDeploy } from './youtube.js';
 
 /**
  * Pone al día los vídeos guardados con lo que hay ahora en YouTube. Los que ya no son públicos (ocultos, privados
@@ -42,20 +42,23 @@ export async function refreshKnownVideos(pool, ids, apiKey, membersOnly = new Se
 }
 
 /**
- * Mete en su curso los vídeos que están en la lista de YouTube de ese curso. Solo toca los que no tienen categoría:
- * la que se ponga a mano en el panel manda. Devuelve cuántos vídeos visibles han cambiado.
+ * Pone categoría a los vídeos que no la tienen: la de su curso si están en la lista de YouTube de ese curso y, si no, según el título.
+ * La del título se marca como automática, para que el vídeo pase al curso si más tarde se añade a la lista. La que se pone
+ * a mano en el panel no se toca. Devuelve cuántos vídeos visibles han cambiado.
  */
-export async function assignCourseCategory(pool, apiKey) {
-  const { rows } = await pool.query(`SELECT youtube_id FROM videos WHERE coalesce(extra->>'category', '') = ''`);
-  const pending = new Set(rows.map(r => r.youtube_id));
+export async function assignCategories(pool, apiKey) {
+  const { rows } = await pool.query(`SELECT youtube_id, title, extra->>'category' AS category FROM videos WHERE coalesce(extra->>'category', '') = '' OR extra ? 'categoryAuto'`);
+  if (!rows.length) return 0;
+  const courseOf = new Map();
+  for (const { playlistId, category } of COURSE_PLAYLISTS) for (const id of await fetchPlaylistIds(playlistId, apiKey)) courseOf.set(id, category);
   let changed = 0;
-  for (const { playlistId, category } of COURSE_PLAYLISTS) {
-    if (!pending.size) break;
-    const ids = [...await fetchPlaylistIds(playlistId, apiKey)].filter(id => pending.delete(id));
-    if (!ids.length) continue;
+  for (const { youtube_id: id, title, category: current } of rows) {
+    const course = courseOf.get(id);
+    const category = course || (current ? null : categoryFromTitle(title));
+    if (!category) continue;
     const r = await pool.query(
-      `UPDATE videos SET extra = coalesce(extra, '{}'::jsonb) || jsonb_build_object('category', $2::text), updated_at = now()
-       WHERE youtube_id = ANY($1) RETURNING hidden, delay_hold, yt_public`, [ids, category]);
+      `UPDATE videos SET extra = (coalesce(extra, '{}'::jsonb) - 'categoryAuto') || $2::jsonb, updated_at = now()
+       WHERE youtube_id = $1 RETURNING hidden, delay_hold, yt_public`, [id, JSON.stringify(course ? { category } : { category, categoryAuto: true })]);
     changed += r.rows.filter(v => !v.hidden && !v.delay_hold && v.yt_public).length;
   }
   return changed;
@@ -117,10 +120,10 @@ export async function runSync(pool, source = 'cron') {
     }
     const updated = refresh.updated;
 
-    // Las lecciones nuevas entran solas en su curso. Si YouTube falla, se reintenta en la próxima sincronización.
+    // Los vídeos nuevos entran solos en su curso o en su categoría. Si YouTube falla, se reintenta en la próxima sincronización.
     if (apiKey) {
-      try { if (await assignCourseCategory(pool, apiKey)) refresh.needsDeploy = true; }
-      catch (err) { console.error('course error:', err); }
+      try { if (await assignCategories(pool, apiKey)) refresh.needsDeploy = true; }
+      catch (err) { console.error('category error:', err); }
     }
 
     // Un vídeo nuevo visible requiere regenerar su página: lanzar un despliegue.
