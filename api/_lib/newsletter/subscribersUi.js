@@ -2,7 +2,7 @@
 import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, cleanEmail, looksMistyped, oneLine } from './core.js';
 
 const PAGE = 50, URL_BASE = '/admin/subscribers';
-const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', baja: 'Bajas y direcciones que fallan' };
+const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', baja: 'Bajas y direcciones que fallan', falla: 'Solo direcciones que fallan' };
 const OUT = { unsubscribed: 'Baja', bounced: 'No le llegan', invalid: 'Dirección mal escrita' };
 // Se puede activar a quien ya aceptó, y a los del curso, que aceptaron al apuntarse. Nunca a quien se dio de baja: eso se deshace persona a persona, en su ficha.
 const CAN_ENABLE = `s.status = 'active' AND (s.consent_marketing OR (s.source LIKE 'lista-espera-curso%' AND s.unsubscribed_at IS NULL AND NOT EXISTS (SELECT 1 FROM newsletter_bajas b WHERE b.subscriber_id = s.id)))`;
@@ -16,6 +16,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (f.st === 'si') where.push(CAN_RECEIVE);
     if (f.st === 'no') where.push(`s.status = 'active' AND NOT (${CAN_RECEIVE})`);
     if (f.st === 'baja') where.push(`s.status <> 'active'`);
+    if (f.st === 'falla') where.push(`s.status = 'bounced'`);
     return { ...f, params, where: where.join(' AND ') };
   }
   const listUrl = (f, pg) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, o: f.o, pg: pg > 1 ? pg : '' }).filter(([, v]) => v)); return `${URL_BASE}${u.size ? `?${u}` : ''}`; };
@@ -23,7 +24,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   async function page(pool, ctx) {
     const f = readFilter(ctx.query);
     const [{ rows: [t] }, { rows: [{ n: found }] }, { rows: sources }] = await Promise.all([
-      pool.query(`SELECT count(*)::int total, count(*) FILTER (WHERE ${CAN_RECEIVE})::int yes, count(*) FILTER (WHERE s.status = 'active' AND NOT (${CAN_RECEIVE}))::int no, count(*) FILTER (WHERE s.status <> 'active')::int out FROM subscribers s`),
+      pool.query(`SELECT count(*)::int total, count(*) FILTER (WHERE ${CAN_RECEIVE})::int yes, count(*) FILTER (WHERE s.status = 'active' AND NOT (${CAN_RECEIVE}))::int no, count(*) FILTER (WHERE s.status <> 'active')::int out, count(*) FILTER (WHERE s.status = 'bounced')::int dead FROM subscribers s`),
       pool.query(`SELECT count(*)::int n FROM subscribers s WHERE ${f.where}`, f.params),
       pool.query('SELECT source, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC')
     ]);
@@ -37,6 +38,9 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
     return `<h1>Suscriptores</h1>${flashBox(ctx.query)}
   <div class="grid">${[['Total', t.total], ['Reciben emails', t.yes], ['No reciben', t.no], ['Bajas y fallidos', t.out]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${num(v)}</div></div>`).join('')}</div>
   <p class="mut">Desactivar no es dar de baja: puedes volver a activar a esa persona cuando quieras. Para dar de baja a alguien, o volver a darlo de alta, entra en su ficha.</p>
+  ${t.dead ? `<details class="card"><summary style="cursor:pointer;font-weight:650">Eliminar ${t.dead === 1 ? 'la dirección que falla' : `las ${num(t.dead)} direcciones que fallan`}…</summary>
+    <p class="mut">Rechazaron un email y ya no se les envía. Se borran con su historial y no se puede deshacer. Tampoco volverán a entrar si importas la lista. <a style="color:var(--acc)" href="${URL_BASE}?st=falla">Ver cuáles son</a></p>
+    <form method="post" action="${URL_BASE}/purge">${csrf}<input type="hidden" name="expect" value="${t.dead}"><button class="danger">Eliminar</button></form></details>` : ''}
   <form method="get" action="${URL_BASE}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar por email o nombre" aria-label="Buscar">
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
     <select name="o" aria-label="Origen">${opt('', 'Todos los orígenes', !f.o)}${sources.map(s => opt(s.source, `${s.source} (${s.n})`, s.source === f.o)).join('')}</select>
@@ -78,6 +82,17 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
       await audit(pool, ctx.session, on ? 'subscribers_on' : 'subscribers_off', { n: rowCount, ...(all ? { q: f.q, st: f.st, o: f.o } : { ids: ids.slice(0, 100) }) }, ctx.ip);
       const skipped = n - rowCount, s = rowCount === 1 ? '' : 's';
       return [to, 'm', `${rowCount} persona${s} ${on ? 'activada' : 'desactivada'}${s}.${skipped ? ` ${skipped} sin cambiar: ${on ? 'se dieron de baja, su dirección falla o no han dado permiso' : 'ya estaban de baja o su dirección falla'}.` : ''}`];
+    },
+    /** Elimina de una vez a quienes rechazaron un email. Solo queda la huella de la dirección, para no volver a importarla. */
+    async 'subscribers/purge'(pool, ctx) {
+      const { rows: [r] } = await pool.query(
+        `WITH dead AS (SELECT id, email FROM subscribers WHERE status = 'bounced' AND (SELECT count(*) FROM subscribers WHERE status = 'bounced') = $1),
+         keep AS (INSERT INTO newsletter_rechazadas (email_hash) SELECT encode(sha256(convert_to(lower(email), 'UTF8')), 'hex') FROM dead ON CONFLICT DO NOTHING),
+         gone AS (DELETE FROM subscribers s USING dead WHERE s.id = dead.id RETURNING s.id)
+         SELECT count(*)::int n FROM gone`, [parseInt(ctx.body.expect, 10) || 0]);
+      if (!r.n) return [URL_BASE, 'e', 'La lista ha cambiado desde que la abriste. Revísala y vuelve a pulsar.'];
+      await audit(pool, ctx.session, 'subscribers_purged', { n: r.n }, ctx.ip);
+      return [URL_BASE, 'm', r.n === 1 ? '1 dirección eliminada.' : `${r.n} direcciones eliminadas.`];
     },
     /** Corrige los datos de una persona, también si está de baja. No toca su permiso, su baja ni su historial. */
     async 'subscribers/edit'(pool, ctx) {

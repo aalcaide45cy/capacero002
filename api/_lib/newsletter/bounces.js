@@ -135,7 +135,17 @@ export async function collectBounces(pool, { force = false } = {}) {
   return { read: read.mails.length, bounced, unknown };
 }
 
-/** Dos emails seguidos sin llegar por la dirección o el buzón: se deja de enviar. Insistir daña la reputación. Un rechazo por spam no es culpa de la persona. */
+/**
+ * Un rechazo definitivo por la dirección o el buzón: no se le vuelve a enviar. Insistir daña la reputación.
+ * Un rechazo por spam no es culpa de la persona. Y si en un día hay tres personas o más con un rechazo sin motivo claro,
+ * el problema puede ser nuestro: entonces hacen falta dos seguidos, para no vaciar la lista de golpe.
+ */
 export const retireIfDead = (pool, id) => pool.query(
-  `UPDATE subscribers SET status = 'bounced' WHERE id = $1 AND status = 'active'
-     AND (SELECT count(*) FROM (SELECT status, bounce FROM email_deliveries WHERE subscriber_id = $1 AND status IN ('sent','failed') ORDER BY attempted_at DESC LIMIT 2) x WHERE status = 'failed' AND bounce IN ('direccion','lleno','otro')) = 2`, [id]);
+  `WITH last AS (SELECT status = 'failed' AND bounce IN ('direccion','lleno','otro') AS bad, bounce, row_number() OVER (ORDER BY attempted_at DESC) AS n
+     FROM email_deliveries WHERE subscriber_id = $1 AND status IN ('sent','failed'))
+   UPDATE subscribers SET status = 'bounced' WHERE id = $1 AND status = 'active' AND EXISTS (SELECT 1 FROM last WHERE n = 1 AND bad)
+     AND (EXISTS (SELECT 1 FROM last WHERE n = 1 AND bounce <> 'otro') OR EXISTS (SELECT 1 FROM last WHERE n = 2 AND bad)
+       OR (SELECT count(DISTINCT subscriber_id) FROM email_deliveries WHERE status = 'failed' AND bounce = 'otro' AND attempted_at > now() - interval '1 day') < 3)`, [id]);
+
+/** Huella de una dirección ya eliminada por fallar. `email`: la expresión SQL que la da. */
+export const REJECTED = (email) => `EXISTS (SELECT 1 FROM newsletter_rechazadas x WHERE x.email_hash = encode(sha256(convert_to(lower(${email}), 'UTF8')), 'hex'))`;
