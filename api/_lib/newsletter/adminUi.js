@@ -43,13 +43,13 @@ if(go)go.form.addEventListener('submit',function(e){if(e.submitter!==go)return;i
 filter()})})();`;
 
 /** «Leer» abre el email en una ventana dentro de la página, sin perder el sitio, los filtros ni lo marcado. Con Ctrl o el botón central sigue abriéndose aparte. */
-export const READ_JS = `(function(){var SEL='a[href^="/admin/emails/preview"]',d,links,at,frame,title,mark,pos;
+export const READ_JS = `(function(){var SEL='a[href^="/admin/emails/preview"]',d,links,at,frame,title,mark,pos,note;
 function box(){return links[at].closest('tr')&&links[at].closest('tr').querySelector('input[name=ids]')}
 function show(i){at=i;var a=links[i],r=a.closest('tr'),b=r&&r.querySelector('b'),f=document.createElement('iframe');f.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');f.title='Email';f.src=a.getAttribute('href');frame.replaceChildren(f);
-title.textContent=b?b.textContent:'Email';pos.textContent=links.length>1?(i+1)+' de '+links.length:'';d.querySelector('[data-go="-1"]').disabled=i===0;d.querySelector('[data-go="1"]').disabled=i===links.length-1;
+title.textContent=a.dataset.title||(b?b.textContent:'Email');note.textContent=a.dataset.note||'';note.hidden=!a.dataset.note;pos.textContent=links.length>1?(i+1)+' de '+links.length:'';d.querySelector('[data-go="-1"]').disabled=i===0;d.querySelector('[data-go="1"]').disabled=i===links.length-1;
 [].forEach.call(d.querySelectorAll('[data-go]'),function(x){x.hidden=links.length<2});var c=box();mark.parentNode.hidden=!c;if(c)mark.checked=c.checked}
-function build(){d=document.createElement('dialog');d.className='read';d.innerHTML='<header><b></b><span class="mut"></span><button type="button" class="sec" data-x>Cerrar</button></header><div class="mail"></div><footer><button type="button" class="sec" data-go="-1">Anterior</button><label><input type="checkbox">Marcar</label><button type="button" class="sec" data-go="1">Siguiente</button></footer>';document.body.appendChild(d);
-frame=d.querySelector('.mail');title=d.querySelector('b');pos=d.querySelector('span');mark=d.querySelector('input');
+function build(){d=document.createElement('dialog');d.className='read';d.innerHTML='<header><b></b><span class="mut"></span><button type="button" class="sec" data-x>Cerrar</button></header><p class="hint" hidden></p><div class="mail"></div><footer><button type="button" class="sec" data-go="-1">Anterior</button><label><input type="checkbox">Marcar</label><button type="button" class="sec" data-go="1">Siguiente</button></footer>';document.body.appendChild(d);
+frame=d.querySelector('.mail');note=d.querySelector('.hint');title=d.querySelector('b');pos=d.querySelector('span');mark=d.querySelector('input');
 d.addEventListener('click',function(e){var g=e.target.closest('[data-go]');if(g)show(at+Number(g.dataset.go));else if(e.target===d||e.target.closest('[data-x]'))history.back()});
 d.addEventListener('cancel',function(e){e.preventDefault();history.back()});d.addEventListener('keydown',function(e){var n=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(n&&links[at+n])show(at+n)});
 mark.addEventListener('change',function(){var c=box();if(c){c.checked=mark.checked;c.dispatchEvent(new Event('change',{bubbles:true}))}})}
@@ -69,7 +69,16 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   /** Cabecera de las cinco pestañas: siempre «Newsletter», y la pestaña marcada dice en cuál estás. */
   const top = (on, sub = '', actions = '') => `${head('Newsletter', { sub, actions })}${tabs(on)}`;
   /** Cabecera de una ficha (un email, una persona, una plantilla): su nombre y la vuelta a la lista de la que sale. */
-  const sheet = (title, back, sub = '') => head(title, { back, sub });
+  const sheet = (title, back, sub = '', actions = '') => head(title, { back, sub, actions });
+  /**
+   * Enlace que abre un email ya enviado en el lector. No se guarda una copia de cada envío: se monta de nuevo con lo que el envío guardó,
+   * y con enlaces de prueba, así que mirarlo no cuenta como apertura ni clic de nadie y su enlace de baja no da de baja a nadie.
+   */
+  const SENT_NOTE = 'Es el email montado de nuevo con el texto y la imagen que se guardaron al enviarlo. Los enlaces son de prueba: pulsarlos no cuenta ni da de baja a nadie.';
+  const seeMail = (c, { persona = 0, label = 'Ver el email', cls = '' } = {}) => {
+    const named = !persona && /\{nombre\}/.test(`${c.subject} ${c.body || ''}`);
+    return `<a${cls ? ` class="${cls}"` : ''} href="/admin/emails/preview?id=${c.id}${persona ? `&persona=${persona}` : ''}" data-title="${esc(c.subject)}" data-note="${esc(`${SENT_NOTE}${persona ? ' Lleva el nombre de esta persona.' : named ? ' Donde pone «Alfonso» iba el nombre de cada persona.' : ''}`)}">${label}</a>`;
+  };
   /** Con un decimal: en captación lo normal es menos del 5 %. */
   const rate = (a, b) => b ? `${(a * 100 / b).toLocaleString('es-ES', { maximumFractionDigits: 1 })} %` : '—';
   const pct = (a, b) => b ? `${Math.round(a * 100 / b)} %` : '—';
@@ -308,7 +317,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const { rows: [s] } = await pool.query('SELECT * FROM subscribers WHERE id = $1', [parseInt(ctx.query.persona, 10) || 0]);
     if (!s) return `${top(`${BACK}/stats`)}<p>Esa persona no existe.</p>`;
     const [{ rows }, { rows: links }, { rows: outs }] = await Promise.all([
-      pool.query(`SELECT x.*, c.subject FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id WHERE x.subscriber_id = $1 ORDER BY x.attempted_at DESC LIMIT 500`, [s.id]),
+      pool.query(`SELECT x.*, c.subject, c.body FROM (${DELIVERIES}) x JOIN email_campaigns c ON c.id = x.campaign_id WHERE x.subscriber_id = $1 ORDER BY x.attempted_at DESC LIMIT 500`, [s.id]),
       pool.query(`SELECT e.delivery_id, e.url, count(*)::int n, min(e.at) first_at FROM email_events e JOIN email_deliveries d ON d.id = e.delivery_id WHERE d.subscriber_id = $1 AND e.type = 'click' GROUP BY 1, 2 ORDER BY first_at`, [s.id]),
       pool.query('SELECT reason, comment, at, reactivated_at FROM newsletter_bajas WHERE subscriber_id = $1 ORDER BY at DESC', [s.id])
     ]);
@@ -317,7 +326,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     return `${sheet(esc(s.email), ['/admin/subscribers', 'Suscriptores'])}${flashBox(ctx.query)}
   <p>${s.first_name ? `${esc(s.first_name)} · ` : ''}${state}${s.consent_at ? ` · alta ${fmtDate(s.consent_at)}` : ''} · ${s.tracking_ok ? 'se mide si abre y pulsa' : 'no se mide'}${s.tracking_note && (s.tracking_ok || /^Retirado/.test(s.tracking_note)) ? ` <span class="mut">(${esc(s.tracking_note)}${s.tracking_at ? `, ${fmtDate(s.tracking_at)}` : ''})</span>` : ''}</p>
   <p>${num(sent)} enviados · ${num(n(r => r.first_at))} abiertos (${pct(n(r => r.first_at), measured)}) · ${num(n(r => r.clicks))} con clic (${pct(n(r => r.clicks), measured)}) · ${num(n(r => r.status === 'failed'))} no llegaron</p>${s.status === 'unsubscribed' ? `<form method="post" action="/admin/subscribers/status" style="margin:0 0 16px">${field(ctx, s.id)}<button name="status" value="active">Volver a dar de alta</button></form>` : ''}${NOTE}
-  <div class="card scroll"><table><tr><th>Email</th><th>¿Lo abrió?</th><th>Qué pulsó</th><th>Resultado</th></tr>${rows.map(r => `<tr><td><a href="${BACK}/stats?id=${r.campaign_id}">${esc(r.subject)}</a><div class="mut">${fmtDate(r.attempted_at)}</div></td>
+  <div class="card scroll"><table><tr><th>Email</th><th>¿Lo abrió?</th><th>Qué pulsó</th><th>Resultado</th></tr>${rows.map(r => `<tr><td><a href="${BACK}/stats?id=${r.campaign_id}">${esc(r.subject)}</a><div class="mut">${fmtDate(r.attempted_at)} · ${seeMail({ id: r.campaign_id, subject: r.subject, body: r.body }, { persona: s.id, label: 'ver el email' })}</div></td>
     <td>${opened(r)}</td><td style="word-break:break-all">${links.filter(l => l.delivery_id === r.id).map(l => `${esc(l.url)}<div class="mut">${fmtDate(l.first_at)}${l.n > 1 ? `, ${num(l.n)} veces` : ''}</div>`).join('') || '—'}</td><td>${outcome(r)}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Todavía no se le ha enviado ninguno.</td></tr>'}</table></div>
   ${outs.length ? `<div class="card scroll"><h2>Bajas</h2><table><tr><th>Cuándo</th><th>Motivo</th></tr>${outs.map(b => `<tr><td>${fmtDate(b.at)}</td><td>${esc(UNSUB_REASONS[b.reason] || 'Sin motivo')}${b.comment ? `<div class="mut">${esc(b.comment)}</div>` : ''}${b.reactivated_at ? `<div class="mut">Reactivado por el administrador el ${fmtDate(b.reactivated_at)}</div>` : ''}</td></tr>`).join('')}</table></div>` : ''}
   <div class="card" id="editar"><h2>Editar datos</h2><form method="post" action="/admin/subscribers/edit">${field(ctx, s.id)}
@@ -332,7 +341,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (!c) return `${top(`${BACK}/stats`)}<p>Ese email no existe.</p>`;
     const { rows } = await pool.query(`SELECT x.*, s.email, s.first_name FROM (${DELIVERIES}) x JOIN subscribers s ON s.id = x.subscriber_id WHERE x.campaign_id = $1 ORDER BY (x.clicks > 0) DESC, (x.first_at IS NOT NULL) DESC, x.first_at, s.email LIMIT 2000`, [c.id]);
     const n = (f) => rows.filter(f).length, sent = n(r => r.status === 'sent'), measured = n(r => r.tracked && r.status === 'sent');
-    return `${sheet(esc(c.subject), [`${BACK}/stats`, 'Estadísticas de emails'])}
+    return `${sheet(esc(c.subject), [`${BACK}/stats`, 'Estadísticas de emails'], '', seeMail(c, { cls: 'btn' }))}
   <p>${num(sent)} enviados · ${num(measured)} medidos · ${num(n(r => r.first_at))} abiertos (${pct(n(r => r.first_at), measured)}) · ${num(n(r => r.clicks))} con clic (${pct(n(r => r.clicks), measured)}) · ${num(n(r => r.unsub))} bajas · ${num(n(r => r.status === 'failed'))} no llegaron (${num(n(r => r.bounce === 'spam'))} por spam)</p>${NOTE}
   <div class="card scroll">${listBar('who', 'Buscar por email o nombre', [['Resultado', 'Todas', { abierto: 'Lo abrieron', cero: 'No lo abrieron', clic: 'Pulsaron un enlace', fallo: 'No les llegó', baja: 'Se dieron de baja' }]])}<table id="who"><tr><th>Persona</th><th>¿Lo abrió?</th><th>Clics</th><th>Resultado</th></tr>${rows.map(r => `<tr${row(r.status === 'failed' ? 'fallo' : r.first_at ? 'abierto' : 'cero', r.clicks && 'clic', r.unsub && 'baja')}><td><a href="${personUrl(r.subscriber_id)}">${esc(r.email)}</a><div class="mut">${esc(r.first_name || '')}</div></td>
     <td>${opened(r)}</td><td>${r.tracked && r.status === 'sent' ? num(r.clicks) : '—'}</td><td>${outcome(r)}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Sin envíos.</td></tr>'}</table></div>`;
@@ -528,7 +537,9 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const t = req.query.t ? await getTemplate(pool, req.query.t) : null;
     const c = t ? null : await getCampaign(pool, req.query.id);
     if (!t && !c) return res.status(404).send('No encontrado');
-    const mail = t ? await renderTemplate(pool, t) : campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: 'Alfonso', delivery: TEST_ID, members: (c.kind !== 'manual' || c.template_id) && (await getConfig(pool)).members });
+    // Con «persona» sale con el nombre de ese suscriptor, como le llegó; los enlaces siguen siendo los de prueba, nunca los suyos.
+    const who = c && req.query.persona ? (await pool.query('SELECT first_name FROM subscribers WHERE id = $1', [parseInt(req.query.persona, 10) || 0])).rows[0] : null;
+    const mail = t ? await renderTemplate(pool, t) : campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: who ? who.first_name : 'Alfonso', delivery: TEST_ID, members: (c.kind !== 'manual' || c.template_id) && (await getConfig(pool)).members });
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     return res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(mail.html.replace('<head>', '<head><base target="_blank">'));

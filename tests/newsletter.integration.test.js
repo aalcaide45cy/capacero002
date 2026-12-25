@@ -127,6 +127,20 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     const { rows: pend } = await pool.query(`SELECT s.id, s.email FROM email_deliveries d JOIN subscribers s ON s.id = d.subscriber_id WHERE d.status = 'pending' ORDER BY s.id DESC`);
     const { unsubToken } = await import('../api/_lib/newsletter/core.js');
     const t1 = unsubToken(pend[0].id);
+    // Ver un email ya enviado desde sus estadísticas: sale con el nombre de la persona y con enlaces de prueba, nunca los suyos.
+    { const sid = pend[0].id, { rows: [was] } = await pool.query(`UPDATE subscribers n SET first_name = 'Lucía' FROM subscribers o WHERE n.id = $1 AND o.id = n.id RETURNING o.first_name`, [sid]);
+      const { rows: [sent] } = await pool.query(`INSERT INTO email_campaigns (id, subject, body, status) VALUES (990001, 'Hola, {nombre}', 'Para {nombre}: [canal](https://www.youtube.com/@CapaCero0)', 'sent') RETURNING id`); // con id propio, para no mover la numeración del resto de la prueba
+      await pool.query(`INSERT INTO email_deliveries (id, campaign_id, subscriber_id, status, attempted_at) VALUES (990001, $1, $2, 'sent', now())`, [sent.id, sid]);
+      assert.match((await call('GET', 'emails/stats', { cookie, query: { id: String(sent.id) } })).body, new RegExp(`<a class="btn" href="/admin/emails/preview\\?id=${sent.id}" data-title="Hola, \\{nombre\\}" data-note="[^"]*de prueba[^"]*«Alfonso»`));
+      assert.match((await call('GET', 'emails/stats', { cookie, query: { persona: String(sid) } })).body, new RegExp(`href="/admin/emails/preview\\?id=${sent.id}&persona=${sid}"[^>]*>ver el email</a>`));
+      const events = async () => (await pool.query('SELECT count(*)::int n FROM email_events')).rows[0].n, had = await events();
+      const theirs = (await call('GET', 'emails/preview', { cookie, query: { id: String(sent.id), persona: String(sid) } })).body;
+      assert.match(theirs, /Para Lucía:/); assert.match(theirs, /newsletter\/baja\?t=0\./); assert.ok(!theirs.includes(t1), 'no lleva el enlace de baja de la persona');
+      assert.match((await call('GET', 'emails/preview', { cookie, query: { id: String(sent.id) } })).body, /Para Alfonso:/);
+      assert.match((await call('GET', 'emails/preview', { cookie, query: { id: String(sent.id), persona: '999999' } })).body, /Para Alfonso:/);
+      assert.equal(await events(), had, 'mirarlo no cuenta como apertura');
+      await pool.query('DELETE FROM email_deliveries WHERE campaign_id = $1', [sent.id]); await pool.query('DELETE FROM email_campaigns WHERE id = $1', [sent.id]);
+      await pool.query('UPDATE subscribers SET first_name = $2 WHERE id = $1', [sid, was.first_name]); }
     assert.match((await call('GET', 'newsletter/baja', { query: { t: t1 } })).body, /<button>Darme de baja/);
     assert.equal((await subs()).find(s => s.email === pend[0].email).c, true, 'abrir el enlace no da de baja');
     assert.match((await call('POST', 'newsletter/baja', { query: { t: t1 }, origin: undefined, body: { 'List-Unsubscribe': 'One-Click' } })).body, /Baja hecha/);

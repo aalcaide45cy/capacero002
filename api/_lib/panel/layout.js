@@ -160,7 +160,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .ev{display:block;margin-top:6px;padding:6px 8px;border-radius:7px;font-size:12.5px;line-height:1.3;color:var(--text);text-decoration:none;background:color-mix(in srgb,var(--acc) 16%,transparent);border-left:3px solid var(--acc);cursor:grab}.ev.pin{border-left-color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent)}.ev.no{border-left-color:var(--mut);background:var(--sec);color:var(--mut)}.ev.done{border-left-color:var(--mut);background:var(--sec);cursor:pointer}
 .read{width:min(720px,100vw);height:min(900px,94vh);max-width:none;max-height:none;padding:0;border:0;border-radius:16px;background:var(--card);color:var(--text);overflow:hidden}.read[open]{display:flex;flex-direction:column}.read::backdrop{background:rgba(5,7,14,.65)}
 .read header,.read footer{display:flex;align-items:center;gap:12px;padding:12px 16px}.read header b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.read footer{justify-content:space-between}.read footer label{display:flex;align-items:center;margin:0;color:inherit}.read footer label[hidden]{display:none}.read button:disabled{opacity:.4}
-.read .mail{flex:1;min-height:0;background:#fff}.read iframe{display:block;width:100%;height:100%;border:0}
+.read .hint{margin:0;padding:0 16px 12px;color:var(--mut);font-size:13px;line-height:1.45}.read .mail{flex:1;min-height:0;background:#fff}.read iframe{display:block;width:100%;height:100%;border:0}
 progress{height:8px;border:0;border-radius:99px;overflow:hidden;background:var(--sec2);accent-color:var(--acc)}progress::-webkit-progress-bar{background:var(--sec2)}progress::-webkit-progress-value{background:var(--acc)}progress::-moz-progress-bar{background:var(--acc)}
 
 /* Mensajes privados */
