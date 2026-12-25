@@ -85,7 +85,7 @@ export const guidePeople = async (pool) => (await pool.query(
    LEFT JOIN LATERAL (SELECT count(*) clicks, bool_or(starts_with(x.url, $2)) got, bool_or(x.url = $3) levels FROM email_deliveries d JOIN email_events x ON x.delivery_id = d.id AND x.type = 'click' WHERE d.subscriber_id = p.id) e ON true
    ORDER BY p.at DESC LIMIT 1000`, [[GUIDE_LINK_SOURCE, GUIDE_SOURCE], `${GUIDE_URL}?`, JOIN_URL])).rows;
 
-export function makeGuideVisitsView({ esc, num, rate, tabs, listBar, row }) {
+export function makeGuideVisitsView({ esc, num, rate, top, listBar, row }) {
   const URL_BASE = '/admin/emails/guide';
   const table = (title, first, rows, label, note = '') => `<div class="card scroll"><h2>${title}</h2>${note && `<p class="mut">${note}</p>`}<table><tr><th>${first}</th>${COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr>
   ${rows.map(r => `<tr><td>${label(r)}</td>${COLS.map(([k], i) => `<td>${num(r[k])}${i ? ` <span class="mut">${rate(r[k], r.n)}</span>` : ''}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${COLS.length + 1}" class="mut">Todavía no hay datos.</td></tr>`}</table></div>`;
@@ -114,7 +114,7 @@ export function makeGuideVisitsView({ esc, num, rate, tabs, listBar, row }) {
     const videoName = (id, title) => id ? `<a href="https://www.youtube.com/watch?v=${esc(id)}" target="_blank" rel="noopener">${esc(title || id)}</a>` : 'Sin vídeo indicado';
     const cameFrom = (v) => v.net ? `Mensaje de ${esc(NETWORKS[v.net] || v.net)}` : v.video ? videoName(v.video, v.title) : '';
     const reached = (v) => v.levels_at ? 'Fue a «Hazte miembro»' : v.downloaded_at ? 'Descargó la guía' : v.confirmed_at ? 'Confirmó' : v.sent_at ? 'Envió sus datos' : v.filled_at ? 'Empezó a escribir' : 'Solo la abrió';
-    return `<h1>Enlace de la guía</h1>${tabs(URL_BASE)}
+    return `${top(URL_BASE, 'Quién pulsa capacero3d.com/guia, desde dónde y hasta dónde llega.')}
   <p>${PERIODS.map(([d, l]) => d === days ? `<b>${l}</b>` : `<a href="${URL_BASE}?dias=${d}">${l}</a>`).join(' · ')}</p>
   <div class="grid">${COLS.map(([k, l], i) => `<div class="card"><div class="mut">${l}</div><div class="big">${num(t[k])}${i ? ` · ${rate(t[k], t.n)}` : ''}</div></div>`).join('')}</div>
   <p class="mut">Cuenta cada vez que alguien abre capacero3d.com/guia. Solo se sabe quién es si deja sus datos. Si la misma persona la abre dos veces, son dos. Los porcentajes son sobre las veces que se pulsa. Las horas son de Madrid.</p>

@@ -34,7 +34,7 @@ export async function upcoming(pool, cfg) {
   return { next: project(cfg, plan, queue, from, addDays(from, 400))[0], queue: queue.length, week: sentInWeek(plan, day) };
 }
 
-export function makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field }) {
+export function makeCalendarAdmin({ esc, num, flashBox, audit, top, field }) {
   const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
   const check = (name, id, on, label, value = 'on') => `<div class="chk"><input type="checkbox" name="${name}" id="${id}" value="${value}"${on ? ' checked' : ''}><label for="${id}" style="margin:0;color:inherit">${label}</label></div>`;
 
@@ -122,7 +122,7 @@ export function makeCalendarAdmin({ esc, num, flashBox, audit, tabs, field }) {
     }
     const move = (n) => { const d = new Date(`${month}-15T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
     const card = dia ? await dayCard(pool, ctx, { cfg, plan: { ...plan, last: [plan.last, ...all.filter(e => e.day < dia).map(e => e.day)].filter(Boolean).sort().at(-1), sent: [...plan.sent, ...all.filter(e => e.day < dia).map(e => e.day)] }, day: dia, first, entry: byDay.get(dia) || project(cfg, plan, queue, first, dia).find(e => e.day === dia), sent: sent.filter(c => c.day === dia), keep }) : '';
-    return `<h1>Calendario</h1>${tabs(CAL)}${flashBox(ctx.query)}
+    return `${top(CAL, 'Qué email sale cada día. Arrastra uno para moverlo, o pulsa un día para cambiarlo.')}${flashBox(ctx.query)}
   ${cfg.on ? '' : '<div class="flash err">El envío automático está apagado: no sale nada hasta que lo actives en <a href="/admin/emails">Envíos</a>. Esto es lo que saldría.</div>'}
   <p class="mut">${todas ? `Se ve cómo quedaría con todas aprobadas. Ahora hay ${num(approved.length)} aprobadas y ${num(missing)} sin aprobar, que no saldrán.` : `Salen ${num(approved.length)} plantillas aprobadas.${missing ? ` Faltan ${num(missing)} por aprobar.` : ''}`}${last ? ` Hay emails hasta el ${es(last)}.` : ''} Los vídeos nuevos entran el día que salen y empujan lo demás.</p>
   <div class="acts" style="justify-content:flex-start;margin-bottom:14px"><a href="${esc(calUrl({ ...keep, mes: move(-1) }))}" aria-label="Mes anterior">‹</a><b style="min-width:150px;text-align:center">${MONTHS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}</b><a href="${esc(calUrl({ ...keep, mes: move(1) }))}" aria-label="Mes siguiente">›</a>
