@@ -397,6 +397,7 @@ async function pageStats(pool) {
     ['stats', 'Panel completo de la web', 'Visitas, búsquedas, países y vídeos', '/estadisticas', true],
     ['emails', 'Emails', 'Aperturas, clics y bajas', '/admin/emails/stats'],
     ['subscribers', 'Enlace de la guía', 'Quién lo pulsa y hasta dónde llega', '/admin/emails/guide'],
+    ['subscribers', 'Qué hacen en la web', 'Qué ven y qué tocan los que se apuntan', '/admin/emails/web'],
     ['messages', 'Enlace para hacerse miembro', 'Pulsaciones por red social', '/admin/messages#pulsaciones']
   ];
   return `${head('Estadísticas', { sub: 'Resumen del canal y de la web. Cada apartado guarda además sus propias cifras.' })}
@@ -791,7 +792,7 @@ export default async function handler(req, res) {
     ctx.pins = pins;
     if (!(route in views)) return page(res, 'No encontrado', `${head('No encontrado', { sub: 'Esa pantalla no existe.', actions: btn('Ir a Inicio', { href: '/admin' }) })}`, { nonce, session, status: 404, route, badges });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? LIST_JS + SENDING_JS : route === 'emails/calendar' ? CALENDAR_JS : ['videos', 'emails/stats', 'emails/guide'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
+    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? LIST_JS + SENDING_JS : route === 'emails/calendar' ? CALENDAR_JS : ['videos', 'emails/stats', 'emails/guide', 'emails/web'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
     return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? script + READ_JS : script, route, badges, pins });
   } catch (err) {
     console.error('admin error:', err);

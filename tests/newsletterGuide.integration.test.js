@@ -34,7 +34,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
-    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|034|035|036|047|048|049|050|052|053)_/;
+    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|034|035|036|047|048|049|050|052|053|054)_/;
     for (const f of fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => wanted.test(f)).sort()) await pool.query(fs.readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'));
     let outbox = [], woken = 0;
     setMailTransport(async (m) => { outbox.push(m); }); setWaker(() => { woken++; });
@@ -134,6 +134,30 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       }
       const csv = (await call('GET', 'emails/guide-export', { cookie })).body; assert.equal(csv.split('\n').length, 3); assert.match(csv, /;"Instagram";/); assert.match(csv, /"México";"Yucatán";"Mérida"/); assert.doesNotMatch(csv, /mex@x\.es/);
       assert.equal((await call('GET', 'emails/guide-export')).body?.includes?.('Mérida') || false, false, 'sin sesión no hay datos');
+    }
+
+    // Lo que hace en la web quien se apunta: solo con un alta de verdad, separado por visitas y hasta su baja
+    {
+      const track = (await import('../api/track.js')).default, T = 'd'.repeat(32);
+      const send = async (body, origin = ORIGIN) => { let code; const res = { setHeader() { return res; }, status(s) { code = s; return res; }, end() { return res; } }; await track({ method: 'POST', headers: { origin }, body: JSON.stringify(body) }, res); return code; };
+      const steps = async () => (await one('SELECT count(*)::int n FROM web_steps')).n;
+      const page = { kind: 'page', label: 'Portada', path: '/', ago: 7200000 };
+      assert.equal(await send({ trail: T, steps: [page] }), 204); assert.equal(await steps(), 0, 'sin alta no se guarda nada');
+      const join = async (email, trail) => { outbox = []; await call('POST', 'newsletter/alta', { ip: email, headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0)' }, body: { name: 'Web', email, consent: true, tracking: true, elapsed: 5000, source: 'web: portada', trail } }); return /confirmar\?t=([\w-]+)/.exec(outbox[0].text)[1]; };
+      const token = await join('web@x.es', T); await join('nada@x.es', 'e'.repeat(32));
+      await send({ trail: T, steps: [page, { kind: 'raro', label: 'x' }, { kind: 'search', label: 'secreto', path: '/', ago: 3000 }, { kind: 'video', label: 'Mi <b>vídeo</b>', path: '/', ago: 2000 }, { kind: 'click', label: 'Hacerme miembro: Cabecera', path: '/', ago: 1000 }] });
+      await pool.query(`UPDATE web_steps SET at = at - interval '1 hour' WHERE kind = 'page'`);
+      assert.equal(await steps(), 4); assert.equal((await one(`SELECT label FROM web_steps WHERE kind = 'search'`)).label, '');
+      assert.equal(await send({ trail: 'x', steps: [page] }), 400); assert.equal(await send({ trail: T, steps: [page] }, 'https://otra.com'), 403);
+      const web = async (query = {}) => { const r = await call('GET', 'emails/web', { cookie, query }); assert.equal(r.status, 200); return r.body; };
+      assert.match(await web(), /data-row="\|video\|miembro\|vuelve\|"><td>web@x\.es<div class="mut">Web · sin confirmar/); assert.match(await web(), /nada@x\.es.*?No aceptó las cookies/);
+      await call('POST', 'newsletter/confirmar', { body: { t: token } });
+      const { id } = await one(`SELECT id FROM subscribers WHERE email = 'web@x.es'`);
+      const seen = await web({ persona: String(id) }); assert.match(seen, /Visita 2 .*Usó el buscador.*Abrió el vídeo <b>Mi &lt;b&gt;vídeo.*Visita 1 .*Entró en <b>Portada/s);
+      if (process.env.PANEL_WEB) { fs.writeFileSync(process.env.PANEL_WEB, await web()); fs.writeFileSync(`${process.env.PANEL_WEB}.persona.html`, seen); }
+      assert.match(await web({ persona: '999999' }), /no hay datos de la web/);
+      await call('POST', 'newsletter/baja', { body: { t: unsubToken(id) } }); assert.equal(await steps(), 0, 'la baja borra el recorrido');
+      await send({ trail: T, steps: [page] }); assert.equal(await steps(), 0);
     }
 
     // La baja separa a la persona de su visita, que se queda en el recuento

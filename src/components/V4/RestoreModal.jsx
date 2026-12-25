@@ -56,6 +56,7 @@ export default function RestoreModal({ isOpen, onClose, onRestoreSuccess }) {
 
   return (
     <div 
+      data-no-trail
       className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-md animate-fade-in cursor-pointer"
       onClick={onClose}
     >

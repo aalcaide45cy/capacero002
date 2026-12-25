@@ -50,6 +50,12 @@ El PDF está en `public/guia/` (sin indexar) y no va adjunto: el botón apunta a
 
 En YouTube se pone `https://www.capacero3d.com/guia?v=ID_DEL_VIDEO`. En los mensajes privados, `/guia?r=ig` (`fb`, `tiktok`, `yt`): lo pone la marca `{guia}` de `/admin/messages` y se guarda en `guide_visits.net` (migración 052). Cada apertura es una fila de `guide_visits` (migración 048): día, hora, país, región y localidad aproximadas (`request.cf`, que pasa `cloudflare/worker.js`), idioma, dispositivo, sistema, navegador, origen, vídeo y la fecha de cada paso (escribe, envía, confirma, abre un email, descarga, va a «Hazte miembro»). No se borra. Cuenta a todos, acepten o no las cookies: el id nace en la página, no se guarda en el dispositivo, y no hay IP. Para apuntar lo que pasa después del alta, `subscribers.visit` (migración 049) une la persona con su visita mientras siga suscrita; al darse de baja se vacía y la visita queda suelta. Antes de confirmar va en `newsletter_requests.visit`, que se borra a los 30 días. La política de privacidad lo avisa en el apartado 5, con el texto de Alfonso. «Qué hace cada persona» sale del alta y de sus emails (`guidePeople`). Se ve en `/admin/emails/guide` (`guideVisits.js`) y se descarga en CSV. Los robots conocidos no cuentan.
 
+## Qué hacen en la web los que se apuntan
+
+`/admin/emails/web` (`webTrail.js`, migración 054) enseña, persona a persona y por visitas, lo que hace en la web desde que envía el formulario: páginas, vídeos (abrir, ver, 25/50/75 %, terminar), botones y salidas. El navegador (`src/utils/webTrail.js`) crea un id al apuntarse, lo guarda en `localStorage` (`capa_cero_trail`) solo con permiso de cookies y manda los pasos a `/api/track` cada 10 segundos y al salir. `web_trails` une ese id con el alta o el suscriptor; `web_steps` guarda los pasos. Se borra con la baja, y a los 30 días si no confirma.
+
+La política (apartado 5) habla de páginas, vídeos y botones: no se guarda lo que buscan ni lo que escriben. Los bloques con `data-no-trail` (apuntes, copias, código QR) y los formularios no cuentan. Solo se ve el navegador donde se apuntó; lo que pasa dentro de YouTube, no.
+
 ## Membresía y vídeos «primero para miembros»
 
 - El vídeo que explica la membresía está en `MEMBERS_VIDEO` (`core.js`). Dos plantillas tratan de él y los demás emails automáticos llevan un recuadro final «Hazte miembro», que se quita en Envíos.

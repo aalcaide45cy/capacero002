@@ -28,7 +28,7 @@ function clearTrackingData() {
       document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${domain}`;
     });
   });
-  localStorage.removeItem('capa_cero_uid');
+  ['capa_cero_uid', 'capa_cero_trail'].forEach((k) => localStorage.removeItem(k));
   ['capa_cero_sid', 'capa_cero_geo', 'capa_cero_visit_sent'].forEach((k) => sessionStorage.removeItem(k));
 }
 
