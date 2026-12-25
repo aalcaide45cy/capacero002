@@ -8,7 +8,7 @@ const URL_DB = process.env.TEST_DATABASE_URL;
 if (!URL_DB) { test('integración mejoras (omitida: falta TEST_DATABASE_URL)', { skip: true }, () => {}); } else {
   Object.assign(process.env, { DATABASE_URL: URL_DB, ADMIN_ENC_KEY: crypto.randomBytes(32).toString('base64'), STATS_PASSWORD: 'prueba', STATS_SECRET: 'prueba' });
   const { getPool } = await import('../api/_lib/db.js');
-  const { sha256 } = await import('../api/_lib/adminSecurity.js');
+  const { csrfFor, sha256 } = await import('../api/_lib/adminSecurity.js');
   const { verifyToken } = await import('../api/_lib/auth.js');
   const admin = (await import('../api/admin.js')).default;
   const authStats = (await import('../api/auth-stats.js')).default;
@@ -48,6 +48,19 @@ if (!URL_DB) { test('integración mejoras (omitida: falta TEST_DATABASE_URL)', {
     assert.ok(!html.includes('Reciben emails') && !html.includes('class="badge"'));
     await pool.query(`CREATE TABLE collaborations (status text); INSERT INTO collaborations VALUES ('new'), ('read')`);
     { const now = await home(); assert.ok(now.includes('1 mensaje nuevo')); assert.match(now, /Colaboraciones<\/span><b class="badge">1<\/b>/); }
+
+    // Chinchetas: sin la tabla de ajustes no hay ninguna; con ella se fijan, salen en Inicio y se quitan.
+    assert.ok(!(await home()).includes('Fijado por ti'));
+    await pool.query(`CREATE TABLE settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz)`);
+    const pin = (body, h = { 'x-csrf': csrfFor(token) }) => call(admin, { method: 'POST', query: { p: 'pins' }, body, headers: { ...headers, ...h } });
+    assert.equal((await pin({ href: '/admin/emails#enviados', label: 'Newsletter · Envíos · Enviados y <borradores>', on: true }, {})).status, 403);
+    assert.deepEqual((await pin({ href: '/admin/emails#enviados', label: 'Newsletter · Envíos · Enviados y <borradores>', on: true })).body, { ok: true, pins: ['/admin/emails#enviados'] });
+    assert.equal((await pin({ href: 'https://otra.web/admin', label: 'Fuera', on: true })).status, 400);
+    { const now = await home();
+      assert.ok(now.includes('Fijado por ti') && now.includes('<a href="/admin/emails#enviados">') && now.includes('Enviados y &lt;borradores&gt;<small>Newsletter · Envíos</small>'));
+      assert.ok(now.includes('data-pins="[&quot;/admin/emails#enviados&quot;]"')); }
+    assert.deepEqual((await pin({ href: '/admin/emails#enviados', on: false })).body, { ok: true, pins: [] });
+    assert.ok(!(await home()).includes('Fijado por ti'));
 
     const enter = async (h) => (await call(authStats, { method: 'POST', body: { session: true }, headers: h })).body;
     assert.ok(verifyToken((await enter(headers)).token, 'prueba'));
