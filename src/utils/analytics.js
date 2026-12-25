@@ -8,10 +8,15 @@
 import { saveSession as storeSession, saveEvent as storeEvent } from './analyticsStorage';
 import { hasConsent, onConsentChange } from './cookieConsent';
 import { takeSignupCounts } from './signupStats';
+import { openTrailPage, trailEvent } from './webTrail';
 
 // Sin permiso de cookies no se guarda ni se envía nada de la sesión del visitante
 const saveSession = async (session) => (hasConsent() ? storeSession(session) : undefined);
-const saveEvent = async (event) => (hasConsent() ? storeEvent(event) : undefined);
+const saveEvent = async (event) => {
+    if (!hasConsent()) return undefined;
+    trailEvent(event);
+    return storeEvent(event);
+};
 
 
 // Identificadores únicos y persistentes
@@ -276,6 +281,7 @@ export const initAnalyticsSession = async () => {
         return null;
     }
 
+    openTrailPage();
     const sessionId = getSessionId();
     const userId = getUserId();
     const origin = getOrigin();

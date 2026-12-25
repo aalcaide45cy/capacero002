@@ -1,8 +1,9 @@
 // api/track.js - Registra en Neon las visitas (una por sesión, tabla visits) y el detalle de cada sesión
-// (tabla analytics_sessions) que alimenta el panel /estadisticas.
+// (tabla analytics_sessions) que alimenta el panel /estadisticas. También los pasos de quien se apunta a la newsletter (web_steps).
 import { getPool } from './_lib/db.js';
 import { ORIGINS } from './_lib/origins.js';
 import { addCounts, cleanCounts } from './_lib/newsletter/signupStats.js';
+import { saveSteps } from './_lib/newsletter/webTrail.js';
 
 const clip = (v, n) => (v == null || v === '' ? null : String(v).slice(0, n));
 const text = (v, n) => (v == null ? '' : String(v).slice(0, n));
@@ -60,6 +61,14 @@ export default async function handler(req, res) {
   if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = null; } }
   if (!b || typeof b !== 'object') return res.status(400).end();
   if (b.sessionId) return saveSession(b, res);
+  if (b.trail) {
+    try {
+      return res.status(await saveSteps(getPool(), b) ? 204 : 400).end();
+    } catch (err) {
+      console.error('track trail error:', err);
+      return res.status(500).end();
+    }
+  }
   if (!/^usr_[a-z0-9]{6,40}$/.test(String(b.visitorId))) return res.status(400).end();
   try {
     await getPool().query(

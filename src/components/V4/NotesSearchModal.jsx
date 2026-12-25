@@ -179,6 +179,7 @@ export default function NotesSearchModal({ isOpen, onClose, onSelectNote, onOpen
 
   return (
     <div 
+      data-no-trail
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md animate-fade-in cursor-pointer"
       onClick={onClose}
     >

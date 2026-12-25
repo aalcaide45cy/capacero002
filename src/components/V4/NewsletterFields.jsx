@@ -5,6 +5,7 @@ import { CONSENT_COPY } from '../../utils/newsletterCopy';
 import { stopPopup } from '../../utils/newsletterPopup';
 import { countSignup } from '../../utils/signupStats';
 import { hasConsent } from '../../utils/cookieConsent';
+import { newTrailId, startTrail } from '../../utils/webTrail';
 import { useEmailHint } from '../EmailHint';
 
 const ERRORS = {
@@ -40,13 +41,14 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', g
     if (ASK_SUM && Number(answer) !== sum.a + sum.b) { setError('La suma no es correcta. Inténtalo de nuevo.'); return; }
     setError('');
     setStatus('sending');
+    const trail = newTrailId();
     try {
       const wait = MIN_MS - (performance.now() - openedAt.current);
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
       const res = await fetch('/newsletter/alta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, consent, tracking: consent, website, source, hook, visit, counted: hasConsent(), elapsed: Math.ceil(performance.now() - openedAt.current) }),
+        body: JSON.stringify({ name, email, consent, tracking: consent, website, source, hook, visit, trail, counted: hasConsent(), elapsed: Math.ceil(performance.now() - openedAt.current) }),
         signal: AbortSignal.timeout(25000),
       });
       if (!res.ok) {
@@ -58,6 +60,7 @@ export default function NewsletterFields({ source, hook, button = 'Apúntame', g
       setStatus('done');
       countSignup(source, 'sent', hook);
       stopPopup();
+      startTrail(trail);
       trackEvent('newsletter_signup');
     } catch {
       setError('No hay conexión. Inténtalo de nuevo.');

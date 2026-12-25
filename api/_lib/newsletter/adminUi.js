@@ -8,6 +8,7 @@ import { BOUNCES, REJECTED, bounceState, collectBounces } from './bounces.js';
 import { getConfig } from './config.js';
 import { guideStats } from './guide.js';
 import { guideCsv, makeGuideVisitsView } from './guideVisits.js';
+import { makeWebTrailView } from './webTrail.js';
 import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
 import { PACE, campaignVideo, dispatch, startCampaign, startSelected } from './campaigns.js';
@@ -70,8 +71,8 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   const field = (ctx, id) => `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">${id ? `<input type="hidden" name="id" value="${id}">` : ''}`;
   const getCampaign = async (pool, id) => (await pool.query('SELECT * FROM email_campaigns WHERE id = $1', [parseInt(id, 10) || 0])).rows[0];
 
-  const tabs = (on) => `<div class="tabs">${[[BACK, 'Envíos'], [CAL, 'Calendario'], [TPL, 'Plantillas'], [`${BACK}/stats`, 'Estadísticas'], [`${BACK}/guide`, 'Enlace de la guía']].map(([h, l]) => `<a href="${h}"${h === on ? ' class="on" aria-current="page"' : ''}>${l}</a>`).join('')}</div>`;
-  /** Cabecera de las cinco pestañas: siempre «Newsletter», y la pestaña marcada dice en cuál estás. */
+  const tabs = (on) => `<div class="tabs">${[[BACK, 'Envíos'], [CAL, 'Calendario'], [TPL, 'Plantillas'], [`${BACK}/stats`, 'Estadísticas'], [`${BACK}/guide`, 'Enlace de la guía'], [`${BACK}/web`, 'Qué hacen en la web']].map(([h, l]) => `<a href="${h}"${h === on ? ' class="on" aria-current="page"' : ''}>${l}</a>`).join('')}</div>`;
+  /** Cabecera de las seis pestañas: siempre «Newsletter», y la pestaña marcada dice en cuál estás. */
   const top = (on, sub = '', actions = '') => `${head('Newsletter', { sub, actions })}${tabs(on)}`;
   /** Cabecera de una ficha (un email, una persona, una plantilla): su nombre y la vuelta a la lista de la que sale. */
   const sheet = (title, back, sub = '') => head(title, { back, sub });
@@ -326,7 +327,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const state = s.status === 'unsubscribed' ? 'de baja' : s.status === 'bounced' ? 'no le llegan, ya no se le envía' : s.status === 'invalid' ? 'dirección mal escrita' : !s.consent_marketing ? 'no recibe emails (sin activar)' : s.receives ? 'recibe emails' : 'no recibe emails (desactivado en el panel)';
     return `${sheet(esc(s.email), ['/admin/subscribers', 'Suscriptores'])}${flashBox(ctx.query)}
   <p>${s.first_name ? `${esc(s.first_name)} · ` : ''}${state}${s.consent_at ? ` · alta ${fmtDate(s.consent_at)}` : ''} · ${s.tracking_ok ? 'se mide si abre y pulsa' : 'no se mide'}${s.tracking_note && (s.tracking_ok || /^Retirado/.test(s.tracking_note)) ? ` <span class="mut">(${esc(s.tracking_note)}${s.tracking_at ? `, ${fmtDate(s.tracking_at)}` : ''})</span>` : ''}</p>
-  <p>${num(sent)} enviados · ${num(n(r => r.first_at))} abiertos (${pct(n(r => r.first_at), measured)}) · ${num(n(r => r.clicks))} con clic (${pct(n(r => r.clicks), measured)}) · ${num(n(r => r.status === 'failed'))} no llegaron</p>${s.status === 'unsubscribed' ? `<form method="post" action="/admin/subscribers/status" style="margin:0 0 16px">${field(ctx, s.id)}<button name="status" value="active">Volver a dar de alta</button></form>` : ''}${NOTE}
+  <p>${num(sent)} enviados · ${num(n(r => r.first_at))} abiertos (${pct(n(r => r.first_at), measured)}) · ${num(n(r => r.clicks))} con clic (${pct(n(r => r.clicks), measured)}) · ${num(n(r => r.status === 'failed'))} no llegaron</p><p><a href="${BACK}/web?persona=${s.id}">Ver lo que ha hecho en la web</a></p>${s.status === 'unsubscribed' ? `<form method="post" action="/admin/subscribers/status" style="margin:0 0 16px">${field(ctx, s.id)}<button name="status" value="active">Volver a dar de alta</button></form>` : ''}${NOTE}
   <div class="card scroll"><table><tr><th>Email</th><th>¿Lo abrió?</th><th>Qué pulsó</th><th>Resultado</th></tr>${rows.map(r => `<tr><td><a href="${BACK}/stats?id=${r.campaign_id}">${esc(r.subject)}</a><div class="mut">${fmtDate(r.attempted_at)} · ${seeSent(r, r.subject, 'ver el email')}</div></td>
     <td>${opened(r)}</td><td style="word-break:break-all">${links.filter(l => l.delivery_id === r.id).map(l => `${esc(l.url)}<div class="mut">${fmtDate(l.first_at)}${l.n > 1 ? `, ${num(l.n)} veces` : ''}</div>`).join('') || '—'}</td><td>${outcome(r)}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Todavía no se le ha enviado ninguno.</td></tr>'}</table></div>
   ${outs.length ? `<div class="card scroll"><h2>Bajas</h2><table><tr><th>Cuándo</th><th>Motivo</th></tr>${outs.map(b => `<tr><td>${fmtDate(b.at)}</td><td>${esc(UNSUB_REASONS[b.reason] || 'Sin motivo')}${b.comment ? `<div class="mut">${esc(b.comment)}</div>` : ''}${b.reactivated_at ? `<div class="mut">Reactivado por el administrador el ${fmtDate(b.reactivated_at)}</div>` : ''}</td></tr>`).join('')}</table></div>` : ''}
@@ -559,5 +560,5 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   }
 
   const calendar = makeCalendarAdmin({ esc, num, flashBox, audit, top, field });
-  return { views: { emails: pageEmails, 'emails/templates': pageTemplates, 'emails/stats': pageStats, 'emails/guide': makeGuideVisitsView({ esc, num, rate, top, listBar, row }), ...calendar.views }, actions: { ...actions, ...calendar.actions }, preview, exportStats, exportGuide };
+  return { views: { emails: pageEmails, 'emails/templates': pageTemplates, 'emails/stats': pageStats, 'emails/guide': makeGuideVisitsView({ esc, num, rate, top, listBar, row }), 'emails/web': makeWebTrailView({ esc, num, top, sheet, listBar, row }), ...calendar.views }, actions: { ...actions, ...calendar.actions }, preview, exportStats, exportGuide };
 }

@@ -8,6 +8,7 @@ import { addCounts, placeOf } from './signupStats.js';
 import { wake } from './campaigns.js';
 import { enqueue } from './guide.js';
 import { confirmVisit, laterVisit, markVisit, visitId } from './guideVisits.js';
+import { confirmTrail, openTrail } from './webTrail.js';
 import { badEmail } from '../emailDomain.js';
 import { CONSENT_COPY, GUIDE_LINK_SOURCE, GUIDE_SOURCE, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
 import { JOIN_URL } from '../access/core.js';
@@ -65,6 +66,7 @@ async function subscribe(pool, req, res) {
     await pool.query('DELETE FROM newsletter_requests WHERE id = $1', [rows[0].id]);
     return res.status(502).json({ ok: false, error: 'correo' });
   }
+  await openTrail(pool, req, b.trail, rows[0].id).catch(err => console.error('web trail error:', err.message));
   if (b.visit) await markVisit(pool, req, b.visit, 'sent').catch(err => console.error('guide visit error:', err.message));
   return res.status(200).json({ ok: true });
 }
@@ -95,6 +97,7 @@ async function confirm(pool, req, res) {
   await addCounts(pool, ['total', ...(r.counted ? ['confirm'] : [])].map(step => ({ place, step, hook }))).catch(err => console.error('newsletter stats error:', err.message));
   // Desde aquí la visita va con el suscriptor y se borra con su baja: que no quede copia en sus peticiones.
   if (r.visit) await Promise.all([confirmVisit(pool, r.visit), pool.query('UPDATE newsletter_requests SET visit = NULL WHERE lower(email) = lower($1)', [r.email])]).catch(err => console.error('guide visit error:', err.message));
+  if (s) await confirmTrail(pool, r.id, s.id).catch(err => console.error('web trail error:', err.message));
   // Si algo falla aquí, el alta ya está hecha: la tarea programada retoma lo que quede en cola.
   const guide = s && await enqueue(pool, 'guia1', [s.id]).catch(err => { console.error('newsletter guide error:', err); return 0; });
   if (guide) {
@@ -107,6 +110,7 @@ async function confirm(pool, req, res) {
 /** La baja se apunta al último email recibido, para saber cuál la provocó. */
 const unsubscribeById = (db, id, reason = null, comment = null) => db.query(
   `WITH u AS (UPDATE subscribers SET status = 'unsubscribed', consent_marketing = false, tracking_ok = false, visit = NULL, unsubscribed_at = now() WHERE id = $1 AND status <> 'unsubscribed' RETURNING id),
+   trail AS (DELETE FROM web_trails t USING u WHERE t.subscriber_id = u.id),
    why AS (INSERT INTO newsletter_bajas (subscriber_id, reason, comment) SELECT id, $2, $3 FROM u)
    INSERT INTO email_events (delivery_id, type) SELECT d.id, 'unsub' FROM u JOIN email_deliveries d ON d.subscriber_id = u.id AND d.status = 'sent' ORDER BY d.attempted_at DESC LIMIT 1`, [id, reason, comment]);
 
