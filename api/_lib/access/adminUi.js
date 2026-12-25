@@ -106,7 +106,7 @@ export function makeAccessAdmin(h) {
         <form method="post" action="/admin/tools/delete">${csrfInput(ctx)}<input type="hidden" name="slug" value="${esc(x.slug)}"><button class="del">Quitar</button></form></div></td></tr>`).join('')}</table></div>
   <div class="card scroll"><h2>Qué herramienta incluye cada nivel</h2><p class="mut">Marca lo que puede usar cada nivel de membresía. «Cualquier miembro» se suma a lo del nivel. Los niveles aparecen al sincronizar con YouTube. Solo aparecen las herramientas puestas en modo «Miembros e invitados» (se elige en la lista de arriba).</p>${open.length ? '' : '<p class="mut" style="margin-bottom:0"><b>Ninguna herramienta está en modo «Miembros e invitados».</b> Cámbialo en la lista de arriba para poder asignarlas por nivel.</p>'}
     ${open.length ? `<form method="post" action="/admin/tools/matrix">${csrfInput(ctx)}
-    <table><tr><th>Nivel</th>${open.map(x => `<th>${esc(x.name)}${x.enabled ? '' : '<div class="bad">desactivada</div>'}</th>`).join('')}</tr>
+    <table data-nosort><tr><th>Nivel</th>${open.map(x => `<th>${esc(x.name)}${x.enabled ? '' : '<div class="bad">desactivada</div>'}</th>`).join('')}</tr>
     ${levels.rows.map(l => `<tr><td><b>${esc(l.name)}</b></td>${open.map(x => `<td><input type="checkbox" name="lt" value="${esc(l.level_id)}|${esc(x.slug)}" ${on.has(`${l.level_id}|${x.slug}`) ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}</table>
     <p style="margin-top:14px"><button>Guardar permisos</button></p></form>` : ''}</div>`;
   }

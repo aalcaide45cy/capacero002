@@ -87,8 +87,9 @@ export const guidePeople = async (pool) => (await pool.query(
 
 export function makeGuideVisitsView({ esc, num, rate, top, listBar, row }) {
   const URL_BASE = '/admin/emails/guide';
-  const table = (title, first, rows, label, note = '') => `<div class="card scroll"><h2>${title}</h2>${note && `<p class="mut">${note}</p>`}<table><tr><th>${first}</th>${COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr>
-  ${rows.map(r => `<tr><td>${label(r)}</td>${COLS.map(([k], i) => `<td>${num(r[k])}${i ? ` <span class="mut">${rate(r[k], r.n)}</span>` : ''}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${COLS.length + 1}" class="mut">Todavía no hay datos.</td></tr>`}</table></div>`;
+  // key: por qué se ordena la primera columna cuando su texto no sirve (los días de la semana)
+  const table = (title, first, rows, label, note = '', key = null) => `<div class="card scroll"><h2>${title}</h2>${note && `<p class="mut">${note}</p>`}<table><tr><th>${first}</th>${COLS.map(([, l]) => `<th>${l}</th>`).join('')}</tr>
+  ${rows.map(r => `<tr><td${key ? ` data-s="${esc(key(r))}"` : ''}>${label(r)}</td>${COLS.map(([k], i) => `<td>${num(r[k])}${i ? ` <span class="mut">${rate(r[k], r.n)}</span>` : ''}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${COLS.length + 1}" class="mut">Todavía no hay datos.</td></tr>`}</table></div>`;
 
   return async function pageGuide(pool, ctx) {
     const days = PERIODS.some(([d]) => String(d) === String(ctx.query.dias)) ? Number(ctx.query.dias) : 30;
@@ -130,7 +131,7 @@ export function makeGuideVisitsView({ esc, num, rate, top, listBar, row }) {
   ${table('Por mensaje privado', 'Red', nets, r => esc(NETWORKS[r.k] || r.k), 'Los enlaces que mandas desde Mensajes privados.')}
   ${table('Por día', 'Día', byDay, r => esc(r.k.split('-').reverse().join('/')))}
   ${table('Por hora', 'Hora', byHour, r => `${String(r.k).padStart(2, '0')}:00`)}
-  ${table('Por día de la semana', 'Día', byWeek, r => WEEK[r.k - 1])}
+  ${table('Por día de la semana', 'Día', byWeek, r => WEEK[r.k - 1], '', r => r.k)}
   ${table('Por dispositivo', 'Dispositivo', devices, r => esc(r.k))}
   ${table('Por navegador o app', 'Navegador', browsers, r => esc(r.k || 'Sin dato'))}
   ${table('Por idioma', 'Idioma del dispositivo', langs, r => esc(langName(r.k)))}

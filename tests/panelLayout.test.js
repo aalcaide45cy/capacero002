@@ -1,7 +1,7 @@
 // Marco del panel /admin: el menú por grupos, a qué apartado pertenece cada pantalla y las piezas de cabecera.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NAV, btn, head, kpis, page, sectionOf } from '../api/_lib/panel/layout.js';
+import { NAV, btn, head, kpis, page, readSort, sectionOf, sortHead, sortPick } from '../api/_lib/panel/layout.js';
 
 const render = (opts) => {
   let html = '';
@@ -45,4 +45,37 @@ test('cabecera, botones y cifras', () => {
   const k = kpis([['Uno', '1'], null, ['Dos', '2', 'nota', '/admin/videos']]);
   assert.equal(k.match(/class="card"/g).length, 2);
   assert.ok(k.includes('<a class="card" href="/admin/videos">') && k.includes('nota'));
+});
+
+test('ordenar una lista paginada: solo claves permitidas, y el orden de siempre no viaja en la dirección', () => {
+  const keys = ['persona', 'alta'];
+  assert.deepEqual(readSort('persona', keys, '-alta'), { key: 'persona', dir: 1, value: 'persona' });
+  assert.deepEqual(readSort('-persona', keys, '-alta'), { key: 'persona', dir: -1, value: '-persona' });
+  assert.deepEqual(readSort('-alta', keys, '-alta'), { key: 'alta', dir: -1, value: '' });
+  assert.deepEqual(readSort(undefined, keys, '-alta'), { key: 'alta', dir: -1, value: '' });
+  assert.deepEqual(readSort('s.email; DROP TABLE x', keys, '-alta'), { key: 'alta', dir: -1, value: '' });
+  assert.deepEqual(readSort(['persona', 'alta'], keys), { key: '', dir: 1, value: '' });
+  assert.deepEqual(readSort('--persona', keys), { key: '', dir: 1, value: '' });
+});
+
+test('título de columna que ordena: la primera vez según el tipo de dato, la segunda al revés', () => {
+  const url = (o) => `/admin/x?q=a&b&orden=${o}`;
+  assert.equal(sortHead('Persona', 'persona', { key: 'alta', dir: -1 }, url), '<th><a class="th" href="/admin/x?q=a&amp;b&amp;orden=persona" title="Ordenar por Persona">Persona</a></th>');
+  assert.match(sortHead('Se apuntó', 'alta', { key: 'persona', dir: 1 }, url, { desc: true }), /orden=-alta"/);
+  assert.match(sortHead('Se apuntó', 'alta', { key: 'alta', dir: -1 }, url, { desc: true }), /^<th aria-sort="descending"><a class="th" href="[^"]*orden=alta"/);
+  assert.match(sortHead('Estado', 'estado', { key: 'estado', dir: 1 }, url, { pick: 'st' }), /^<th aria-sort="ascending" data-pick="st"><a class="th" href="[^"]*orden=-estado"/);
+  const pick = sortPick({ key: 'alta', dir: -1 }, [['persona', 'Persona'], ['alta', 'Se apuntó']]);
+  assert.match(pick, /^<select name="orden" class="only-m"/);
+  assert.equal(pick.match(/<option/g).length, 5);
+  assert.match(pick, /<option value="-alta" selected>Se apuntó ↓<\/option>/);
+  assert.equal(pick.match(/ selected/g).length, 1);
+});
+
+test('las pantallas del panel llevan el orden y filtro por columna; la de entrada, no', () => {
+  const inside = render({ session: { csrf: 'c' }, path: '/admin/videos' }), login = render({});
+  assert.match(inside, /Quitar filtros/); assert.match(inside, /data-nosort/);
+  assert.doesNotMatch(login, /Quitar filtros/);
+  // El guion se incrusta como texto: tiene que seguir siendo JavaScript válido
+  const js = /<script nonce="n">([^]*?)<\/script>/.exec(inside)[1];
+  assert.doesNotThrow(() => new Function(js));
 });

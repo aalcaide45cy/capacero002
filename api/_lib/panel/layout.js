@@ -118,7 +118,16 @@ form.inline{display:inline}
 
 /* Tablas y listas */
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:11px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--mut);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.6px;white-space:nowrap}tr:last-child td{border-bottom:0}tbody tr:hover td,table tr:hover td{background:var(--hover2)}
+th{color:var(--mut);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.6px;white-space:nowrap}tr:last-child td{border-bottom:0}
+tr[data-off]{display:none!important}
+th .th{display:inline-flex;align-items:center;gap:5px;height:auto;min-height:0;margin:-5px -7px;padding:5px 7px;border:0;border-radius:7px;background:none;box-shadow:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;text-decoration:none;white-space:nowrap;cursor:pointer}
+th .th::after{content:'↕';font-size:12px;opacity:.45}th .th:hover{color:var(--text);background:var(--hover);filter:none}th .th:hover::after{opacity:1}
+th[aria-sort] .th{color:var(--acc)}th[aria-sort] .th::after{opacity:1}th[aria-sort=ascending] .th::after{content:'↑'}th[aria-sort=descending] .th::after{content:'↓'}
+.colf{position:relative;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin:-5px 0 -5px 8px;border-radius:7px;vertical-align:middle;opacity:.6}.colf .ic{width:14px;height:14px}
+.colf:hover,.colf:focus-within{opacity:1;color:var(--text);background:var(--hover)}.colf.on{opacity:1;color:var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent)}.colf.on .ic{fill:currentColor}
+.colf select{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;padding:0;border:0;opacity:0;cursor:pointer;text-transform:none;letter-spacing:0;font-size:14px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.tools:has(>:not([hidden])){margin:0 0 10px}.tools .by{display:none;width:auto;margin:0}.filters select.only-m{display:none}.filters a.btn{min-height:38px}
+button.unf{height:38px;margin:0;padding:0 14px;font-size:13.5px;white-space:nowrap}button.unf:disabled{opacity:.45;cursor:default}tbody tr:hover td,table tr:hover td{background:var(--hover2)}
 a.t{color:var(--text);font-weight:600;text-decoration:none}a.t:hover{color:var(--acc);text-decoration:underline}
 .pin{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:-6px 0 -6px 6px;padding:0;border:0;border-radius:8px;background:none;box-shadow:none;color:var(--mut);opacity:.6;vertical-align:middle;cursor:pointer;transition:opacity .15s,color .15s,background .15s}
 .pin .ic{width:16px;height:16px;transform:rotate(35deg)}.pin:hover,.pin:focus-visible{opacity:1;color:var(--text);background:var(--hover);filter:none}
@@ -198,6 +207,7 @@ progress{height:8px;border:0;border-radius:99px;overflow:hidden;background:var(-
  .rows td.num{text-align:left}.rows td[data-l]::before{content:attr(data-l) ": ";color:var(--mut);font-size:13px}
  .rows .acts,.rows .acts.wrap{min-width:0;flex-wrap:wrap;justify-content:flex-start;margin-top:8px}
  .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tools .by,.filters select.only-m{display:block;flex:1 1 180px}
  .toc{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
  .filters input[type=search]{flex-basis:100%}.filters select{flex:1 1 140px}
 }
@@ -254,6 +264,138 @@ var toc=document.createElement('nav');toc.className='toc';toc.setAttribute('aria
 hs.forEach(function(h){var a=document.createElement('a');a.href='#'+h.parentNode.id;a.textContent=txt(h);toc.appendChild(a)});
 var at=m.querySelector('.tabs')||m.querySelector('.ph');if(at)at.insertAdjacentElement('afterend',toc)})();`;
 
+/**
+ * Listados: pulsar el título de una columna ordena por ella (otra vez, al revés); el embudo que sale junto a algunos títulos deja ver solo un valor;
+ * «Quitar filtros» lo devuelve todo a como estaba, buscador y desplegables incluidos. Vale para cualquier tabla del panel con cabecera,
+ * salvo las que llevan data-nosort (su orden significa algo) o data-server (paginadas: ordena el servidor, ver sortHead).
+ * Se escribe como función normal y se incrusta su texto en la página, así que no puede usar nada de fuera.
+ */
+function tableTools() {
+  var main = document.querySelector('main'); if (!main) return;
+  var DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:,? (\d{1,2}):(\d{2}))?/; // 25/12/26, 23:10 o 25/12/2026: se ordena por lo que la celda dice primero
+  var FUNNEL = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/></svg>';
+  var text = function (c) { return c.textContent.replace(/\s+/g, ' ').trim(); };
+  var raw = function (c) { return c.dataset.s !== undefined ? c.dataset.s : text(c); };
+  // El valor por el que se puede filtrar una celda: su etiqueta o, si no lleva, su primer dato, cuando es corto. null = esta columna no se presta a filtrar.
+  var label = function (c) {
+    var g = c.querySelectorAll('.tag'), t = '', i; if (g.length > 1) return null;
+    if (g.length) t = text(g[0]); else for (i = 0; i < c.childNodes.length && !t; i++) t = text(c.childNodes[i]); // sin etiqueta, lo primero que dice: «sí», «no llegó»
+    return t.length > 32 ? null : t || '(vacío)';
+  };
+  // Listas paginadas: ordena y filtra el servidor. El embudo de un título (th[data-pick=campo]) maneja el desplegable de ese campo en el formulario de filtros.
+  [].forEach.call(main.querySelectorAll('form.filters'), function (form) {
+    var by = form.querySelector('select[name=orden]'); if (by) by.addEventListener('change', function () { form.submit(); });
+    [].forEach.call(main.querySelectorAll('table[data-server] th[data-pick]'), function (th) {
+      var from = form.querySelector('select[name="' + th.dataset.pick + '"]'); if (!from) return;
+      var box = document.createElement('span'), sel = from.cloneNode(true), name = from.getAttribute('aria-label') || text(th);
+      box.className = 'colf' + (from.value ? ' on' : ''); box.innerHTML = FUNNEL; box.title = from.value ? 'Solo: ' + from.options[from.selectedIndex].text : 'Filtrar por ' + name;
+      sel.removeAttribute('name'); sel.className = ''; sel.value = from.value; sel.setAttribute('aria-label', 'Filtrar por ' + name);
+      sel.addEventListener('change', function () { from.value = sel.value; form.submit(); });
+      box.appendChild(sel); th.appendChild(box);
+    });
+  });
+  [].forEach.call(main.querySelectorAll('table'), function (table) {
+    if (table.hasAttribute('data-nosort') || table.hasAttribute('data-server')) return;
+    var body = table.tBodies[0], head = table.tHead ? table.tHead.rows[0] : body && body.rows[0];
+    if (!body || !head || !head.querySelector('th')) return;
+    var rows = [].slice.call(body.rows, table.tHead ? 0 : 1), n = head.cells.length;
+    if (rows.length < 2 || rows.some(function (r) { return r.cells.length !== n; })) return;
+    rows.forEach(function (r, i) { r._i = i; });
+    var bar = table.id && document.querySelector('[data-list="' + table.id + '"]'), find = bar && bar.querySelector('input[type=search]'), sels = bar ? [].slice.call(bar.querySelectorAll('select')) : [];
+    var state = { col: -1, dir: 1 }, only = {}, types = {}, picks = [], cols = [];
+    function type(i) {
+      if (types[i]) return types[i];
+      var d = 0, num = 0, k = 0;
+      rows.forEach(function (r) { var c = r.cells[i], v = raw(c); if (!v || v === '—') return; k++; if (c.dataset.s !== undefined) { if (!isNaN(v)) num++; } else if (DATE.test(v)) d++; else if (/^[-+]?\d/.test(v)) num++; });
+      return (types[i] = k && d / k >= 0.6 ? 'd' : k && num / k >= 0.6 ? 'n' : 't');
+    }
+    function key(r, i, ty) {
+      var c = r.cells[i], v = raw(c), m;
+      if (ty === 't') return v.toLowerCase();
+      if (c.dataset.s !== undefined) return v === '' || isNaN(v) ? null : Number(v);
+      if (ty === 'd') { m = DATE.exec(v); return m ? Date.UTC(m[3].length < 3 ? 2000 + Number(m[3]) : Number(m[3]), m[2] - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0)) : null; }
+      m = /-?\d[\d.]*(?:,\d+)?/.exec(v); return m ? Number(m[0].replace(/\./g, '').replace(',', '.')) : null;
+    }
+    function order() {
+      var i = state.col, list = rows.slice(), ty = i >= 0 && type(i), keys = new Map();
+      if (i >= 0) rows.forEach(function (r) { keys.set(r, key(r, i, ty)); });
+      var none = function (x) { return x === null || x === ''; };
+      list.sort(function (a, b) {
+        if (i < 0) return a._i - b._i;
+        var x = keys.get(a), y = keys.get(b);
+        if (none(x) || none(y)) return none(x) && none(y) ? a._i - b._i : none(x) ? 1 : -1; // lo vacío, siempre al final
+        var c = ty === 't' ? x.localeCompare(y, 'es', { numeric: true, sensitivity: 'base' }) : x - y;
+        return c ? c * state.dir : a._i - b._i;
+      });
+      list.forEach(function (r) { body.appendChild(r); });
+    }
+    function show() {
+      rows.forEach(function (r) { var off = Object.keys(only).some(function (i) { return label(r.cells[i]) !== only[i]; }); if (off) r.setAttribute('data-off', ''); else r.removeAttribute('data-off'); });
+      table.dispatchEvent(new Event('cc:list'));
+    }
+    function paint() {
+      cols.forEach(function (c) { if (state.col === c.i) c.th.setAttribute('aria-sort', state.dir > 0 ? 'ascending' : 'descending'); else c.th.removeAttribute('aria-sort'); });
+      picks.forEach(function (p) { p.sel.value = only[p.i] || ''; p.box.classList.toggle('on', Boolean(only[p.i])); p.box.title = only[p.i] ? 'Solo: ' + only[p.i] : 'Filtrar por ' + p.name; });
+      by.value = state.col < 0 ? '' : state.col + ':' + state.dir;
+      var active = state.col >= 0 || Object.keys(only).length > 0 || Boolean(find && find.value) || sels.some(function (x) { return x.value; });
+      if (bar) reset.disabled = !active; else reset.hidden = !active;
+    }
+    function sortBy(i, dir) { if (dir) { state.col = i; state.dir = dir; } else if (state.col === i) state.dir = -state.dir; else { state.col = i; state.dir = type(i) === 't' ? 1 : -1; } order(); paint(); }
+    var tools = document.createElement('div'); tools.className = 'tools';
+    var by = document.createElement('select'); by.className = 'by'; by.setAttribute('aria-label', 'Ordenar por'); by.innerHTML = '<option value="">Ordenar por…</option>';
+    var reset = document.createElement('button'); reset.type = 'button'; reset.className = 'sec unf'; reset.textContent = 'Quitar filtros';
+    [].forEach.call(head.cells, function (th, i) {
+      var name = text(th); if (!name || th.querySelector('input,select,button,a')) return;
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'th'; b.title = 'Ordenar por ' + name;
+      while (th.firstChild) b.appendChild(th.firstChild); th.appendChild(b);
+      b.addEventListener('click', function () { sortBy(i); });
+      cols.push({ i: i, th: th });
+      [[1, ' ↑'], [-1, ' ↓']].forEach(function (d) { var o = document.createElement('option'); o.value = i + ':' + d[0]; o.textContent = name + d[1]; by.appendChild(o); });
+      if (rows.length > 1500 || type(i) !== 't') return;
+      var count = {}, vals = [], ok = rows.every(function (r) { var l = label(r.cells[i]); if (l === null) return false; if (!count[l]) { count[l] = 0; vals.push(l); } count[l]++; return vals.length <= 8; });
+      if (!ok || vals.length < 2 || vals.length === rows.length) return;
+      var box = document.createElement('span'), sel = document.createElement('select'); box.className = 'colf'; box.innerHTML = FUNNEL; sel.setAttribute('aria-label', 'Filtrar por ' + name);
+      sel.innerHTML = '<option value="">Todos</option>'; vals.sort(function (a, b) { return a.localeCompare(b, 'es'); }).forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v + ' (' + count[v] + ')'; sel.appendChild(o); });
+      sel.addEventListener('change', function () { if (sel.value) only[i] = sel.value; else delete only[i]; show(); paint(); });
+      box.appendChild(sel); th.appendChild(box); picks.push({ i: i, sel: sel, box: box, name: name });
+    });
+    if (!cols.length) return;
+    by.addEventListener('change', function () { var v = by.value.split(':'); if (by.value) sortBy(Number(v[0]), Number(v[1])); else { state.col = -1; order(); paint(); } });
+    reset.addEventListener('click', function () {
+      state.col = -1; only = {};
+      if (find) { find.value = ''; find.dispatchEvent(new Event('input', { bubbles: true })); }
+      sels.forEach(function (x) { if (x.value) { x.value = ''; x.dispatchEvent(new Event('change', { bubbles: true })); } });
+      order(); show(); paint();
+    });
+    if (table.classList.contains('rows')) tools.appendChild(by);
+    if (bar) { bar.appendChild(reset); bar.addEventListener('input', paint); bar.addEventListener('change', paint); } else tools.appendChild(reset);
+    table.parentNode.insertBefore(tools, table);
+    paint();
+  });
+}
+const TABLE_JS = `(${tableTools})();`;
+
+/**
+ * Título de columna de una lista paginada, donde ordena el servidor: un enlace que ordena por ella y, si ya lo hace, le da la vuelta.
+ * sort: { key, dir } actual (readSort) · url(orden): dirección de la lista con ese orden · desc: la primera vez, de mayor a menor (fechas, cifras)
+ * · pick: nombre del desplegable del formulario de filtros que filtra esta columna; le pone el embudo al título.
+ */
+export function sortHead(label, key, sort, url, { desc = false, pick = '' } = {}) {
+  const on = sort.key === key, next = on ? -sort.dir : desc ? -1 : 1;
+  return `<th${on ? ` aria-sort="${sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}${pick ? ` data-pick="${pick}"` : ''}><a class="th" href="${esc(url(`${next < 0 ? '-' : ''}${key}`))}" title="Ordenar por ${esc(label)}">${label}</a></th>`;
+}
+/**
+ * Lee ?orden=clave o ?orden=-clave (al revés). Devuelve { key, dir, value }; value es lo que va en la dirección y queda vacío con el orden de siempre.
+ * usual: el orden de siempre, si coincide con el de una columna (p. ej. '-alta'), para que su título lo muestre.
+ */
+export function readSort(value, allowed, usual = '') {
+  const pick = (v) => { const key = v.replace(/^-/, ''); return allowed.includes(key) ? { key, dir: v.startsWith('-') ? -1 : 1, value: v === usual ? '' : v } : null; };
+  return pick(String(value || '')) || pick(usual) || { key: '', dir: 1, value: '' };
+}
+/** El mismo orden, elegido en un desplegable: en el móvil no se ven los títulos de columna. Va dentro del formulario de filtros, así que el orden se conserva al buscar. cols: [[clave, título, primero al revés]]. */
+export const sortPick = (sort, cols) => `<select name="orden" class="only-m" aria-label="Ordenar por"><option value="">Ordenar por…</option>${cols.flatMap(([key, label]) => [[key, '↑'], [`-${key}`, '↓']].map(([v, arrow]) =>
+  `<option value="${v}"${sort.key === key && (sort.dir < 0) === v.startsWith('-') ? ' selected' : ''}>${label} ${arrow}</option>`)).join('')}</select>`;
+
 const themeBtn = (label) => `<button type="button" class="theme" data-theme-toggle aria-label="Cambiar entre tema claro y oscuro"><span class="moon">${icon('moon')}</span><span class="sun">${icon('sun')}</span>${label ? `<span>${label}</span>` : ''}</button>`;
 
 /**
@@ -284,7 +426,7 @@ export function page(res, title, body, { nonce, session, status = 200, nav = tru
 <div class="scrim" data-nav-close></div>
 <div class="content"><main${pins ? ` data-pins="${esc(JSON.stringify(pins.map((x) => x.href)))}"` : ''}>${body}</main></div></div>`
     : `<div class="auth">${themeBtn('')}<div class="brand"><img src="/logo-emblem.png" alt=""><div>Capa Cero 3D</div></div>${body}</div>`;
-  const js = [shell ? SHELL_JS : EYE_JS, THEME_JS, script].filter(Boolean).join('\n');
+  const js = [shell ? SHELL_JS : EYE_JS, shell && TABLE_JS, THEME_JS, script].filter(Boolean).join('\n');
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon-48x48.png"><title>${esc(title)} · Panel Capa Cero 3D</title>
 <script nonce="${nonce}">${THEME_HEAD}</script><style nonce="${nonce}">${ADMIN_CSS}</style></head><body>${layout}<script nonce="${nonce}">${js}</script></body></html>`;

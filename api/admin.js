@@ -332,7 +332,7 @@ async function pageVideos(pool, ctx) {
     <label>Categoría</label><select name="category"><option value="">(sin categoría)</option>${cats.map(c => `<option${c === v.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
     <label>Consejo clave</label><textarea name="tip" rows="3" maxlength="1000">${esc(v.key_tip || '')}</textarea>
     <p><button>Guardar</button></p></form></details></td>
-    <td class="mut" data-l="Publicado" style="white-space:nowrap">${fmtDay(v.published_at)}</td><td class="num" data-l="Vistas">${num(v.views)}</td>
+    <td class="mut" data-l="Publicado" data-s="${v.published_at ? new Date(v.published_at).getTime() : ''}" style="white-space:nowrap">${fmtDay(v.published_at)}</td><td class="num" data-l="Vistas">${num(v.views)}</td>
     <td><div class="acts">${v.delay_hold && !v.hidden && v.yt_public && !v.is_scheduled ? post(v, 'release', '', 'Publicar ya', 'main') : ''}
     ${post(v, 'toggle', '<input type="hidden" name="field" value="hidden">', v.hidden ? 'Mostrar' : 'Ocultar')}
     ${post(v, 'toggle', '<input type="hidden" name="field" value="is_featured">', v.is_featured ? 'Quitar destacado' : '☆ Destacar')}</div></td></tr>`).join('') || '<tr><td colspan="4" class="mut">Todavía no hay vídeos.</td></tr>'}
@@ -405,7 +405,7 @@ async function pageStats(pool) {
   ${kpis([['Visualizaciones', num(tot.rows[0].v), 'en YouTube'], ['Me gusta', num(tot.rows[0].l)], ['Comentarios', num(tot.rows[0].c)], ['Visitas, 14 días', num(vis.rows.reduce((a, x) => a + Number(x.c), 0)), 'a la web'], ['Avisos push', num(subs.rows[0].active), 'dispositivos activos']])}
   <div class="card scroll"><h2>Vídeos más vistos</h2><table><tr><th>Vídeo</th><th class="num">Vistas</th><th class="num">Me gusta</th><th class="num">Comentarios</th></tr>
   ${top.rows.map(x => `<tr><td><a class="t" href="/video/${esc(x.slug)}" target="_blank" rel="noopener">${esc(x.title)}</a></td><td class="num">${num(x.views)}</td><td class="num">${num(x.likes)}</td><td class="num">${num(x.comments)}</td></tr>`).join('')}</table></div>
-  <div class="card scroll"><h2>Visitas a la web (14 días)</h2><table><tr><th>Día</th><th class="num">Visitas</th><th class="num">Visitantes</th></tr>${vis.rows.map(x => `<tr><td>${fmtDay(x.d)}</td><td class="num">${num(x.c)}</td><td class="num">${num(x.u)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay visitas registradas.</td></tr>'}</table></div>`;
+  <div class="card scroll"><h2>Visitas a la web (14 días)</h2><table><tr><th>Día</th><th class="num">Visitas</th><th class="num">Visitantes</th></tr>${vis.rows.map(x => `<tr><td data-s="${new Date(x.d).getTime()}">${fmtDay(x.d)}</td><td class="num">${num(x.c)}</td><td class="num">${num(x.u)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay visitas registradas.</td></tr>'}</table></div>`;
 }
 
 async function pageSettings(pool, ctx) {
