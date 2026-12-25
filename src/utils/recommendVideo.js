@@ -9,18 +9,16 @@ export function extractCourseKey(category) {
   return name === 'bambustudio' ? 'bambu studio' : name;
 }
 
-/** Lecciones de un curso en orden: por número de capítulo y, si no hay, por fecha. */
+/** Orden de las lecciones: por fecha de publicación, el mismo de la lista de YouTube (hay lecciones sin número en el título). */
+export function compareLessons(a, b) {
+  return new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime() || (a.chapterNumber || 0) - (b.chapterNumber || 0);
+}
+
+/** Lecciones de un curso, en orden. */
 export function getCourseVideos(courseKey, allVideos = []) {
-  const byDate = (a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime();
-  const hasChapter = (v) => v.chapterNumber !== null && v.chapterNumber !== undefined;
   return allVideos
     .filter((v) => extractCourseKey(v.category) === courseKey)
-    .sort((a, b) => {
-      if (hasChapter(a) && hasChapter(b)) return a.chapterNumber - b.chapterNumber || byDate(a, b);
-      if (hasChapter(a)) return -1;
-      if (hasChapter(b)) return 1;
-      return byDate(a, b);
-    });
+    .sort(compareLessons);
 }
 
 const topicOf = (category) => extractCourseKey(category) || (category || '').toLowerCase().trim();
