@@ -1,6 +1,6 @@
 // api/_lib/messages/adminUi.js - Página /admin/messages: mensajes privados listos para copiar y pegar en las redes.
 // El nombre y la frase personal solo se usan en el navegador: no se envían ni se guardan.
-import { NETWORKS, SHORT_LINK } from './join.js';
+import { NETWORKS, SHORT_LINK, SOURCES } from './join.js';
 
 /** Rellena las marcas en el navegador. Va como texto y no como función para que el empaquetado de Cloudflare no la altere. */
 export const FILL_JS = `function fill(t,name,line,link){
@@ -41,7 +41,7 @@ export function makeMessagesAdmin(h) {
       pool.query(`SELECT network, sum(clicks)::int AS total, coalesce(sum(clicks) FILTER (WHERE day > (now() AT TIME ZONE 'Europe/Madrid')::date - 30), 0)::int AS month FROM join_clicks GROUP BY network`)
     ]);
     const by = Object.fromEntries(clicks.rows.map(r => [r.network, r]));
-    const shown = [...Object.entries(NETWORKS), ...(by.otro ? [['otro', 'Sin red']] : [])];
+    const shown = [...Object.entries(SOURCES), ...(by.otro ? [['otro', 'Sin red']] : [])];
     const live = rows.filter(m => !m.deleted_at), gone = rows.filter(m => m.deleted_at);
     return `<h1>Mensajes privados</h1>${flashBox(ctx.query)}
   <div class="card" id="dm" data-link="${esc(SHORT_LINK)}"><div style="display:flex;flex-wrap:wrap;gap:6px 20px" role="radiogroup" aria-label="Dónde lo vas a pegar">${Object.entries(NETWORKS).map(([k, l], i) => `<label style="display:flex;align-items:center;margin:0;padding:6px 0;color:var(--text);font-size:15px;cursor:pointer"><input type="radio" name="net" value="${k}" data-label="${l}"${i ? '' : ' checked'} style="width:18px;height:18px;margin:0 8px 0 0">${l}</label>`).join('')}</div>
@@ -55,7 +55,7 @@ export function makeMessagesAdmin(h) {
       <form method="post" action="${PATH}/save">${csrfInput(ctx)}${idInput(m)}${fields(m)}<p><button>Guardar</button></p></form>
       <form method="post" action="${PATH}/delete">${csrfInput(ctx)}${idInput(m)}<button class="danger">Borrar</button></form></details></div>`).join('') || '<div class="card mut">No hay mensajes. Añade uno aquí abajo.</div>'}
   <details class="card"><summary style="cursor:pointer;font-weight:650">Añadir un mensaje</summary><form method="post" action="${PATH}/save">${csrfInput(ctx)}${fields()}<p><button>Añadir</button></p></form></details>
-  <div class="card scroll"><h2>Pulsaciones en el enlace</h2><table><tr><th>Red</th><th>Últimos 30 días</th><th>Total</th></tr>${shown.map(([k, l]) => `<tr><td>${l}</td><td>${num(by[k]?.month)}</td><td>${num(by[k]?.total)}</td></tr>`).join('')}</table>
+  <div class="card scroll"><h2>Pulsaciones en el enlace</h2><table><tr><th>Origen</th><th>Últimos 30 días</th><th>Total</th></tr>${shown.map(([k, l]) => `<tr><td>${l}</td><td>${num(by[k]?.month)}</td><td>${num(by[k]?.total)}</td></tr>`).join('')}</table>
     <p class="mut" style="margin:10px 0 0">Cuenta cuántas veces se abre el enlace, no cuántos se hacen miembros.</p></div>
   ${gone.length ? `<details class="card"><summary class="mut" style="cursor:pointer">Borrados (${gone.length})</summary><table>${gone.map(m => `<tr><td>${esc(m.title)}</td><td class="acts"><form method="post" action="${PATH}/restore">${csrfInput(ctx)}${idInput(m)}<button>Recuperar</button></form></td></tr>`).join('')}</table></details>` : ''}`;
   }

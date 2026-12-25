@@ -4,6 +4,8 @@ import { JOIN_URL } from '../access/core.js';
 
 export const SHORT_LINK = 'https://www.capacero3d.com/unirme';
 export const NETWORKS = { ig: 'Instagram', fb: 'Facebook', tiktok: 'TikTok', yt: 'YouTube' };
+// Lo que se cuenta: las redes y los botones «Hacerme miembro» de la propia web (src/utils/joinChannel.js).
+export const SOURCES = { ...NETWORKS, web: 'Botones de la web' };
 
 // Robots que abren los enlaces para la vista previa del chat. Los navegadores internos de las apps (Instagram, FBAN, BytedanceWebview) sí son personas.
 const BOTS = /bot\b|bot\/|crawl|spider|preview|facebookexternalhit|facebookcatalog|meta-external|whatsapp\/|slack|embedly|headless|lighthouse|curl|wget|python|okhttp|go-http|node-fetch|axios|java\/|scrap|googleother|google-/i;
@@ -17,7 +19,7 @@ export function isPerson(req) {
 export async function joinRedirect(req, res, net, getPool) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(405).end();
   if (isPerson(req)) {
-    const network = Object.hasOwn(NETWORKS, net) ? net : 'otro';
+    const network = Object.hasOwn(SOURCES, net) ? net : 'otro';
     let timer;
     const count = (async () => getPool().query(
       `INSERT INTO join_clicks (day, network, clicks) VALUES ((now() AT TIME ZONE 'Europe/Madrid')::date, $1, 1)

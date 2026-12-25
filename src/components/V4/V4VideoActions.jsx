@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Cookie, Heart, Play, RotateCcw, X, Youtube } from 'lucide-react';
+import { Clock, Cookie, Crown, Heart, Play, RotateCcw, X, Youtube } from 'lucide-react';
 import { trackSocialClick, trackSubscribe } from '../../utils/analytics';
 import { getConsent, onConsentChange, setConsent } from '../../utils/cookieConsent';
 import { formatSecondsToTime } from '../../utils/courseProgress';
+import { JOIN_URL, trackJoin } from '../../utils/joinChannel';
 import { getYouTubeWatchUrl } from '../../utils/recommendVideo';
 
 const SUBSCRIBE_URL = 'https://www.youtube.com/@CapaCero0?sub_confirmation=1';
@@ -13,12 +14,12 @@ const YOUTUBE_BUTTON = `${BIG_BUTTON} bg-red-600 hover:bg-red-500 border-red-400
 // Los enlaces a YouTube llevan rel="noopener" sin "noreferrer": así YouTube Studio puede atribuir la visita a la web.
 
 /**
- * Botones grandes bajo el reproductor: ver en YouTube y suscribirse.
- * Con `subscribeOnly` queda solo el segundo, para no repetir «Ver en YouTube» junto al vídeo recomendado.
+ * Botones grandes bajo el reproductor: ver en YouTube, suscribirse y hacerse miembro (en móvil, este en su propia fila).
+ * Con `subscribeOnly` se quita el primero, para no repetir «Ver en YouTube» junto al vídeo recomendado.
  */
 export function VideoChannelButtons({ video, source, subscribeOnly = false }) {
   return (
-    <div className={`grid gap-2.5 sm:gap-3 ${subscribeOnly ? 'grid-cols-1' : 'grid-cols-2'}`}>
+    <div className={`grid gap-2.5 sm:gap-3 ${subscribeOnly ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3'}`}>
       {!subscribeOnly && (
         <a
           href={getYouTubeWatchUrl(video)}
@@ -40,6 +41,16 @@ export function VideoChannelButtons({ video, source, subscribeOnly = false }) {
       >
         <Heart className="w-5 h-5 shrink-0 text-pink-400 fill-pink-400/40" />
         <span>Suscribirme</span>
+      </a>
+      <a
+        href={JOIN_URL}
+        target="_blank"
+        rel="noopener"
+        onClick={() => trackJoin(`Bajo el vídeo (${source})`)}
+        className={`${BIG_BUTTON} ${subscribeOnly ? '' : 'col-span-2 lg:col-span-1'} bg-amber-950/50 hover:bg-amber-900/60 border-amber-500/60 hover:border-amber-400 text-amber-100 hover:text-white`}
+      >
+        <Crown className="w-5 h-5 shrink-0 text-amber-400 fill-amber-400/40" />
+        <span>Hacerme miembro</span>
       </a>
     </div>
   );
