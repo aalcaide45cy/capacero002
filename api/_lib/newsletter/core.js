@@ -132,7 +132,7 @@ const MEMBERS_BOX = [
   ['¿Se te resiste una pieza?', 'Los miembros Taller Pro me enseñan la foto en el Discord privado y vemos por dónde empezar.'],
   ['El vídeo es para todos. El taller, para ti', 'Si te haces miembro Taller Pro, miramos tu pieza, con tu impresora y tu material.'],
   ['¿Lo pruebas y no te sale?', 'En el Discord de los miembros Taller Pro me lo cuentas y lo resolvemos paso a paso.'],
-  ['Únete al taller', 'Discord privado, ayuda con tus fallos y directos solo para miembros. Está en los niveles Taller Pro.']
+  ['Únete al taller', 'Discord privado y ayuda con tus fallos, paso a paso. Está en los niveles Taller Pro.']
 ];
 const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) => n + c.codePointAt(0), 0) % MEMBERS_BOX.length];
 

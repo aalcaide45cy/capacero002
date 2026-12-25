@@ -52,7 +52,7 @@ En YouTube se pone `https://www.capacero3d.com/guia?v=ID_DEL_VIDEO`. En los mens
 
 ## Qué hacen en la web los que se apuntan
 
-`/admin/emails/web` (`webTrail.js`, migración 054) enseña, persona a persona y por visitas, lo que hace en la web desde que envía el formulario: páginas, vídeos (abrir, ver, 25/50/75 %, terminar), botones y salidas. El navegador (`src/utils/webTrail.js`) crea un id al apuntarse, lo guarda en `localStorage` (`capa_cero_trail`) solo con permiso de cookies y manda los pasos a `/api/track` cada 10 segundos y al salir. `web_trails` une ese id con el alta o el suscriptor; `web_steps` guarda los pasos. Se borra con la baja, y a los 30 días si no confirma.
+`/admin/emails/web` (`webTrail.js`, migración 055) enseña, persona a persona y por visitas, lo que hace en la web desde que envía el formulario: páginas, vídeos (abrir, ver, 25/50/75 %, terminar), botones y salidas. El navegador (`src/utils/webTrail.js`) crea un id al apuntarse, lo guarda en `localStorage` (`capa_cero_trail`) solo con permiso de cookies y manda los pasos a `/api/track` cada 10 segundos y al salir. `web_trails` une ese id con el alta o el suscriptor; `web_steps` guarda los pasos. Se borra con la baja, y a los 30 días si no confirma.
 
 La política (apartado 5) habla de páginas, vídeos y botones: no se guarda lo que buscan ni lo que escriben. Los bloques con `data-no-trail` (apuntes, copias, código QR) y los formularios no cuentan. Solo se ve el navegador donde se apuntó; lo que pasa dentro de YouTube, no.
 
