@@ -25,6 +25,7 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  pin: '<path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'
 };
 export const icon = (k) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k] || ''}</svg>`;
@@ -119,6 +120,12 @@ form.inline{display:inline}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:11px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--mut);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.6px;white-space:nowrap}tr:last-child td{border-bottom:0}tbody tr:hover td,table tr:hover td{background:var(--hover2)}
 a.t{color:var(--text);font-weight:600;text-decoration:none}a.t:hover{color:var(--acc);text-decoration:underline}
+.pin{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:-6px 0 -6px 6px;padding:0;border:0;border-radius:8px;background:none;box-shadow:none;color:var(--mut);opacity:.6;vertical-align:middle;cursor:pointer;transition:opacity .15s,color .15s,background .15s}
+.pin .ic{width:16px;height:16px;transform:rotate(35deg)}.pin:hover,.pin:focus-visible{opacity:1;color:var(--text);background:var(--hover);filter:none}
+.pin[aria-pressed=true]{opacity:1;color:var(--acc)}.pin[aria-pressed=true] .ic{fill:currentColor}
+h1 .pin{margin-left:8px}h1 .pin .ic{width:18px;height:18px}
+.quick .pinned{position:relative;display:flex}.quick .pinned>a{flex:1;min-width:0;padding-right:44px}.quick .pinned .pin{position:absolute;top:50%;right:8px;margin:-14px 0 0}
+.toast{position:fixed;left:50%;bottom:24px;z-index:80;transform:translateX(-50%);max-width:calc(100vw - 32px);padding:10px 16px;border-radius:10px;background:var(--text);color:var(--bg);font-size:14px;font-weight:600;box-shadow:0 8px 30px rgba(0,0,0,.35)}.toast.err{background:var(--bad);color:#fff}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .scroll{overflow-x:auto}
 .filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0}.filters input{flex:1 1 240px;width:auto}.filters select{flex:0 1 190px;width:auto}.filters form{display:flex;flex-wrap:wrap;gap:8px}
@@ -139,7 +146,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 /* Inicio: pendientes, atajos y estado */
 .todo{list-style:none;margin:0;padding:0}.todo li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 0;border-top:1px solid var(--line)}.todo li:first-child{border-top:0;padding-top:0}.todo li:last-child{padding-bottom:0}
 .todo .t{flex:1 1 280px;min-width:0}.todo .t::before{content:"";display:inline-block;width:8px;height:8px;margin-right:10px;border-radius:50%;background:var(--warn);vertical-align:1px}
-.quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}.quick.two{grid-template-columns:repeat(auto-fit,minmax(330px,1fr))}
+.quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}.quick.two{grid-template-columns:repeat(auto-fit,minmax(330px,1fr))}.quick.fill{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
 .quick a{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:var(--sec);color:var(--text);font-weight:600;font-size:14.5px;text-decoration:none;box-shadow:inset 0 0 0 1px var(--line);transition:background .15s}.quick a:hover{background:var(--sec2)}.quick .ic{color:var(--acc)}
 .quick a small{display:block;color:var(--mut);font-size:12.5px;font-weight:500}
 .state{list-style:none;margin:0;padding:0}.state li{display:flex;gap:10px;align-items:baseline;padding:6px 0}.state li::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--ok);transform:translateY(-1px)}.state li.no::before{background:var(--bad)}.state li.off::before{background:var(--mut)}
@@ -212,13 +219,39 @@ if(e.target.closest('[data-nav-close]'))return nav(false);
 var a=e.target.closest('[data-open]'),t=a&&document.getElementById(a.dataset.open);
 if(t&&unfold(t,true)){e.preventDefault();t.scrollIntoView({behavior:'smooth',block:'start'})}});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')nav(false)});
-function hash(){if(location.hash.length>1)unfold(document.getElementById(decodeURIComponent(location.hash.slice(1))))}
-hash();window.addEventListener('hashchange',hash);
-var m=document.querySelector('main');if(!m)return;
-var hs=[].filter.call(m.querySelectorAll('.card>h2,details.card>summary'),function(h){return h.offsetParent});
-if(hs.length<5)return;
+function hash(){var t=location.hash.length>1&&document.getElementById(decodeURIComponent(location.hash.slice(1)));if(t){unfold(t);t.scrollIntoView({block:'start'})}}
+window.addEventListener('hashchange',hash);
+var m=document.querySelector('main');if(!m)return hash();
+function txt(h){return (h.firstChild&&h.firstChild.nodeType===3?h.firstChild.textContent:h.textContent).trim()||h.textContent.trim()}
+function slug(t){return t.normalize('NFD').toLowerCase().replace(/[\\u0300-\\u036f]/g,'').replace(/\\(.*?\\)|«.*?»/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40)}
+// Cada bloque recibe un nombre fijo en la dirección (#enviados-y-borradores) para poder enlazarlo y fijarlo.
+var all=[].filter.call(m.querySelectorAll('.card>h2,details.card>summary'),function(h){return !h.closest('[data-loose]')}),used={};
+[].forEach.call(m.querySelectorAll('[id]'),function(e){used[e.id]=1});
+all.forEach(function(h){var c=h.parentNode;if(c.id)return;var b=slug(txt(h))||'bloque',id=b,n=2;while(used[id])id=b+'-'+(n++);used[id]=1;c.id=id});
+hash();
+// Chinchetas: fijan una pantalla o un bloque en Inicio.
+var csrf=(document.querySelector('.foot input[name=csrf]')||{}).value,pins=null;try{pins=JSON.parse(m.dataset.pins)}catch(e){}
+function toast(t,bad){var o=document.querySelector('.toast');if(o)o.remove();var n=document.createElement('div');n.className='toast'+(bad?' err':'');n.setAttribute('role','status');n.textContent=t;document.body.appendChild(n);setTimeout(function(){n.remove()},bad?5000:2200)}
+function mark(b,on){var l=on?'Quitar de Inicio':'Fijar en Inicio';b.setAttribute('aria-pressed',on?'true':'false');b.title=l;b.setAttribute('aria-label',l+': '+b.dataset.label)}
+function pinBtn(href,label){var b=document.createElement('button');b.type='button';b.className='pin';b.dataset.pin=href;b.dataset.label=label;b.innerHTML='${icon('pin')}';mark(b,pins.indexOf(href)>=0);return b}
+var path=location.pathname.replace(/\\/+$/,''),h1=m.querySelector('.ph h1');
+if(csrf&&pins&&h1&&path!=='/admin'&&!m.querySelector('.ph .back')){
+var name=document.title.split(' · ')[0],tab=m.querySelector('.tabs a.on');
+if(tab&&tab.getAttribute('href')===path&&tab.textContent.trim()!==name)name+=' · '+tab.textContent.trim();
+h1.appendChild(pinBtn(path,name));
+all.forEach(function(h){h.appendChild(pinBtn(path+'#'+h.parentNode.id,name+' · '+txt(h)))})}
+document.addEventListener('click',function(e){var b=e.target.closest('.pin');if(!b)return;e.preventDefault();if(b.disabled)return;
+var on=b.getAttribute('aria-pressed')!=='true',href=b.dataset.pin;b.disabled=true;
+fetch('/admin/pins',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify({href:href,label:b.dataset.label,on:on})})
+.then(function(r){return r.json().catch(function(){return {}}).then(function(j){if(!r.ok||!j.ok)throw new Error(j.error||'No se ha podido guardar. Recarga la página.')})})
+.then(function(){b.disabled=false;var i=pins?pins.indexOf(href):-1;if(on&&pins&&i<0)pins.push(href);if(!on&&i>=0)pins.splice(i,1);
+var tile=b.closest('.pinned');if(tile&&!on){var box=tile.parentNode;tile.remove();if(!box.children.length&&box.closest('.card'))box.closest('.card').remove()}else mark(b,on);
+toast(on?'Fijado en Inicio':'Quitado de Inicio')})
+.catch(function(err){b.disabled=false;toast(err.message,true)})});
+var hs=all.filter(function(h){return h.offsetParent});
+if(hs.length<5||path==='/admin')return;
 var toc=document.createElement('nav');toc.className='toc';toc.setAttribute('aria-label','En esta pantalla');
-hs.forEach(function(h,i){var c=h.parentNode;if(!c.id)c.id='b'+(i+1);var a=document.createElement('a');a.href='#'+c.id;a.textContent=(h.firstChild&&h.firstChild.nodeType===3?h.firstChild.textContent:h.textContent).trim()||h.textContent.trim();toc.appendChild(a)});
+hs.forEach(function(h){var a=document.createElement('a');a.href='#'+h.parentNode.id;a.textContent=txt(h);toc.appendChild(a)});
 var at=m.querySelector('.tabs')||m.querySelector('.ph');if(at)at.insertAdjacentElement('afterend',toc)})();`;
 
 const themeBtn = (label) => `<button type="button" class="theme" data-theme-toggle aria-label="Cambiar entre tema claro y oscuro"><span class="moon">${icon('moon')}</span><span class="sun">${icon('sun')}</span>${label ? `<span>${label}</span>` : ''}</button>`;
@@ -239,7 +272,7 @@ export const kpis = (list) => `<div class="grid">${list.filter(Boolean).map(([la
   return href ? `<a class="card" href="${esc(href)}">${inner}</a>` : `<div class="card">${inner}</div>`;
 }).join('')}</div>`;
 
-export function page(res, title, body, { nonce, session, status = 200, nav = true, script = '', route = '', badges = {} } = {}) {
+export function page(res, title, body, { nonce, session, status = 200, nav = true, script = '', route = '', badges = {}, pins = null } = {}) {
   const shell = nav && session;
   const link = ([p, l]) => `<a href="/admin${p ? '/' + p : ''}"${isHere(p, route) ? ' class="on" aria-current="page"' : ''}>${icon(p)}<span>${l}</span>${badges[p] ? `<b class="badge">${Number(badges[p]) > 99 ? '99+' : Number(badges[p])}</b>` : ''}</a>`;
   const menu = NAV.map(g => `${g.label ? `<div class="sect">${g.label}</div>` : ''}${g.items.map(link).join('')}`).join('');
@@ -249,7 +282,7 @@ export function page(res, title, body, { nonce, session, status = 200, nav = tru
 <nav class="menu" aria-label="Apartados del panel">${menu}</nav>
 <div class="foot"><a href="/" target="_blank" rel="noopener">${icon('out')}<span>Ver la web</span></a>${themeBtn('Tema claro u oscuro')}<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button>${icon('logout')}<span>Salir</span></button></form></div></aside>
 <div class="scrim" data-nav-close></div>
-<div class="content"><main>${body}</main></div></div>`
+<div class="content"><main${pins ? ` data-pins="${esc(JSON.stringify(pins.map((x) => x.href)))}"` : ''}>${body}</main></div></div>`
     : `<div class="auth">${themeBtn('')}<div class="brand"><img src="/logo-emblem.png" alt=""><div>Capa Cero 3D</div></div>${body}</div>`;
   const js = [shell ? SHELL_JS : EYE_JS, THEME_JS, script].filter(Boolean).join('\n');
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

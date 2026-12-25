@@ -28,6 +28,7 @@ import { joinRedirect } from './_lib/messages/join.js';
 import { MESSAGES_JS, makeMessagesAdmin } from './_lib/messages/adminUi.js';
 import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
 import { btn, esc, head, icon, kpis, page, sectionOf } from './_lib/panel/layout.js';
+import { PINS_KEY, listPins, togglePin } from './_lib/panel/pins.js';
 
 const SESSION_HOURS = 12;
 const fmtDate = (d) => d ? new Date(d).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'short', timeStyle: 'short' }) : '—';
@@ -222,6 +223,13 @@ const safe = (promise) => promise.then((r) => r, () => null);
 const csrfField = (ctx) => `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">`;
 const postBtn = (ctx, action, fields, label, cls = '') => `<form method="post" action="/admin/${action}">${csrfField(ctx)}${Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('')}<button${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
 
+/** Una chincheta en Inicio: el nombre del bloque en grande, la pantalla a la que pertenece debajo y su botón para quitarla. */
+function pinTile(p) {
+  const parts = p.label.split(' · '), name = parts.pop(), where = parts.join(' · ');
+  const key = p.href.slice('/admin/'.length).split(/[/#]/)[0];
+  return `<div class="pinned"><a href="${esc(p.href)}">${icon(key)}<span>${esc(name)}${where ? `<small>${esc(where)}</small>` : ''}</span></a><button type="button" class="pin" aria-pressed="true" data-pin="${esc(p.href)}" data-label="${esc(p.label)}" title="Quitar de Inicio" aria-label="Quitar de Inicio: ${esc(p.label)}">${icon('pin')}</button></div>`;
+}
+
 /** Lo que el menú avisa con un número. */
 async function navBadges(pool) {
   const r = await safe(pool.query(`SELECT count(*)::int n FROM collaborations WHERE status = 'new'`));
@@ -236,6 +244,7 @@ const configChecks = () => [
 ];
 
 async function pageDashboard(pool, ctx) {
+  const pins = ctx.pins || [];
   const [v, s, n, r, d, q, live, col, subs, mem, auto] = await Promise.all([
     pool.query(`SELECT count(*) total, coalesce(sum(views) FILTER (WHERE NOT hidden AND yt_public),0) views, max(published_at) last,
       count(*) FILTER (WHERE NOT hidden AND NOT is_short AND yt_public AND NOT delay_hold) visible,
@@ -266,12 +275,13 @@ async function pageDashboard(pool, ctx) {
   const quick = [
     ['videos', 'Añadir un vídeo', 'Pegando su enlace de YouTube', '/admin/videos#nuevo'],
     ['emails', 'Escribir un email', 'A todos o a la lista del curso', '/admin/emails#escribir'],
+    ['subscribers', 'Emails enviados', 'Los que ya han salido y tus borradores', '/admin/emails#enviados'],
     ['calendar', 'Calendario de emails', 'Qué sale cada día', '/admin/emails/calendar'],
     ['messages', 'Copiar un mensaje privado', 'Para Instagram, TikTok…', '/admin/messages'],
-    ['notifications', 'Enviar una notificación', 'Aviso push a los dispositivos', '/admin/notifications'],
-    ['models', 'Añadir un modelo', 'De MakerWorld, para la portada', '/admin/models#nuevo']
+    ['notifications', 'Enviar una notificación', 'Aviso push a los dispositivos', '/admin/notifications']
   ];
   return `${head('Inicio', { sub: 'Lo pendiente, las cifras de hoy y los atajos a lo que más se usa.', actions: btn('Ver la web', { href: '/', ic: 'out', sec: true, blank: true }) })}${flashBox(ctx.query)}
+  ${pins.length ? `<div class="card"><h2>Fijado por ti</h2><div class="quick fill">${pins.map(pinTile).join('')}</div></div>` : ''}
   <div class="card"><h2>Qué hacer</h2>${todo.length ? `<ul class="todo">${todo.map(([text, href, label]) => `<li><span class="t">${text}</span>${href ? `<span class="acts"><a href="${href}">${label}</a></span>` : ''}</li>`).join('')}</ul>` : '<p class="ok" style="margin:0">Nada pendiente.</p>'}</div>
   ${kpis([
     ['Visitas, 7 días', num(d.rows[0].c), 'a la web', '/admin/stats'],
@@ -281,7 +291,8 @@ async function pageDashboard(pool, ctx) {
     ['Visualizaciones', num(t.views), 'en YouTube', '/admin/stats'],
     ['Avisos push', num(s.rows[0].active), 'dispositivos', '/admin/notifications']
   ])}
-  <div class="card"><h2>Atajos</h2><div class="quick">${quick.map(([ic, label, note, href]) => `<a href="${href}">${icon(ic)}<span>${label}<small>${note}</small></span></a>`).join('')}</div></div>
+  <div class="card"><h2>Atajos</h2><div class="quick">${quick.map(([ic, label, note, href]) => `<a href="${href}">${icon(ic)}<span>${label}<small>${note}</small></span></a>`).join('')}</div>
+    <p class="mut" style="margin:12px 0 0">Para tener aquí arriba cualquier otra cosa, pulsa la chincheta <span class="pin" style="opacity:1;margin:-6px 0;cursor:default">${icon('pin')}</span> que hay junto al título de cada pantalla y de cada bloque.</p></div>
   <div class="cols"><div class="card"><h2>Estado</h2><ul class="state">
     <li class="${!run ? 'off' : run.status === 'ok' ? '' : 'no'}"><span>Sincronización con YouTube: ${run ? `${fmtDate(run.started_at)} · <span class="${run.status === 'ok' ? 'ok' : 'bad'}">${esc(run.status)}</span> · ${run.new_videos ?? 0} nuevos · ${run.updated_videos ?? 0} actualizados${run.error ? `<br><span class="bad">${esc(run.error)}</span>` : ''}` : 'aún no se ha ejecutado.'}<div class="mut">Último vídeo publicado: ${fmtDate(t.last)}</div></span></li>
     ${auto ? `<li class="${auto.on ? '' : 'off'}"><span>Newsletter automática: ${auto.on ? '<span class="ok">activada</span>' : 'apagada'} · <a href="/admin/emails">ver envíos</a></span></li>` : ''}
@@ -466,7 +477,7 @@ async function pageCollaborations(pool, ctx) {
   const move = (id, status, label) => postBtn(ctx, 'collaborations/status', { id, status, s: show }, label);
   return `${head('Colaboraciones', { sub: 'Los mensajes que llegan desde el formulario de colaboración de la web.' })}
   <div class="tabs">${tab('new', 'Nuevos')}${tab('read', 'Leídos')}${tab('archived', 'Archivados')}</div>${flashBox(ctx.query)}
-  ${list.rows.map(r => `<div class="card"><div class="mut">${fmtDate(r.created_at)} · ${esc(r.kind || 'Sin tipo')}</div>
+  ${list.rows.map(r => `<div class="card" data-loose><div class="mut">${fmtDate(r.created_at)} · ${esc(r.kind || 'Sin tipo')}</div>
     <h2 style="margin:4px 0 10px">${esc(r.name)} <span class="mut" style="font-weight:500">· ${esc(r.email)}</span></h2>
     <div style="white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:14px">${esc(r.message)}</div>
     <div class="acts left"><a href="mailto:${esc(r.email)}">Responder por email</a>${r.status !== 'read' ? move(r.id, 'read', 'Marcar leído') : ''}${r.status !== 'new' ? move(r.id, 'new', 'Marcar nuevo') : ''}${r.status !== 'archived' ? move(r.id, 'archived', 'Archivar') : ''}</div></div>`).join('') || `<div class="card mut">${show === 'new' ? 'No hay mensajes nuevos.' : 'No hay mensajes.'}</div>`}`;
@@ -744,6 +755,12 @@ export default async function handler(req, res) {
         await audit(pool, session, 'push_device_added', {}, ctx.ip);
         return res.status(200).json({ ok: true });
       }
+      if (route === 'pins') {
+        const next = togglePin(await getSetting(pool, PINS_KEY, []), req.body, req.body?.on === true || req.body?.on === '1');
+        if (next.error) return res.status(400).json({ ok: false, error: next.error });
+        await setSetting(pool, PINS_KEY, next.pins);
+        return res.status(200).json({ ok: true, pins: next.pins.map((x) => x.href) });
+      }
       if (route === 'password') return await handlePassword(pool, req, res, nonce, ctx);
       const action = POST_ACTIONS[route];
       if (!action) return res.status(404).send('No encontrado');
@@ -769,11 +786,13 @@ export default async function handler(req, res) {
 
     const views = { ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     // Un trozo de pantalla que se pide solo para refrescarlo no necesita el menú.
-    const badges = ctx.query.parte ? {} : await navBadges(pool);
+    const partial = Boolean(ctx.query.parte);
+    const [badges, pins] = partial ? [{}, []] : await Promise.all([navBadges(pool), safe(getSetting(pool, PINS_KEY, [])).then(listPins)]);
+    ctx.pins = pins;
     if (!(route in views)) return page(res, 'No encontrado', `${head('No encontrado', { sub: 'Esa pantalla no existe.', actions: btn('Ir a Inicio', { href: '/admin' }) })}`, { nonce, session, status: 404, route, badges });
     const body = await views[route](pool, ctx);
     const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? LIST_JS + SENDING_JS : route === 'emails/calendar' ? CALENDAR_JS : ['videos', 'emails/stats', 'emails/guide'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
-    return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? script + READ_JS : script, route, badges });
+    return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? script + READ_JS : script, route, badges, pins });
   } catch (err) {
     console.error('admin error:', err);
     return page(res, 'Error', '<div class="card"><h1>Algo ha fallado</h1><p>Revisa los registros del servidor.</p></div>', { nonce, status: 500, nav: false });
