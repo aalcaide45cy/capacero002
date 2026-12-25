@@ -76,7 +76,7 @@ export function makeWebTrailView({ esc, num, top, sheet, listBar, row }) {
     const visits = toVisits(rows).reverse();
     return `${sheet(esc(who.email), [URL_BASE, 'Qué hacen en la web'])}
   <p>${who.first_name ? `${esc(who.first_name)} · ` : ''}${who.subscriber_id ? `<a href="/admin/emails/stats?persona=${who.subscriber_id}">Ver su ficha y sus emails</a>` : 'Todavía no ha confirmado el email'}${who.device ? ` · ${esc([who.device, who.os].filter(Boolean).join(', '))}` : ''}</p>
-  ${visits.map((v, i) => `<div class="card scroll" data-loose><h2>Visita ${visits.length - i} · ${v.day} <span class="mut">${duration(v.seconds)}</span></h2><table><tr><th>Hora</th><th>Qué hizo</th></tr>${v.steps.map(s => `<tr><td>${s.time}</td><td>${what(s)}</td></tr>`).join('')}</table></div>`).join('') || '<div class="card"><p>Se apuntó, pero no aceptó las cookies: no se guarda lo que hace.</p></div>'}`;
+  ${visits.map((v, i) => `<div class="card scroll" data-loose><h2>Visita ${visits.length - i} · ${v.day} <span class="mut">${duration(v.seconds)}</span></h2><table data-nosort><tr><th>Hora</th><th>Qué hizo</th></tr>${v.steps.map(s => `<tr><td>${s.time}</td><td>${what(s)}</td></tr>`).join('')}</table></div>`).join('') || '<div class="card"><p>Se apuntó, pero no aceptó las cookies: no se guarda lo que hace.</p></div>'}`;
   }
 
   return async function pageWeb(pool, ctx) {
@@ -95,10 +95,10 @@ export function makeWebTrailView({ esc, num, top, sheet, listBar, row }) {
   ${kpis([['Se han apuntado', num(people.length)], ['Se ve lo que hacen', num(seen.length), 'Aceptaron las cookies'], ['Abrieron algún vídeo', num(seen.filter(p => p.videos).length)], ['Pulsaron «Hacerme miembro»', num(seen.filter(p => p.joined).length)]])}
   <div class="card scroll"><h2>Persona a persona</h2><p class="mut">Solo en el navegador donde se apuntó. Lo que hace dentro de YouTube no se puede saber.</p>
   ${listBar('recorridos', 'Buscar por email o nombre', [['Qué hizo', 'Todos', { video: 'Abrieron un vídeo', miembro: 'Pulsaron «Hacerme miembro»', vuelve: 'Volvieron otro día o más tarde', sin: 'Sin datos de la web' }]])}
-  <table class="rows" id="recorridos"><tr><th>Persona</th><th>Se apuntó</th><th>Última vez</th><th>Visitas</th><th>Tiempo</th><th>Vídeos</th><th>Botones</th><th>«Hacerme miembro»</th><th></th></tr>
-  ${people.map(p => `<tr${row(p.videos && 'video', p.joined && 'miembro', p.visits > 1 && 'vuelve', !p.visits && 'sin')}><td>${esc(p.email)}<div class="mut">${esc([p.first_name, !p.subscriber_id && 'sin confirmar'].filter(Boolean).join(' · '))}</div></td><td data-l="Se apuntó">${p.d}</td>${p.visits
-    ? `<td data-l="Última vez">${p.seen}</td><td data-l="Visitas">${num(p.visits)}</td><td data-l="Tiempo">${duration(p.seconds)}</td><td data-l="Vídeos">${num(p.videos)}</td><td data-l="Botones">${num(p.clicks)}</td><td data-l="«Hacerme miembro»">${p.joined ? 'Sí' : 'No'}</td><td><a class="btn sec" href="${URL_BASE}?${key(p)}">Ver lo que hizo</a></td>`
-    : '<td colspan="7" class="mut">No aceptó las cookies</td>'}</tr>`).join('') || '<tr><td colspan="9" class="mut">Todavía no se ha apuntado nadie desde que se guarda.</td></tr>'}</table></div>
+  <table class="rows" id="recorridos"><tr><th>Persona</th><th>Se apuntó</th><th>Última vez</th><th>Visitas</th><th>Tiempo</th><th>Vídeos</th><th>Botones</th><th>«Hacerme miembro»</th></tr>
+  ${people.map(p => `<tr${row(p.videos && 'video', p.joined && 'miembro', p.visits > 1 && 'vuelve', !p.visits && 'sin')}><td>${esc(p.email)}<div class="mut">${esc([p.first_name, !p.subscriber_id && 'sin confirmar'].filter(Boolean).join(' · '))}</div>${p.visits ? `<a class="btn sec" style="margin-top:6px" href="${URL_BASE}?${key(p)}">Ver lo que hizo</a>` : ''}</td><td data-l="Se apuntó">${p.d}</td>${p.visits
+    ? `<td data-l="Última vez">${p.seen}</td><td data-l="Visitas">${num(p.visits)}</td><td data-l="Tiempo" data-s="${Math.round(p.seconds)}">${duration(p.seconds)}</td><td data-l="Vídeos">${num(p.videos)}</td><td data-l="Botones">${num(p.clicks)}</td><td data-l="«Hacerme miembro»">${p.joined ? 'Sí' : 'No'}</td>`
+    : `<td class="mut">No aceptó las cookies</td>${'<td></td>'.repeat(5)}`}</tr>`).join('') || '<tr><td colspan="8" class="mut">Todavía no se ha apuntado nadie desde que se guarda.</td></tr>'}</table></div>
   ${list('Vídeos que más abren', 'Vídeo', videos.rows)}${list('Botones que más tocan', 'Botón', clicks.rows)}`;
   };
 }
