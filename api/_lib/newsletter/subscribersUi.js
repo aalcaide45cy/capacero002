@@ -1,5 +1,6 @@
 // api/_lib/newsletter/subscribersUi.js - /admin/subscribers: quién recibe los emails, con buscador, filtros y cambios en lote.
 import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, cleanEmail, looksMistyped, oneLine } from './core.js';
+import { btn, head } from '../panel/layout.js';
 
 const PAGE = 50, URL_BASE = '/admin/subscribers';
 const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', baja: 'Bajas y direcciones que fallan', falla: 'Solo direcciones que fallan' };
@@ -35,9 +36,11 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
     const state = (r) => r.status !== 'active' ? `<span class="tag">${OUT[r.status] || esc(r.status)}</span>` : r.gets ? '<span class="tag ok">Recibe emails</span>' : `<span class="tag">No recibe</span>${r.can ? '' : '<div class="mut">sin permiso</div>'}`;
     const one = (r, act, label, cls = '') => `<form method="post" action="${URL_BASE}/receive">${keep}<input type="hidden" name="scope" value="sel"><input type="hidden" name="ids" value="${r.id}"><button name="act" value="${act}"${cls}>${label}</button></form>`;
-    return `<h1>Suscriptores</h1>${flashBox(ctx.query)}
+    return `${head('Suscriptores', { sub: 'Quién está apuntado a tus emails. Desactivar no es dar de baja: puedes volver a activar a esa persona cuando quieras. Para darla de baja o de alta, entra en su ficha.', actions: `${btn('Añadir suscriptor', { open: 'nuevo', ic: 'plus' })}${btn('Descargar CSV', { href: `${URL_BASE}/export`, sec: true })}` })}${flashBox(ctx.query)}
+  <details class="card pop" id="nuevo"><summary>Añadir un suscriptor</summary><form class="form" method="post" action="${URL_BASE}/add">${csrf}
+    <div class="row"><div><label>Email</label><input name="email" type="email" required></div><div><label>Nombre</label><input name="first_name" maxlength="80"></div><div><label>Origen</label><input name="source" value="manual" maxlength="60"></div></div>
+    <div class="chk"><input type="checkbox" name="consent" id="c"><label for="c" style="margin:0;color:inherit">Ha dado su consentimiento para recibir emails</label></div><button>Añadir</button></form></details>
   <div class="grid">${[['Total', t.total], ['Reciben emails', t.yes], ['No reciben', t.no], ['Bajas y fallidos', t.out]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${num(v)}</div></div>`).join('')}</div>
-  <p class="mut">Desactivar no es dar de baja: puedes volver a activar a esa persona cuando quieras. Para dar de baja a alguien, o volver a darlo de alta, entra en su ficha.</p>
   ${t.dead ? `<details class="card"><summary style="cursor:pointer;font-weight:650">Eliminar ${t.dead === 1 ? 'la dirección que falla' : `las ${num(t.dead)} direcciones que fallan`}…</summary>
     <p class="mut">Rechazaron un email y ya no se les envía. Se borran con su historial y no se puede deshacer. Tampoco volverán a entrar si importas la lista. <a style="color:var(--acc)" href="${URL_BASE}?st=falla">Ver cuáles son</a></p>
     <form method="post" action="${URL_BASE}/purge">${csrf}<input type="hidden" name="expect" value="${t.dead}"><button class="danger">Eliminar</button></form></details>` : ''}
@@ -54,10 +57,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <td class="mut">${esc(r.source)}<div>${fmtDate(r.created_at)}</div></td><td>${state(r)}</td>
     <td><div class="acts"><a href="/admin/emails/stats?persona=${r.id}#editar">Editar</a>${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="5" class="mut">Sin resultados.</td></tr>'}
   </table>${pages > 1 ? `<div class="acts pager">${pg > 1 ? `<a href="${esc(listUrl(f, pg - 1))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(listUrl(f, pg + 1))}">Siguiente</a>` : ''}</div>` : ''}</div>
-  <div class="card"><h2>Añadir suscriptor</h2><form method="post" action="${URL_BASE}/add">${csrf}
-    <div class="row"><div><label>Email</label><input name="email" type="email" required></div><div><label>Nombre</label><input name="first_name" maxlength="80"></div><div><label>Origen</label><input name="source" value="manual" maxlength="60"></div></div>
-    <div class="chk"><input type="checkbox" name="consent" id="c"><label for="c" style="margin:0;color:inherit">Ha dado su consentimiento para recibir emails</label></div><button>Añadir</button></form>
-    <p class="mut" style="margin-top:12px"><a style="color:var(--acc)" href="${URL_BASE}/export">Descargar CSV</a> (solo quienes reciben emails).</p></div>`;
+  <p class="mut">«Descargar CSV» incluye solo a quienes reciben emails.</p>`;
   }
 
   const back = (b) => listUrl(readFilter(b), parseInt(b.pg, 10) || 1);

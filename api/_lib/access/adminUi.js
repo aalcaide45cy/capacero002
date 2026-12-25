@@ -3,6 +3,7 @@ import { checkEmail } from '../../../src/utils/emailCheck.js';
 import { syncMembers, importMembersCsv } from './members.js';
 import { revokeLostAccess } from './core.js';
 import { googleConfigured } from './google.js';
+import { btn, head } from '../panel/layout.js';
 
 const SLUG_RE = /^[a-z0-9-]{2,40}$/;
 const MODES = { admin: 'Solo yo (administrador)', members: 'Miembros e invitados, según nivel', public: 'Pública (cualquiera)' };
@@ -33,45 +34,48 @@ export function makeAccessAdmin(h) {
     const openTools = tools.rows.filter(t => t.access === 'members' && t.enabled);
     const nameOf = Object.fromEntries(tools.rows.map(t => [t.slug, t.name]));
     const configured = googleConfigured();
-    return `<h1>Miembros y accesos</h1>${flashBox(ctx.query)}
-  ${configured ? '' : '<div class="flash err">Faltan <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> en Cloudflare. Mientras no estén, el inicio de sesión con Google no funciona y las herramientas siguen abiertas.</div>'}
-  <div class="card"><h2>Conexión con el canal de YouTube</h2>
+    const csv35 = o.last_import_at && (Date.now() - new Date(o.last_import_at)) > 35 * 864e5;
+    const connection = `<div class="card" id="conexion"><h2>Conexión con el canal de YouTube</h2>
     ${o.connected
       ? `<p>Conectado con <b>${esc(o.account_email || 'cuenta de Google')}</b> desde ${fmtDate(o.connected_at)}.</p>
          <p class="mut">Última sincronización: ${fmtDate(o.last_sync_at)} · ${o.last_error ? `<span class="bad">${esc(o.last_error)}</span>` : '<span class="ok">correcta</span>'}${o.members_api === 'forbidden' ? ' (niveles de membresía)' : o.last_counts && o.last_counts.source !== 'csv' ? ` · ${num(o.last_counts.members)} miembros, ${num(o.last_counts.gone)} bajas, ${num(o.last_counts.revoked?.sessions)} sesiones retiradas` : ''}</p>
          ${o.members_api === 'forbidden' ? '<p class="mut">YouTube no permite a este canal leer la lista de miembros de forma automática (Google solo da ese acceso a mano). Los niveles sí se sincronizan solos; la lista de miembros se actualiza subiendo el archivo de Studio aquí abajo.</p>' : ''}`
       : '<p class="mut">Aún no está conectado: sin esto no se puede saber quién es miembro.</p>'}
-    <div class="row" style="margin-top:12px"><div><a href="/api/auth/connect"><button type="button" class="${o.connected ? 'sec' : ''}">${o.connected ? 'Volver a conectar el canal' : 'Conectar canal de YouTube'}</button></a></div>
-    <div>${o.connected ? `<form method="post" action="/admin/members/sync">${csrfInput(ctx)}<button class="sec">Sincronizar ahora</button></form>` : ''}</div></div>
-    <p class="mut" style="margin-top:12px">La sincronización se hace sola cada día y retira el acceso a quien ya no sea miembro.</p></div>
-  <div class="card"><h2>Subir lista de miembros</h2>
-    <p class="mut">En YouTube Studio: <b>Ingresos → Miembros del canal → Ver los miembros de tu canal</b> y pulsa el icono de descarga (↓). Sube aquí ese archivo CSV. La lista sustituye a la anterior: quien ya no aparezca pierde el acceso. Hazlo cada semana o cada mes, o cuando haya altas.</p>
-    ${o.last_import_at ? `<p class="mut">Última subida: ${fmtDate(o.last_import_at)}${(Date.now() - new Date(o.last_import_at)) > 35 * 864e5 ? ' <span class="bad">(hace más de un mes: conviene subirla de nuevo)</span>' : ''}</p>` : '<p class="mut">Aún no has subido ninguna lista.</p>'}
-    <form method="post" action="/admin/members/import">${csrfInput(ctx)}
-      <label>Archivo CSV de Studio</label><input type="file" accept=".csv,text/csv,text/plain" data-csv-file>
-      <label>…o pega aquí su contenido</label><textarea name="csv" rows="3" required data-csv-text placeholder="Se rellena solo al elegir el archivo"></textarea>
-      <p style="margin-top:12px"><button>Subir lista</button></p></form></div>
+    <div class="acts left" style="margin-top:12px"><a href="/api/auth/connect"${o.connected ? '' : ' class="main"'}>${o.connected ? 'Volver a conectar el canal' : 'Conectar canal de YouTube'}</a>
+    ${o.connected ? `<form method="post" action="/admin/members/sync">${csrfInput(ctx)}<button>Sincronizar ahora</button></form>` : ''}</div>
+    <p class="mut" style="margin:12px 0 0">La sincronización se hace sola cada día y retira el acceso a quien ya no sea miembro.</p></div>`;
+    return `${head('Miembros', { sub: 'Quién es miembro del canal, a quién has invitado y qué cuentas han entrado en la web.', actions: btn('Invitar a alguien', { open: 'invitar', ic: 'plus' }) })}${flashBox(ctx.query)}
+  ${configured ? '' : '<div class="flash err">Faltan <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> en Cloudflare. Mientras no estén, el inicio de sesión con Google no funciona y las herramientas siguen abiertas.</div>'}
   <div class="grid"><div class="card"><div class="mut">Miembros activos</div><div class="big">${num(c.active)}</div></div><div class="card"><div class="mut">Bajas</div><div class="big">${num(c.gone)}</div></div>
     <div class="card"><div class="mut">Cuentas que han entrado</div><div class="big">${num(c.accounts)}</div></div><div class="card"><div class="mut">Con sesión abierta</div><div class="big">${num(c.sessions)}</div></div></div>
-  <div class="card"><h2>Invitados (acceso manual)</h2><p class="mut">Entran con su cuenta de Google aunque no sean miembros. Solo las herramientas que marques.</p>
-    <form method="post" action="/admin/guests/add">${csrfInput(ctx)}
+  ${o.connected ? '' : connection}
+  <details class="card pop" id="invitar"><summary>Invitar a alguien (acceso manual)</summary><p class="mut">Entra con su cuenta de Google aunque no sea miembro. Solo las herramientas que marques.</p>
+    <form class="form" method="post" action="/admin/guests/add">${csrfInput(ctx)}
       <div class="row"><div><label>Email de Google</label><input name="email" type="email" required maxlength="200"></div><div><label>Nota (opcional)</label><input name="note" maxlength="120"></div>
       <div><label>Caduca el (opcional)</label><input name="expires" type="date"></div></div>
       <div class="chk" style="margin-bottom:0"><input type="checkbox" name="all_tools" id="gall"><label for="gall" style="margin:0;color:inherit">Todas las herramientas en modo «Miembros e invitados»</label></div>
-      <div class="row" style="margin:6px 0 12px">${openTools.map(t => `<label style="display:flex;align-items:center;margin:4px 0;color:var(--text)"><input type="checkbox" name="tool" value="${esc(t.slug)}" style="width:auto;margin-right:8px">${esc(t.name)}</label>`).join('')}</div>
-      <button>Dar acceso</button></form>
-    ${guests.rows.length ? `<div class="scroll" style="margin-top:14px"><table><tr><th>Invitado</th><th>Herramientas</th><th>Caduca</th><th></th></tr>${guests.rows.map(g => `<tr><td><b>${esc(g.email)}</b><div class="mut">${esc(g.note || '')}</div></td>
-      <td>${g.all_tools ? 'Todas' : esc((g.tool_slugs || []).map(s => nameOf[s] || s).join(', ') || '—')}</td><td>${g.expires_at ? fmtDate(g.expires_at) : 'nunca'}${g.expires_at && new Date(g.expires_at) < new Date() ? ' <span class="bad">(caducado)</span>' : ''}</td>
-      <td><form class="inline" method="post" action="/admin/guests/revoke">${csrfInput(ctx)}<input type="hidden" name="id" value="${g.id}"><button class="danger">Quitar acceso</button></form></td></tr>`).join('')}</table></div>` : ''}</div>
-  <div class="card scroll"><h2>Miembros del canal</h2><form method="get" action="/admin/members" style="margin-bottom:10px"><input name="q" placeholder="Buscar por nombre o email" value="${esc(q)}"></form>
-    <table><tr><th>Miembro</th><th>Nivel</th><th>Desde</th><th>Estado</th><th>Cuenta en la web</th></tr>
-    ${members.rows.map(m => `<tr><td>${esc(m.display_name || m.channel_id)}</td><td>${esc(m.highest_level_name || '—')}</td><td>${m.member_since ? fmtDate(m.member_since).split(',')[0] : '—'}</td>
-      <td>${m.status === 'active' ? '<span class="ok">activo</span>' : `<span class="bad">baja</span><div class="mut">${fmtDate(m.gone_at)}</div>`}</td>
+      <div class="row" style="margin:6px 0 12px">${openTools.map(t => `<label style="display:flex;align-items:center;margin:4px 0;color:var(--text)"><input type="checkbox" name="tool" value="${esc(t.slug)}">${esc(t.name)}</label>`).join('')}</div>
+      <button>Dar acceso</button></form></details>
+  <div class="card scroll"><h2>Miembros del canal</h2><form method="get" action="/admin/members" class="filters" style="margin-top:0"><input type="search" name="q" placeholder="Buscar por nombre o email" aria-label="Buscar" value="${esc(q)}"><button class="sec">Buscar</button>${q ? '<a href="/admin/members">Quitar filtro</a>' : ''}</form>
+    <table class="rows"><tr><th>Miembro</th><th>Nivel</th><th>Desde</th><th>Estado</th><th>Cuenta en la web</th></tr>
+    ${members.rows.map(m => `<tr><td><b>${esc(m.display_name || m.channel_id)}</b></td><td data-l="Nivel">${esc(m.highest_level_name || '—')}</td><td data-l="Desde">${m.member_since ? fmtDate(m.member_since).split(',')[0] : '—'}</td>
+      <td>${m.status === 'active' ? '<span class="tag ok">Activo</span>' : `<span class="tag bad">Baja</span><div class="mut">${fmtDate(m.gone_at)}</div>`}</td>
       <td class="mut">${m.web_email ? `${esc(m.web_email)}<div>último acceso ${fmtDate(m.last_login_at)}</div>` : 'aún no ha entrado'}</td></tr>`).join('') || `<tr><td colspan="5" class="mut">${o.connected ? 'Sin resultados.' : 'Conecta el canal para ver los miembros.'}</td></tr>`}</table></div>
+  <div class="card scroll"><h2>Invitados</h2>${guests.rows.length ? `<table class="rows"><tr><th>Invitado</th><th>Herramientas</th><th>Caduca</th><th></th></tr>${guests.rows.map(g => `<tr><td><b>${esc(g.email)}</b><div class="mut">${esc(g.note || '')}</div></td>
+      <td data-l="Herramientas">${g.all_tools ? 'Todas' : esc((g.tool_slugs || []).map(s => nameOf[s] || s).join(', ') || '—')}</td><td data-l="Caduca">${g.expires_at ? fmtDate(g.expires_at) : 'nunca'}${g.expires_at && new Date(g.expires_at) < new Date() ? ' <span class="bad">(caducado)</span>' : ''}</td>
+      <td><div class="acts"><form method="post" action="/admin/guests/revoke">${csrfInput(ctx)}<input type="hidden" name="id" value="${g.id}"><button class="del">Quitar acceso</button></form></div></td></tr>`).join('')}</table>` : '<p class="mut" style="margin:0">No has invitado a nadie. Un invitado entra con su cuenta de Google aunque no sea miembro.</p>'}</div>
   <div class="card scroll"><h2>Cuentas que han entrado en la web</h2>
-    <table><tr><th>Cuenta</th><th>Último acceso</th><th>Sesiones</th><th></th></tr>
-    ${users.rows.map(u => `<tr><td>${esc(u.email)}${u.is_owner ? ' <span class="mut">(tú)</span>' : ''}<div class="mut">${esc(u.name || '')}</div></td><td>${fmtDate(u.last_login_at)}</td><td>${u.sessions}</td>
-      <td>${u.sessions && !u.is_owner ? `<form class="inline" method="post" action="/admin/users/revoke">${csrfInput(ctx)}<input type="hidden" name="id" value="${u.id}"><button class="sec">Cerrar sesiones</button></form>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Nadie ha entrado todavía.</td></tr>'}</table></div>`;
+    <table class="rows"><tr><th>Cuenta</th><th>Último acceso</th><th>Sesiones</th><th></th></tr>
+    ${users.rows.map(u => `<tr><td>${esc(u.email)}${u.is_owner ? ' <span class="mut">(tú)</span>' : ''}<div class="mut">${esc(u.name || '')}</div></td><td data-l="Último acceso">${fmtDate(u.last_login_at)}</td><td data-l="Sesiones">${u.sessions}</td>
+      <td>${u.sessions && !u.is_owner ? `<div class="acts"><form method="post" action="/admin/users/revoke">${csrfInput(ctx)}<input type="hidden" name="id" value="${u.id}"><button>Cerrar sesiones</button></form></div>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Nadie ha entrado todavía.</td></tr>'}</table></div>
+  ${o.connected ? connection : ''}
+  <details class="card" id="lista"><summary>Subir lista de miembros <small>${o.last_import_at ? `última: ${fmtDate(o.last_import_at)}${csv35 ? ', hace más de un mes' : ''}` : 'aún no has subido ninguna'}</small></summary>
+    <p class="mut">En YouTube Studio: <b>Ingresos → Miembros del canal → Ver los miembros de tu canal</b> y pulsa el icono de descarga (↓). Sube aquí ese archivo CSV. La lista sustituye a la anterior: quien ya no aparezca pierde el acceso. Hazlo cada semana o cada mes, o cuando haya altas.</p>
+    ${csv35 ? '<p class="bad">La última subida es de hace más de un mes: conviene subirla de nuevo.</p>' : ''}
+    <form class="form" method="post" action="/admin/members/import">${csrfInput(ctx)}
+      <label>Archivo CSV de Studio</label><input type="file" accept=".csv,text/csv,text/plain" data-csv-file>
+      <label>…o pega aquí su contenido</label><textarea name="csv" rows="3" required data-csv-text placeholder="Se rellena solo al elegir el archivo"></textarea>
+      <p style="margin-top:12px"><button>Subir lista</button></p></form></details>`;
   }
 
   async function pageTools(pool, ctx) {
@@ -84,27 +88,27 @@ export function makeAccessAdmin(h) {
     const open = tools.rows.filter(t => t.access === 'members');
     const on = new Set(lt.rows.map(r => `${r.level_id}|${r.tool_slug}`));
     const t = edit.rows[0] || { slug: '', name: '', description: '', path: '/', enabled: true, access: 'admin', sort_order: (tools.rows.length ? Math.max(...tools.rows.map(x => x.sort_order)) + 10 : 10) };
-    return `<h1>Herramientas</h1>${flashBox(ctx.query)}
-  <div class="card scroll"><h2>Qué herramienta incluye cada nivel</h2><p class="mut">Marca lo que puede usar cada nivel de membresía. «Cualquier miembro» se suma a lo del nivel. Los niveles aparecen al sincronizar con YouTube. Solo aparecen las herramientas puestas en modo «Miembros e invitados» (se elige en el registro de abajo).</p>${open.length ? '' : '<div class="flash err">Ninguna herramienta está en modo «Miembros e invitados». Cámbialo en el registro de abajo para poder asignarlas por nivel.</div>'}
-    <form method="post" action="/admin/tools/matrix">${csrfInput(ctx)}
-    <table><tr><th>Nivel</th>${open.map(x => `<th>${esc(x.name)}${x.enabled ? '' : '<div class="bad">desactivada</div>'}</th>`).join('')}</tr>
-    ${levels.rows.map(l => `<tr><td><b>${esc(l.name)}</b></td>${open.map(x => `<td><input type="checkbox" name="lt" value="${esc(l.level_id)}|${esc(x.slug)}" ${on.has(`${l.level_id}|${x.slug}`) ? 'checked' : ''} style="width:18px;height:18px"></td>`).join('')}</tr>`).join('')}</table>
-    <p style="margin-top:14px"><button>Guardar permisos</button></p></form></div>
-  <div class="card scroll"><h2>Registro de herramientas</h2><table><tr><th>Herramienta</th><th>Ruta</th><th>Estado</th><th></th></tr>
-    ${tools.rows.map(x => `<tr><td><b>${esc(x.name)}</b><div class="mut">${esc(x.slug)} · ${esc(x.description)}</div></td><td><code>${esc(x.path)}</code></td>
-      <td>${x.enabled ? '<span class="ok">activa</span>' : '<span class="bad">desactivada</span>'}
-        <form method="post" action="/admin/tools/mode" style="margin-top:6px">${csrfInput(ctx)}<input type="hidden" name="slug" value="${esc(x.slug)}"><select name="access" style="padding:6px 8px">${Object.entries(MODES).map(([k, l]) => `<option value="${k}"${x.access === k ? ' selected' : ''}>${l}</option>`).join('')}</select> <button class="sec" style="padding:6px 12px">Cambiar</button></form></td>
-      <td style="white-space:nowrap"><a style="color:var(--acc)" href="/admin/tools?edit=${esc(x.slug)}">Editar</a>
-        <form class="inline" method="post" action="/admin/tools/delete">${csrfInput(ctx)}<input type="hidden" name="slug" value="${esc(x.slug)}"><button class="danger">Quitar</button></form></td></tr>`).join('')}</table></div>
-  <div class="card"><h2>${edit.rows[0] ? 'Editar herramienta' : 'Añadir herramienta'}</h2>
-    <form method="post" action="/admin/tools/save">${csrfInput(ctx)}<input type="hidden" name="editing" value="${edit.rows[0] ? '1' : ''}">
+    const modes = (sel) => Object.entries(MODES).map(([k, l]) => `<option value="${k}"${sel === k ? ' selected' : ''}>${l}</option>`).join('');
+    return `${head('Herramientas', { sub: 'Quién puede usar cada herramienta de la web: solo tú, los miembros según su nivel o cualquiera.', actions: btn('Añadir herramienta', { open: 'nueva', ic: 'plus' }) })}${flashBox(ctx.query)}
+  <details class="card pop" id="nueva"${edit.rows[0] ? ' open' : ''}><summary>${edit.rows[0] ? `Editar «${esc(t.name)}»` : 'Añadir una herramienta'}</summary>
+    <form class="form" method="post" action="/admin/tools/save">${csrfInput(ctx)}<input type="hidden" name="editing" value="${edit.rows[0] ? '1' : ''}">
       <div class="row"><div><label>Identificador (a-z, 0-9, guiones)</label><input name="slug" required pattern="[a-z0-9\\-]{2,40}" value="${esc(t.slug)}" ${edit.rows[0] ? 'readonly' : ''}></div><div><label>Nombre</label><input name="name" required maxlength="80" value="${esc(t.name)}"></div>
       <div><label>Ruta en la web</label><input name="path" required maxlength="120" value="${esc(t.path)}"></div><div><label>Orden</label><input name="sort_order" type="number" value="${esc(t.sort_order)}"></div></div>
       <label>Descripción</label><input name="description" maxlength="200" value="${esc(t.description)}">
       <div class="chk"><input type="checkbox" name="enabled" id="te" ${t.enabled ? 'checked' : ''}><label for="te" style="margin:0;color:inherit">Activa</label></div>
-      <label>Quién puede usarla</label><select name="access">${Object.entries(MODES).map(([k, l]) => `<option value="${k}"${t.access === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
-      <p><button>Guardar</button> ${edit.rows[0] ? '<a href="/admin/tools" style="color:var(--mut)">cancelar</a>' : ''}</p></form>
-    <p class="mut">Para que una herramienta <b>nueva</b> quede protegida, su página debe envolverse con <code>ToolGate</code> con este mismo identificador (ver docs/acceso-miembros.md). Aquí solo se decide quién la puede usar.</p></div>`;
+      <label>Quién puede usarla</label><select name="access">${modes(t.access)}</select>
+      <p><button>Guardar</button> ${edit.rows[0] ? '<a href="/admin/tools" style="color:var(--mut);margin-left:10px">cancelar</a>' : ''}</p></form>
+    <p class="mut">Para que una herramienta <b>nueva</b> quede protegida, su página debe envolverse con <code>ToolGate</code> con este mismo identificador (ver docs/acceso-miembros.md). Aquí solo se decide quién la puede usar.</p></details>
+  <div class="card scroll"><h2>Quién puede usar cada una</h2><table class="rows"><tr><th>Herramienta</th><th>Ruta</th><th>Quién puede usarla</th><th></th></tr>
+    ${tools.rows.map(x => `<tr><td><b>${esc(x.name)}</b> ${x.enabled ? '' : '<span class="tag bad">Desactivada</span>'}<div class="mut">${esc(x.description)}</div></td><td data-l="Ruta"><code style="white-space:nowrap">${esc(x.path)}</code></td>
+      <td><form method="post" action="/admin/tools/mode" class="acts left" style="flex-wrap:nowrap">${csrfInput(ctx)}<input type="hidden" name="slug" value="${esc(x.slug)}"><select name="access" aria-label="Quién puede usar ${esc(x.name)}" style="height:34px;padding:0 8px;font-size:13px;min-width:150px">${modes(x.access)}</select><button>Cambiar</button></form></td>
+      <td><div class="acts"><a href="/admin/tools?edit=${esc(x.slug)}#nueva">Editar</a>
+        <form method="post" action="/admin/tools/delete">${csrfInput(ctx)}<input type="hidden" name="slug" value="${esc(x.slug)}"><button class="del">Quitar</button></form></div></td></tr>`).join('')}</table></div>
+  <div class="card scroll"><h2>Qué herramienta incluye cada nivel</h2><p class="mut">Marca lo que puede usar cada nivel de membresía. «Cualquier miembro» se suma a lo del nivel. Los niveles aparecen al sincronizar con YouTube. Solo aparecen las herramientas puestas en modo «Miembros e invitados» (se elige en la lista de arriba).</p>${open.length ? '' : '<p class="mut" style="margin-bottom:0"><b>Ninguna herramienta está en modo «Miembros e invitados».</b> Cámbialo en la lista de arriba para poder asignarlas por nivel.</p>'}
+    ${open.length ? `<form method="post" action="/admin/tools/matrix">${csrfInput(ctx)}
+    <table><tr><th>Nivel</th>${open.map(x => `<th>${esc(x.name)}${x.enabled ? '' : '<div class="bad">desactivada</div>'}</th>`).join('')}</tr>
+    ${levels.rows.map(l => `<tr><td><b>${esc(l.name)}</b></td>${open.map(x => `<td><input type="checkbox" name="lt" value="${esc(l.level_id)}|${esc(x.slug)}" ${on.has(`${l.level_id}|${x.slug}`) ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}</table>
+    <p style="margin-top:14px"><button>Guardar permisos</button></p></form>` : ''}</div>`;
   }
 
   const actions = {

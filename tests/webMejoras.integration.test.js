@@ -44,6 +44,10 @@ if (!URL_DB) { test('integración mejoras (omitida: falta TEST_DATABASE_URL)', {
     assert.ok(html.includes('1 vídeo sin categoría') && html.includes('1 vídeo retenido'));
     assert.ok(html.includes('<b>lego b</b> (2)'));
     assert.ok(!html.includes('dragon') && !html.includes('<b>soporte</b>'));
+    // Sin las tablas de otros apartados, Inicio sale igual y sin esas cifras; cuando existen, avisa en la lista y en el menú.
+    assert.ok(!html.includes('Reciben emails') && !html.includes('class="badge"'));
+    await pool.query(`CREATE TABLE collaborations (status text); INSERT INTO collaborations VALUES ('new'), ('read')`);
+    { const now = await home(); assert.ok(now.includes('1 mensaje nuevo')); assert.match(now, /Colaboraciones<\/span><b class="badge">1<\/b>/); }
 
     const enter = async (h) => (await call(authStats, { method: 'POST', body: { session: true }, headers: h })).body;
     assert.ok(verifyToken((await enter(headers)).token, 'prueba'));
