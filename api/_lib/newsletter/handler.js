@@ -7,7 +7,7 @@ import { GUIDE_FILE, guideKeyOk, guideLink, INTERESTS, MAIL_BASE, cleanEmail, co
 import { addCounts, placeOf } from './signupStats.js';
 import { wake } from './campaigns.js';
 import { enqueue } from './guide.js';
-import { confirmVisit, laterVisit, markVisit, visitId } from './guideVisits.js';
+import { confirmVisit, countryName, laterVisit, markVisit, placeOfVisit, visitId } from './guideVisits.js';
 import { confirmTrail, openTrail } from './webTrail.js';
 import { badEmail } from '../emailDomain.js';
 import { CAMPAIGN_SOURCE } from '../../../src/campaign/model.js';
@@ -57,10 +57,11 @@ async function subscribe(pool, req, res) {
   if (await badEmail(email)) return res.status(400).json({ ok: false, error: 'email' });
 
   const interests = INTERESTS.filter(i => Array.isArray(b.interests) && b.interests.includes(i));
+  const { country } = placeOfVisit(req.headers);
   const token = randomToken(32), campaign = b.source === CAMPAIGN_SOURCE ? campaignId(b.campaign?.id) : null;
   const { rows } = await pool.query(
-    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted, visit, campaign_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true, visitId(b.visit?.id), campaign]);
+    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted, visit, campaign_id, country) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true, visitId(b.visit?.id), campaign, country ? countryName(country) : null]);
   try {
     await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso'), guide: [GUIDE_SOURCE, GUIDE_LINK_SOURCE, CAMPAIGN_SOURCE].includes(b.source) }) });
   } catch (err) {
@@ -87,11 +88,11 @@ async function confirm(pool, req, res) {
   if (req.method !== 'POST') return html(res, 'Confirmando tu suscripción…', `<p>Vas a recibir las novedades de Capa Cero 3D en <b>${esc(r.email)}</b>.</p><p>Si esta página no cambia sola, pulsa el botón.</p>${tokenForm('confirmar', token, 'Confirmar')}`, 200, AUTO_SUBMIT);
   const { rows: [s] } = await pool.query(
     `WITH req AS (UPDATE newsletter_requests SET confirmed_at = now() WHERE id = $1 AND confirmed_at IS NULL RETURNING *)
-     INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, guide_at, tracking_ok, tracking_note, tracking_at, visit)
-     SELECT email, first_name, interests, source, 'active', true, $2, now(), now(), tracking, CASE WHEN tracking THEN $3 END, CASE WHEN tracking THEN now() END, visit FROM req
+     INSERT INTO subscribers (email, first_name, interests, source, status, consent_marketing, consent_note, consent_at, guide_at, tracking_ok, tracking_note, tracking_at, visit, country)
+     SELECT email, first_name, interests, source, 'active', true, $2, now(), now(), tracking, CASE WHEN tracking THEN $3 END, CASE WHEN tracking THEN now() END, visit, country FROM req
      ON CONFLICT (lower(email)) DO UPDATE SET status = 'active', receives = true, consent_marketing = true, consent_note = EXCLUDED.consent_note, consent_at = now(), unsubscribed_at = NULL, guide_at = coalesce(subscribers.guide_at, now()),
        tracking_ok = EXCLUDED.tracking_ok, tracking_note = EXCLUDED.tracking_note, tracking_at = EXCLUDED.tracking_at,
-       visit = coalesce(EXCLUDED.visit, subscribers.visit),
+       visit = coalesce(EXCLUDED.visit, subscribers.visit), country = coalesce(nullif(subscribers.country, ''), EXCLUDED.country),
        first_name = coalesce(subscribers.first_name, EXCLUDED.first_name),
        interests = ARRAY(SELECT DISTINCT unnest(subscribers.interests || EXCLUDED.interests))
      RETURNING id`,

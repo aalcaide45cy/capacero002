@@ -9,35 +9,39 @@ const OUT = { unsubscribed: 'Baja', bounced: 'No le llegan', invalid: 'Direcció
 const CAN_ENABLE = `s.status = 'active' AND (s.consent_marketing OR (s.source LIKE 'lista-espera-curso%' AND s.unsubscribed_at IS NULL AND NOT EXISTS (SELECT 1 FROM newsletter_bajas b WHERE b.subscriber_id = s.id)))`;
 
 // Por qué se puede ordenar la lista (?orden=clave, o -clave al revés). Sin elegir nada, primero quien se apuntó hace menos.
-const SORTS = { persona: 'lower(s.email)', origen: 'lower(s.source)', alta: 's.created_at', estado: `(CASE WHEN s.status <> 'active' THEN 2 WHEN ${CAN_RECEIVE} THEN 0 ELSE 1 END)` };
-const USUAL = '-alta', SORT_COLS = [['persona', 'Persona'], ['origen', 'Origen'], ['alta', 'Se apuntó'], ['estado', 'Estado']];
+const SORTS = { persona: 'lower(s.email)', pais: `nullif(lower(s.country), '')`, origen: 'lower(s.source)', alta: 's.created_at', estado: `(CASE WHEN s.status <> 'active' THEN 2 WHEN ${CAN_RECEIVE} THEN 0 ELSE 1 END)` };
+const NOWHERE = '-'; // en el filtro de país, quien no lo tiene
+const USUAL = '-alta', SORT_COLS = [['persona', 'Persona'], ['pais', 'País'], ['origen', 'Origen'], ['alta', 'Se apuntó'], ['estado', 'Estado']];
 
 export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   function readFilter(src = {}) {
     const sort = readSort(src.orden, Object.keys(SORTS), USUAL);
-    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', o: oneLine(src.o, 60), orden: sort.value, sort };
+    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', o: oneLine(src.o, 60), pais: oneLine(src.pais, 60), orden: sort.value, sort };
     const params = [], where = ['true'];
     if (f.q) { params.push(`%${f.q.replace(/[\\%_]/g, '\\$&')}%`); where.push(`(s.email ILIKE $1 OR concat_ws(' ', s.first_name, s.last_name) ILIKE $1)`); }
     if (f.o) { params.push(f.o); where.push(`s.source = $${params.length}`); }
+    if (f.pais === NOWHERE) where.push(`coalesce(s.country, '') = ''`);
+    else if (f.pais) { params.push(f.pais); where.push(`s.country = $${params.length}`); }
     if (f.st === 'si') where.push(CAN_RECEIVE);
     if (f.st === 'no') where.push(`s.status = 'active' AND NOT (${CAN_RECEIVE})`);
     if (f.st === 'baja') where.push(`s.status <> 'active'`);
     if (f.st === 'falla') where.push(`s.status = 'bounced'`);
     return { ...f, params, where: where.join(' AND ') };
   }
-  const listUrl = (f, pg, orden = f.orden) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, o: f.o, orden: orden === USUAL ? '' : orden, pg: pg > 1 ? pg : '' }).filter(([, v]) => v)); return `${URL_BASE}${u.size ? `?${u}` : ''}`; };
+  const listUrl = (f, pg, orden = f.orden) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, o: f.o, pais: f.pais, orden: orden === USUAL ? '' : orden, pg: pg > 1 ? pg : '' }).filter(([, v]) => v)); return `${URL_BASE}${u.size ? `?${u}` : ''}`; };
 
   async function page(pool, ctx) {
     const f = readFilter(ctx.query);
-    const [{ rows: [t] }, { rows: [{ n: found }] }, { rows: sources }] = await Promise.all([
+    const [{ rows: [t] }, { rows: [{ n: found }] }, { rows: sources }, { rows: countries }] = await Promise.all([
       pool.query(`SELECT count(*)::int total, count(*) FILTER (WHERE ${CAN_RECEIVE})::int yes, count(*) FILTER (WHERE s.status = 'active' AND NOT (${CAN_RECEIVE}))::int no, count(*) FILTER (WHERE s.status <> 'active')::int out, count(*) FILTER (WHERE s.status = 'bounced')::int dead FROM subscribers s`),
       pool.query(`SELECT count(*)::int n FROM subscribers s WHERE ${f.where}`, f.params),
-      pool.query('SELECT source, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC')
+      pool.query('SELECT source, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC'),
+      pool.query(`SELECT coalesce(country, '') country, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC, 1`)
     ]);
     const pages = Math.max(1, Math.ceil(found / PAGE)), pg = Math.min(pages, Math.max(1, parseInt(ctx.query.pg, 10) || 1));
-    const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can FROM subscribers s WHERE ${f.where} ORDER BY ${SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'}, s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
+    const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can FROM subscribers s WHERE ${f.where} ORDER BY ${SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'} NULLS LAST, s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
     const csrf = `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">`;
-    const keep = csrf + Object.entries({ q: f.q, st: f.st, o: f.o, orden: f.orden, pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
+    const keep = csrf + Object.entries({ q: f.q, st: f.st, o: f.o, pais: f.pais, orden: f.orden, pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
     const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
     const state = (r) => r.status !== 'active' ? `<span class="tag">${OUT[r.status] || esc(r.status)}</span>` : r.gets ? '<span class="tag ok">Recibe emails</span>' : `<span class="tag">No recibe</span>${r.can ? '' : '<div class="mut">sin permiso</div>'}`;
     const one = (r, act, label, cls = '') => `<form method="post" action="${URL_BASE}/receive">${keep}<input type="hidden" name="scope" value="sel"><input type="hidden" name="ids" value="${r.id}"><button name="act" value="${act}"${cls}>${label}</button></form>`;
@@ -52,15 +56,16 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <form method="get" action="${URL_BASE}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar por email o nombre" aria-label="Buscar">
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
     <select name="o" aria-label="Origen">${opt('', 'Todos los orígenes', !f.o)}${sources.map(s => opt(s.source, `${s.source} (${s.n})`, s.source === f.o)).join('')}</select>
-    ${sortPick(f.sort, SORT_COLS)}<button class="sec">Buscar</button>${f.q || f.st || f.o || f.orden ? `<a class="btn sec" href="${URL_BASE}">Quitar filtros</a>` : ''}</form>
+    <select name="pais" aria-label="País">${opt('', 'Todos los países', !f.pais)}${countries.map(c => opt(c.country || NOWHERE, `${c.country || 'Sin dato'} (${c.n})`, (c.country || NOWHERE) === f.pais)).join('')}</select>
+    ${sortPick(f.sort, SORT_COLS)}<button class="sec">Buscar</button>${f.q || f.st || f.o || f.pais || f.orden ? `<a class="btn sec" href="${URL_BASE}">Quitar filtros</a>` : ''}</form>
   <form method="post" action="${URL_BASE}/receive" id="bulk" class="acts bulk">${keep}<input type="hidden" name="expect" value="${found}">
     <select name="scope" aria-label="A cuáles"><option value="sel">Marcadas</option><option value="all">Las ${num(found)} de esta búsqueda</option></select>
     <button name="act" value="on" class="go">Activar</button><button name="act" value="off">Desactivar</button></form>
-  <div class="card scroll"><table class="rows" data-server><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th>${SORT_COLS.map(([key, label]) => sortHead(label, key, f.sort, (o) => listUrl(f, 1, o), { desc: key === 'alta', pick: { origen: 'o', estado: 'st' }[key] })).join('')}<th></th></tr>
+  <div class="card scroll"><table class="rows" data-server><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th>${SORT_COLS.map(([key, label]) => sortHead(label, key, f.sort, (o) => listUrl(f, 1, o), { desc: key === 'alta', pick: { pais: 'pais', origen: 'o', estado: 'st' }[key] })).join('')}<th></th></tr>
   ${rows.map(r => `<tr><td class="pick"><input type="checkbox" name="ids" value="${r.id}" form="bulk" aria-label="Marcar ${esc(r.email)}"></td>
-    <td><a href="/admin/emails/stats?persona=${r.id}">${esc(r.email)}</a><div class="mut">${esc([[r.first_name, r.last_name].filter(Boolean).join(' '), r.country].filter(Boolean).join(' · '))}</div></td>
-    <td class="mut" data-l="Origen">${esc(r.source)}</td><td class="mut" data-l="Se apuntó" style="white-space:nowrap">${fmtDate(r.created_at)}</td><td>${state(r)}</td>
-    <td><div class="acts"><a href="/admin/emails/stats?persona=${r.id}#editar">Editar</a>${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin resultados.</td></tr>'}
+    <td><a href="/admin/emails/stats?persona=${r.id}">${esc(r.email)}</a><div class="mut">${esc([r.first_name, r.last_name].filter(Boolean).join(' '))}</div></td>
+    <td class="mut" data-l="País">${esc(r.country || '—')}</td><td class="mut" data-l="Origen">${esc(r.source)}</td><td class="mut" data-l="Se apuntó" style="white-space:nowrap">${fmtDate(r.created_at)}</td><td>${state(r)}</td>
+    <td><div class="acts"><a href="/admin/emails/stats?persona=${r.id}#editar">Editar</a>${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="7" class="mut">Sin resultados.</td></tr>'}
   </table>${pages > 1 ? `<div class="acts pager">${pg > 1 ? `<a href="${esc(listUrl(f, pg - 1))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(listUrl(f, pg + 1))}">Siguiente</a>` : ''}</div>` : ''}</div>
   <p class="mut">«Descargar CSV» incluye solo a quienes reciben emails.</p>`;
   }
@@ -84,7 +89,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
             interests = CASE WHEN ${course} AND NOT 'curso' = ANY(s.interests) THEN s.interests || '{curso}'::text[] ELSE s.interests END
             WHERE ${scope} AND ${CAN_ENABLE}`, params)
         : await pool.query(`UPDATE subscribers s SET receives = false WHERE ${scope} AND s.status = 'active'`, params);
-      await audit(pool, ctx.session, on ? 'subscribers_on' : 'subscribers_off', { n: rowCount, ...(all ? { q: f.q, st: f.st, o: f.o } : { ids: ids.slice(0, 100) }) }, ctx.ip);
+      await audit(pool, ctx.session, on ? 'subscribers_on' : 'subscribers_off', { n: rowCount, ...(all ? { q: f.q, st: f.st, o: f.o, pais: f.pais } : { ids: ids.slice(0, 100) }) }, ctx.ip);
       const skipped = n - rowCount, s = rowCount === 1 ? '' : 's';
       return [to, 'm', `${rowCount} persona${s} ${on ? 'activada' : 'desactivada'}${s}.${skipped ? ` ${skipped} sin cambiar: ${on ? 'se dieron de baja, su dirección falla o no han dado permiso' : 'ya estaban de baja o su dirección falla'}.` : ''}`];
     },
