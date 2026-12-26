@@ -78,3 +78,31 @@ test('ilustración arriba y recuadro de miembros solo cuando el email no trata y
   assert.doesNotMatch(own.html, />Hazte miembro</); assert.doesNotMatch(own.html, /\/email\//);
   assert.doesNotMatch(campaignEmail(c, null, 'https://x.es/baja').html, />Hazte miembro</);
 });
+
+test('bloques del editor: imagen, línea y recuadro de miembros donde se ponga', async () => {
+  const { MAIL_BASE } = await import('../api/_lib/newsletter/core.js');
+  const html = bodyToHtml('Uno\n\n![Una "foto"](/email/x.jpg)\n\n---\n\n![fuera](https://a.es/f.png)\n\n![mal](javascript:alert(1))\n\n{miembros}');
+  assert.match(html, new RegExp(`<img src="${MAIL_BASE}/email/x\\.jpg" width="548" alt="Una &quot;foto&quot;"`));
+  assert.match(html, /<hr style=/); assert.match(html, /src="https:\/\/a\.es\/f\.png"/);
+  assert.doesNotMatch(html, /javascript:[^<]*"/, 'una dirección que no es https se queda en texto');
+  assert.doesNotMatch(html, /\{miembros\}/, 'sin recuadro que poner, la marca no deja nada');
+  assert.equal(bodyToText('Uno\n\n![foto](/email/x.jpg)\n\n---\n\nDos'), 'Uno\n\nDos');
+
+  const c = { subject: 'S', preheader: '', body: 'Antes\n\n{miembros}\n\nDespués' };
+  const m = campaignEmail(c, null, 'https://x.es/baja');
+  assert.equal(m.html.match(/>Hazte miembro</g).length, 1, 'el recuadro sale aunque el email sea manual');
+  assert.ok(m.html.indexOf('Antes') < m.html.indexOf('>Hazte miembro<') && m.html.indexOf('>Hazte miembro<') < m.html.indexOf('Después'), 'y va donde está la marca');
+  assert.match(m.text, /Antes\n\n.+\n.+\nHazte miembro: https:.+\n\nDespués/);
+  assert.equal(campaignEmail(c, null, 'https://x.es/baja', { members: true }).html.match(/>Hazte miembro</g).length, 1, 'no se repite al final');
+  assert.doesNotMatch(campaignEmail({ ...c, body: 'Solo texto' }, null, 'https://x.es/baja').html, />Hazte miembro</);
+});
+
+test('editor: el guion es válido y solo acepta imágenes propias o https', async () => {
+  const { EDITOR_JS, EDITOR_CSS, cleanImage, cleanVideo } = await import('../api/_lib/newsletter/editorUi.js');
+  new Function(EDITOR_JS); // lanza si el texto del guion no es JavaScript válido
+  assert.doesNotMatch(EDITOR_JS + EDITOR_CSS, /<\/script|<\/style/i);
+  assert.equal(cleanImage('/email/capas-que-faltan.jpg'), '/email/capas-que-faltan.jpg');
+  assert.equal(cleanImage('https://a.es/f.png'), 'https://a.es/f.png');
+  for (const bad of ['', null, '/email/../admin.jpg', '/otra/x.jpg', 'http://a.es/f.png', 'javascript:alert(1)', 'https://a.es/"><script>']) assert.equal(cleanImage(bad), null, String(bad));
+  assert.equal(cleanVideo('abcdefghijk'), 'abcdefghijk'); assert.equal(cleanVideo('abc'), null);
+});

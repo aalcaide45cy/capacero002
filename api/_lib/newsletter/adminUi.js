@@ -13,6 +13,7 @@ import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
 import { PACE, campaignVideo, dispatch, startCampaign, startSelected } from './campaigns.js';
 import { btn, head, readSort, sortHead, sortPick } from '../panel/layout.js';
+import { EDITOR, cleanImage, cleanVideo, makeEditorAdmin } from './editorUi.js';
 
 const BACK = '/admin/emails', TPL = '/admin/emails/templates', CAL = '/admin/emails/calendar', PAGE = 25;
 const AUDIENCES = { all: 'Todos los suscriptores', curso: 'Solo la lista de espera del curso' };
@@ -124,37 +125,25 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
 
   async function pageEmails(pool, ctx) {
     if (ctx.query.parte === 'envio') return sendingCard(pool, ctx);
-    const [aud, list, videos, edit] = await Promise.all([
+    const [aud, list] = await Promise.all([
       pool.query(`SELECT count(*)::int "all", count(*) FILTER (WHERE 'curso' = ANY(interests))::int curso FROM subscribers s WHERE ${CAN_RECEIVE}`),
       pool.query(`SELECT c.*, count(d.id)::int total, count(d.id) FILTER (WHERE d.status = 'sent')::int sent, count(d.id) FILTER (WHERE d.status = 'failed')::int failed, count(d.id) FILTER (WHERE d.status IN ('pending','sending'))::int left_n
                   FROM email_campaigns c LEFT JOIN email_deliveries d ON d.campaign_id = c.id GROUP BY c.id ORDER BY c.id DESC LIMIT 500`),
-      pool.query(`SELECT youtube_id, title FROM videos WHERE NOT hidden AND yt_public AND NOT is_scheduled AND NOT is_short ORDER BY published_at DESC LIMIT 60`),
-      ctx.query.edit ? getCampaign(pool, ctx.query.edit) : null
     ]);
     const n = aud.rows[0], ready = mailConfigured();
-    const c = edit?.status === 'draft' ? edit : { subject: '', preheader: '', body: '', youtube_id: '', audience: 'all' };
     const [auto, sending] = await Promise.all([autoCard(pool, ctx, ready), sendingCard(pool, ctx)]);
-    return `${top(BACK, 'Lo que está saliendo, lo ya enviado y tus borradores.', btn('Escribir un email', { open: 'escribir', ic: 'plus' }))}${flashBox(ctx.query)}
+    return `${top(BACK, 'Lo que está saliendo, lo ya enviado y tus borradores.', btn('Escribir un email', { href: EDITOR, ic: 'plus' }))}${flashBox(ctx.query)}
   ${ready ? '' : '<div class="flash err">Falta conectar el buzón: añade <code>SMTP_USER</code> y <code>SMTP_PASS</code> en Cloudflare, como secretos del Worker. Mientras tanto puedes preparar borradores.</div>'}
   ${sending}
   <div class="grid"><a class="card" href="/admin/subscribers"><div class="mut">Pueden recibir emails</div><div class="big">${num(n.all)}</div></a><div class="card"><div class="mut">Esperan el curso</div><div class="big">${num(n.curso)}</div></div>
     <div class="card"><div class="mut">Remitente</div><div style="margin-top:8px;word-break:break-all">${ready ? esc(mailFrom().address) : '—'}</div></div></div>
   ${auto}
-  <details class="card pop" id="escribir"${c.id ? ' open' : ''}><summary>${c.id ? 'Editar borrador' : 'Escribir un email'}</summary>
-  <form method="post" action="/admin/emails/save">${field(ctx, c.id)}
-    <label for="es">Asunto</label><input id="es" name="subject" required maxlength="150" value="${esc(c.subject)}">
-    <label for="ep">Texto de vista previa (opcional, sale junto al asunto)</label><input id="ep" name="preheader" maxlength="150" value="${esc(c.preheader)}">
-    <label for="eb">Mensaje</label><textarea id="eb" name="body" rows="10" required maxlength="20000">${esc(c.body)}</textarea>
-    <p class="mut">Deja una línea en blanco entre párrafos. <code>**negrita**</code> · <code>## Título</code> · <code>- lista</code> · <code>[texto](https://enlace)</code>. <code>{nombre}</code> pone el nombre de cada persona. El enlace de baja se añade solo.</p>
-    <div class="row"><div><label for="ev">Vídeo destacado (opcional)</label><select id="ev" name="youtube_id"><option value="">Ninguno</option>${videos.rows.map(v => `<option value="${esc(v.youtube_id)}"${v.youtube_id === c.youtube_id ? ' selected' : ''}>${esc(v.title)}</option>`).join('')}</select></div>
-    <div><label for="ea">Para quién</label><select id="ea" name="audience">${Object.entries(AUDIENCES).map(([k, l]) => `<option value="${k}"${k === c.audience ? ' selected' : ''}>${l} (${num(n[k])})</option>`).join('')}</select></div></div>
-    <p><button>Guardar borrador</button> ${c.id ? `<a href="${BACK}" style="color:var(--mut);margin-left:10px">cancelar</a>` : ''}</p></form></details>
   <div class="card scroll" id="enviados"><h2>Enviados y borradores</h2>${listBar('mails', 'Buscar por asunto', [['Estado', 'Todos los estados', { draft: 'Borradores', sending: 'Enviando', paused: 'Parados', sent: 'Enviados' }], ['Tipo', 'Todos los tipos', { manual: 'Escritos por mí', sel: 'A personas elegidas', cola: 'Automáticos', video: 'Vídeo nuevo' }]],
       `<form method="post" action="/admin/emails/delete" id="drafts">${field(ctx)}<button type="button" class="sec" data-mark="all">Marcar borradores</button> <button type="button" class="sec" data-mark="none">Quitar marcas</button> <button class="danger" data-ask="1" data-zero="Borrar borradores" data-one="Borrar 1 borrador" data-many="Borrar {n} borradores">Borrar borradores</button></form>`)}
   <table class="rows" id="mails"><tr><th class="pick"></th><th>Email</th><th>Estado</th><th></th></tr>
   ${list.rows.map(r => `<tr${row(r.status, r.audience === 'sel' ? 'sel' : r.kind, r.kind.startsWith('video') && 'video')}><td class="pick">${r.status === 'draft' ? `<input type="checkbox" name="ids" value="${r.id}" form="drafts" aria-label="Marcar ${esc(r.subject)}">` : ''}</td><td><b>${esc(r.subject)}</b><div class="mut">${ORIGIN[r.kind] ? `${ORIGIN[r.kind]} · ` : ''}${audienceName(r.audience)} · ${fmtDate(r.finished_at || r.started_at || r.updated_at)}</div></td>
     <td>${STATUS[r.status]}${r.status === 'draft' ? '' : `<div class="mut">${num(r.sent)} de ${num(r.total)} enviados${r.failed ? `, ${num(r.failed)} fallidos` : ''}</div>`}${r.last_error ? `<div class="bad">${esc(r.last_error)}</div>` : ''}</td>
-    <td><div class="acts"><a href="/admin/emails/preview?id=${r.id}" target="_blank" rel="noopener">Ver</a>${r.status === 'draft' ? `<a href="${BACK}?edit=${r.id}">Editar</a>
+    <td><div class="acts"><a href="/admin/emails/preview?id=${r.id}" target="_blank" rel="noopener">Ver</a>${r.status === 'draft' ? `<a href="${EDITOR}?id=${r.id}">Editar</a>
       <form method="post" action="/admin/emails/test">${field(ctx, r.id)}<button>Enviarme una prueba</button></form>
       <form method="post" action="/admin/emails/delete">${field(ctx, r.id)}<button class="del">Borrar</button></form>` : `<a href="/admin/emails/stats?id=${r.id}">Estadísticas</a>`}</div>
     ${r.status === 'draft' ? `<details style="margin-top:10px;text-align:right"><summary class="mut" style="cursor:pointer">Enviar a ${num(n[r.audience])} persona${n[r.audience] === 1 ? '' : 's'}…</summary><p class="mut">Salen de uno en uno, en ${eta(n[r.audience])}. Puedes pararlo.</p><form method="post" action="/admin/emails/send">${field(ctx, r.id)}<button>Enviar ahora</button></form></details>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Todavía no hay emails.</td></tr>'}
@@ -217,7 +206,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <div class="card scroll"><table class="rows" data-server><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th>${TPL_COLS.map(([key, label]) => sortHead(label, key, f.sort, (o) => tplUrl({ ...f, orden: o }), { pick: key === 'estado' ? 'st' : '' })).join('')}<th></th></tr>
   ${rows.map(t => `<tr><td class="pick"><input type="checkbox" name="ids" value="${t.id}" form="bulk" aria-label="Marcar ${esc(t.subject)}"></td><td><b>${esc(t.subject)}</b><div class="mut">${t.yearly ? `Felicitación: sale sola cada ${t.yearly.split('-').reverse().join('/')}` : t.kind === 'cola' ? `n.º ${t.position}${t.topic ? ` · ${esc(t.topic)}` : ''}` : KINDS[t.kind]}${t.audience === 'curso' ? ' · solo lista del curso' : t.audience === 'sin_guia' ? ' · solo quien no la ha pedido en la web' : ''}</div></td>
     <td>${t.discarded ? '<span class="tag">Descartada</span>' : t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}${t.kind === 'cola' && !t.spent && !t.yearly ? ', otra vez en la cola' : ''}</div>` : ''}</td>
-    <td><div class="acts wrap"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${esc(tplUrl(f, { pg, edit: t.id }))}">Editar</a>
+    <td><div class="acts wrap"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${esc(tplUrl(f, { pg, edit: t.id }))}">Editar</a><a href="${EDITOR}?t=${t.id}" title="Abre el editor con este email ya escrito, como borrador nuevo. La plantilla no cambia.">Usar en un email</a>
       <form method="post" action="/admin/emails/template-test">${field(ctx, t.id)}${filterFields(f, pg)}<button>Enviarme una prueba</button></form>
       <a href="${TPL}?enviar=${t.id}">Enviar a quien elija</a>
       ${t.spent && !t.discarded && !t.yearly ? `<form method="post" action="/admin/emails/template-requeue">${field(ctx, t.id)}${filterFields(f, pg)}<button>Volver a la cola</button></form>` : ''}
@@ -486,14 +475,16 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       const b = ctx.body, id = parseInt(b.id, 10) || 0;
       const subject = oneLine(b.subject, 150), body = String(b.body || '').trim().slice(0, 20000);
       if (!subject || !body) return [BACK, 'e', 'Falta el asunto o el mensaje.'];
-      const youtubeId = /^[\w-]{11}$/.test(String(b.youtube_id)) ? b.youtube_id : null;
-      const vals = [subject, oneLine(b.preheader, 150), body, youtubeId, b.audience in AUDIENCES ? b.audience : 'all'];
-      const { rowCount } = id
-        ? await pool.query(`UPDATE email_campaigns SET subject=$1, preheader=$2, body=$3, youtube_id=$4, audience=$5, updated_at=now() WHERE id=$6 AND status='draft'`, [...vals, id])
-        : await pool.query(`INSERT INTO email_campaigns (subject, preheader, body, youtube_id, audience) VALUES ($1,$2,$3,$4,$5)`, vals);
-      if (!rowCount) return [BACK, 'e', 'Ese email ya se envió y no se puede cambiar.'];
-      await audit(pool, ctx.session, 'email_saved', { id, subject }, ctx.ip);
-      return [BACK, 'm', 'Borrador guardado.'];
+      const vals = [subject, oneLine(b.preheader, 150), body, cleanVideo(b.youtube_id), b.audience in AUDIENCES ? b.audience : 'all', cleanImage(b.image)];
+      const { rows: [saved] } = id
+        ? await pool.query(`UPDATE email_campaigns SET subject=$1, preheader=$2, body=$3, youtube_id=$4, audience=$5, image=$6, updated_at=now() WHERE id=$7 AND status='draft' RETURNING id`, [...vals, id])
+        : await pool.query(`INSERT INTO email_campaigns (subject, preheader, body, youtube_id, audience, image) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, vals);
+      if (!saved) return [BACK, 'e', 'Ese email ya se envió y no se puede cambiar.'];
+      await audit(pool, ctx.session, 'email_saved', { id: saved.id, subject }, ctx.ip);
+      const here = `${EDITOR}?id=${saved.id}`;
+      if (b.then !== 'test') return [here, 'm', 'Borrador guardado. Para enviarlo, vuelve a Envíos.'];
+      const [, kind, msg] = await actions['emails/test'](pool, { ...ctx, body: { id: saved.id } });
+      return [here, kind, kind === 'm' ? `Borrador guardado. ${msg}` : `Borrador guardado, pero ${msg.charAt(0).toLowerCase()}${msg.slice(1)}`];
     },
     async 'emails/delete'(pool, ctx) {
       const ids = [].concat(ctx.body.id || ctx.body.ids || []).map(v => parseInt(v, 10)).filter(v => v > 0);
@@ -565,5 +556,6 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   }
 
   const calendar = makeCalendarAdmin({ esc, num, flashBox, audit, top, field });
-  return { views: { emails: pageEmails, 'emails/templates': pageTemplates, 'emails/stats': pageStats, 'emails/guide': makeGuideVisitsView({ esc, num, rate, top, listBar, row }), 'emails/web': makeWebTrailView({ esc, num, top, sheet, listBar, row }), ...calendar.views }, actions: { ...actions, ...calendar.actions }, preview, exportStats, exportGuide };
+  const editor = makeEditorAdmin({ esc, num, flashBox, field, getCampaign, getTemplate, fillTemplate, framed, AUDIENCES, CAN_RECEIVE });
+  return { render: editor.render, views: { emails: pageEmails, 'emails/editor': editor.view, 'emails/templates': pageTemplates, 'emails/stats': pageStats, 'emails/guide': makeGuideVisitsView({ esc, num, rate, top, listBar, row }), 'emails/web': makeWebTrailView({ esc, num, top, sheet, listBar, row }), ...calendar.views }, actions: { ...actions, ...calendar.actions }, preview, exportStats, exportGuide };
 }

@@ -102,6 +102,17 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     const list = await call('GET', 'emails', { cookie });
     assert.equal(list.status, 200); assert.match(list.body, /Enviar a 4 personas/);
     assert.match((await call('GET', 'emails/preview', { cookie, query: { id } })).body, /<strong>vídeo/);
+    // Editor: la pantalla trae el borrador, la vista previa monta lo escrito sin guardarlo y guardar deja en el editor, con su imagen.
+    { const ed = (await call('GET', 'emails/editor', { cookie, query: { id } })).body; assert.match(ed, /id="ed-form"/); assert.match(ed, /Nuevo \*\*vídeo\*\*/);
+      assert.equal((await call('POST', 'emails/render', { cookie, body: { subject: 'x', body: 'y' } })).status, 403, 'sin token no se monta nada');
+      const pv = await call('POST', 'emails/render', { cookie, body: { csrf: csrfFor(token), id, subject: 'Prueba', body: 'Hola, {nombre}:\n\n![foto](/email/x.jpg)\n\n{miembros}', image: '/email/y.jpg' } });
+      assert.match(pv.body, /Hola, Alfonso:/); assert.match(pv.body, /\/email\/x\.jpg/); assert.match(pv.body, /\/email\/y\.jpg/); assert.match(pv.body, />Hazte miembro</); assert.match(pv.headers['content-security-policy'], /frame-ancestors 'self'/);
+      assert.match((await pool.query('SELECT body FROM email_campaigns WHERE id = $1', [id])).rows[0].body, /^Nuevo/, 'la vista previa no guarda');
+      const to = await post('emails/save', { id, subject: 'Hola', body: 'Nuevo **vídeo** [aquí](https://www.youtube.com/@CapaCero0)', audience: 'all', image: '/email/y.jpg' });
+      assert.match(to, new RegExp(`^/admin/emails/editor\\?id=${id}&m=Borrador guardado`));
+      assert.equal((await pool.query('SELECT image FROM email_campaigns WHERE id = $1', [id])).rows[0].image, '/email/y.jpg');
+      await post('emails/save', { id, subject: 'Hola', body: 'Nuevo **vídeo** [aquí](https://www.youtube.com/@CapaCero0)', audience: 'all', image: 'javascript:x' });
+      assert.equal((await pool.query('SELECT image FROM email_campaigns WHERE id = $1', [id])).rows[0].image, null); }
     outbox = [];
     assert.match(await post('emails/test', { id }), /admin@x\.es/);
     assert.equal(outbox[0].to, 'admin@x.es');

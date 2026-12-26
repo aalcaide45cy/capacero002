@@ -436,7 +436,7 @@ export const kpis = (list) => `<div class="grid">${list.filter(Boolean).map(([la
   return href ? `<a class="card" href="${esc(href)}">${inner}</a>` : `<div class="card">${inner}</div>`;
 }).join('')}</div>`;
 
-export function page(res, title, body, { nonce, session, status = 200, nav = true, script = '', route = '', badges = {}, pins = null } = {}) {
+export function page(res, title, body, { nonce, session, status = 200, nav = true, script = '', css = '', route = '', badges = {}, pins = null } = {}) {
   const shell = nav && session;
   const link = ([p, l]) => `<a href="/admin${p ? '/' + p : ''}"${isHere(p, route) ? ' class="on" aria-current="page"' : ''}>${icon(p)}<span>${l}</span>${badges[p] ? `<b class="badge">${Number(badges[p]) > 99 ? '99+' : Number(badges[p])}</b>` : ''}</a>`;
   const menu = NAV.map(g => `${g.label ? `<div class="sect">${g.label}</div>` : ''}${g.items.map(link).join('')}`).join('');
@@ -452,6 +452,6 @@ export function page(res, title, body, { nonce, session, status = 200, nav = tru
   const js = [shell ? SHELL_JS : EYE_JS, shell && TABLE_JS, shell && VIEW_JS, THEME_JS].concat(script).filter(Boolean).map(code => `<script nonce="${nonce}">${code}</script>`).join('');
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon-48x48.png"><title>${esc(title)} · Panel Capa Cero 3D</title>
-<script nonce="${nonce}">${THEME_HEAD}</script><style nonce="${nonce}">${ADMIN_CSS}</style></head><body>${layout}${js}</body></html>`;
+<script nonce="${nonce}">${THEME_HEAD}</script><style nonce="${nonce}">${ADMIN_CSS}${css}</style></head><body>${layout}${js}</body></html>`;
   res.status(status).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
 }
