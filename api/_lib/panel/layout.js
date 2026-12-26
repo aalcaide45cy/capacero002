@@ -24,6 +24,7 @@ const ICONS = {
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   pin: '<path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'
@@ -169,6 +170,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .ev{display:block;margin-top:6px;padding:6px 8px;border-radius:7px;font-size:12.5px;line-height:1.3;color:var(--text);text-decoration:none;background:color-mix(in srgb,var(--acc) 16%,transparent);border-left:3px solid var(--acc);cursor:grab}.ev.pin{border-left-color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent)}.ev.no{border-left-color:var(--mut);background:var(--sec);color:var(--mut)}.ev.done{border-left-color:var(--mut);background:var(--sec);cursor:pointer}
 .read{width:min(720px,100vw);height:min(900px,94vh);max-width:none;max-height:none;padding:0;border:0;border-radius:16px;background:var(--card);color:var(--text);overflow:hidden}.read[open]{display:flex;flex-direction:column}.read::backdrop{background:rgba(5,7,14,.65)}
 .read header,.read footer{display:flex;align-items:center;gap:12px;padding:12px 16px}.read header b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.read footer{justify-content:space-between}.read footer label{display:flex;align-items:center;margin:0;color:inherit}.read footer label[hidden]{display:none}.read button:disabled{opacity:.4}
+.read.wide{width:min(1240px,96vw);height:94vh}.read.wide .mail{background:var(--bg)}.read.dark .mail{background:#000}
 .read .hint{margin:0;padding:0 16px 12px;color:var(--mut);font-size:13px;line-height:1.45}.read .mail{flex:1;min-height:0;background:#fff}.read iframe{display:block;width:100%;height:100%;border:0}
 progress{height:8px;border:0;border-radius:99px;overflow:hidden;background:var(--sec2);accent-color:var(--acc)}progress::-webkit-progress-bar{background:var(--sec2)}progress::-webkit-progress-value{background:var(--acc)}progress::-moz-progress-bar{background:var(--acc)}
 
@@ -200,7 +202,7 @@ progress{height:8px;border:0;border-radius:99px;overflow:hidden;background:var(-
  .ph .do{width:100%}.ph .do>*{flex:1 1 auto}
 }
 @media(max-width:700px){
- .read{width:100vw;height:100dvh;border-radius:0}
+ .read,.read.wide{width:100vw;height:100dvh;border-radius:0}
  .tabs{display:flex;overflow-x:auto;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}.tabs a{flex:none;padding:8px 12px;text-align:center;font-size:13.5px}
  .wd,.day.empty:not(.today){display:none}.days7{grid-template-columns:1fr}.day{min-height:0}.day .n span{display:inline}.day.out{display:none}
  .rows tr{display:block;padding:14px 0;border-bottom:1px solid var(--line)}.rows tr:first-child{display:none}.rows tr:last-child{border-bottom:0}.rows td{display:block;border:0;padding:4px 0;width:auto}
@@ -397,6 +399,23 @@ export function readSort(value, allowed, usual = '') {
 export const sortPick = (sort, cols) => `<select name="orden" class="only-m" aria-label="Ordenar por"><option value="">Ordenar por…</option>${cols.flatMap(([key, label]) => [[key, '↑'], [`-${key}`, '↓']].map(([v, arrow]) =>
   `<option value="${v}"${sort.key === key && (sort.dir < 0) === v.startsWith('-') ? ' selected' : ''}>${label} ${arrow}</option>`)).join('')}</select>`;
 
+/**
+ * Visor: lo que antes se abría en otra pestaña (la web, la página de un vídeo, el panel de estadísticas) se ve en una ventana dentro del panel.
+ * Vale para cualquier enlace con data-view; si data-view trae una dirección, se muestra esa (el reproductor de YouTube) en vez de la del enlace.
+ * No usa el historial, como sí hace el lector de emails: dentro del visor se navega, y «atrás» se movería por esas páginas en vez de cerrarlo.
+ * El enlace conserva target="_blank": si el guion no llegara a cargar, se abre aparte, que es como estaba.
+ */
+const VIEW_JS = `(function(){var d,box,title;
+function shut(){if(d.open)d.close();box.replaceChildren()}
+function build(){d=document.createElement('dialog');d.className='read wide';d.innerHTML='<header><b></b><button type="button" class="sec" data-x>Cerrar</button></header><div class="mail"></div>';document.body.appendChild(d);
+box=d.querySelector('.mail');title=d.querySelector('b');
+d.addEventListener('click',function(e){if(e.target===d||e.target.closest('[data-x]'))shut()});d.addEventListener('close',shut)}
+document.addEventListener('click',function(e){var a=e.target.closest('a[data-view]');if(!a||e.ctrlKey||e.metaKey||e.shiftKey||e.button)return;e.preventDefault();if(!d)build();
+delete document.documentElement.dataset.nav;
+var f=document.createElement('iframe'),out=a.dataset.view;f.title=a.dataset.title||a.textContent.trim();
+if(out){f.referrerPolicy='strict-origin-when-cross-origin';f.allow='autoplay; encrypted-media; picture-in-picture; fullscreen'}
+f.allowFullscreen=true;f.src=out||a.getAttribute('href');box.replaceChildren(f);title.textContent=f.title;d.classList.toggle('dark',Boolean(out));d.showModal()})})();`;
+
 const themeBtn = (label) => `<button type="button" class="theme" data-theme-toggle aria-label="Cambiar entre tema claro y oscuro"><span class="moon">${icon('moon')}</span><span class="sun">${icon('sun')}</span>${label ? `<span>${label}</span>` : ''}</button>`;
 
 /**
@@ -406,9 +425,11 @@ const themeBtn = (label) => `<button type="button" class="theme" data-theme-togg
 export function head(title, { sub = '', actions = '', back = null } = {}) {
   return `<div class="ph"><div>${back ? `<a class="back" href="${esc(back[0])}">${icon('back')}${esc(back[1])}</a>` : ''}<h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${actions ? `<div class="do">${actions}</div>` : ''}</div>`;
 }
-/** Botón de cabecera. open: id del bloque plegado que abre. */
-export const btn = (label, { href = '#', open = '', ic = '', sec = false, blank = false } = {}) =>
-  `<a class="btn${sec ? ' sec' : ''}" href="${esc(open ? `#${open}` : href)}"${open ? ` data-open="${esc(open)}"` : ''}${blank ? ' target="_blank" rel="noopener"' : ''}>${ic ? icon(ic) : ''}${label}</a>`;
+/** Atributos de un enlace que se abre en el visor, dentro del panel. Si el guion faltara, se abre en otra pestaña. */
+export const VIEW = 'data-view target="_blank" rel="noopener"';
+/** Botón de cabecera. open: id del bloque plegado que abre · view: se abre en el visor (true, o el título que mostrará). */
+export const btn = (label, { href = '#', open = '', ic = '', sec = false, blank = false, view = false } = {}) =>
+  `<a class="btn${sec ? ' sec' : ''}" href="${esc(open ? `#${open}` : href)}"${open ? ` data-open="${esc(open)}"` : ''}${view ? ` ${VIEW}${view === true ? '' : ` data-title="${esc(view)}"`}` : blank ? ' target="_blank" rel="noopener"' : ''}>${ic ? icon(ic) : ''}${label}</a>`;
 /** Fila de cifras. Cada una: [etiqueta, valor, nota opcional, enlace opcional]. */
 export const kpis = (list) => `<div class="grid">${list.filter(Boolean).map(([label, value, note, href]) => {
   const inner = `<div class="mut">${label}</div><div class="big">${value}</div>${note ? `<div class="mut">${note}</div>` : ''}`;
@@ -423,12 +444,12 @@ export function page(res, title, body, { nonce, session, status = 200, nav = tru
     ? `<div class="shell"><div class="top"><button type="button" data-nav-open aria-controls="menu" aria-expanded="false">${icon('menu')}<span>${esc(sectionOf(route) || 'Menú')}</span></button><a href="/admin" aria-label="Inicio"><img src="/logo-emblem.png" alt=""></a></div>
 <aside id="menu"><a class="brand" href="/admin"><img src="/logo-emblem.png" alt=""><div>Capa Cero 3D<small>Panel de control</small></div></a>
 <nav class="menu" aria-label="Apartados del panel">${menu}</nav>
-<div class="foot"><a href="/" target="_blank" rel="noopener">${icon('out')}<span>Ver la web</span></a>${themeBtn('Tema claro u oscuro')}<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button>${icon('logout')}<span>Salir</span></button></form></div></aside>
+<div class="foot"><a href="/" ${VIEW} data-title="capacero3d.com">${icon('eye')}<span>Ver la web</span></a>${themeBtn('Tema claro u oscuro')}<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button>${icon('logout')}<span>Salir</span></button></form></div></aside>
 <div class="scrim" data-nav-close></div>
 <div class="content"><main${pins ? ` data-pins="${esc(JSON.stringify(pins.map((x) => x.href)))}"` : ''}>${body}</main></div></div>`
     : `<div class="auth">${themeBtn('')}<div class="brand"><img src="/logo-emblem.png" alt=""><div>Capa Cero 3D</div></div>${body}</div>`;
   // Cada guion en su etiqueta: si uno falla, los demás siguen funcionando.
-  const js = [shell ? SHELL_JS : EYE_JS, shell && TABLE_JS, THEME_JS].concat(script).filter(Boolean).map(code => `<script nonce="${nonce}">${code}</script>`).join('');
+  const js = [shell ? SHELL_JS : EYE_JS, shell && TABLE_JS, shell && VIEW_JS, THEME_JS].concat(script).filter(Boolean).map(code => `<script nonce="${nonce}">${code}</script>`).join('');
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon-48x48.png"><title>${esc(title)} · Panel Capa Cero 3D</title>
 <script nonce="${nonce}">${THEME_HEAD}</script><style nonce="${nonce}">${ADMIN_CSS}</style></head><body>${layout}${js}</body></html>`;

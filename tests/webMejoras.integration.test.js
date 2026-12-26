@@ -42,6 +42,9 @@ if (!URL_DB) { test('integración mejoras (omitida: falta TEST_DATABASE_URL)', {
     await pool.query(`INSERT INTO analytics_sessions (session_id, ts, searches) VALUES ('ses_aaaaaa1', now(), '["Lego <b>","soporte"]'), ('ses_aaaaaa2', now(), '["lego <b>"]'), ('ses_aaaaaa3', now() - interval '60 days', '["dragon"]')`);
     const html = await home();
     assert.ok(html.includes('1 vídeo sin categoría') && html.includes('1 vídeo retenido'));
+    // Nada de Inicio se abre en otra pestaña: «Ver la web» va al visor, dentro del panel
+    assert.match(html, /<a class="btn sec" href="\/" data-view [^>]*data-title="capacero3d.com">/);
+    assert.equal([...html.matchAll(/<a [^>]*target="_blank"[^>]*>/g)].filter(m => !m[0].includes('data-view')).length, 0);
     assert.ok(html.includes('<b>lego b</b> (2)'));
     assert.ok(!html.includes('dragon') && !html.includes('<b>soporte</b>'));
     // Sin las tablas de otros apartados, Inicio sale igual y sin esas cifras; cuando existen, avisa en la lista y en el menú.

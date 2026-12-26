@@ -1,7 +1,7 @@
 // Marco del panel /admin: el menú por grupos, a qué apartado pertenece cada pantalla y las piezas de cabecera.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NAV, btn, head, kpis, page, readSort, sectionOf, sortHead, sortPick } from '../api/_lib/panel/layout.js';
+import { NAV, VIEW, btn, head, kpis, page, readSort, sectionOf, sortHead, sortPick } from '../api/_lib/panel/layout.js';
 
 const render = (opts) => {
   let html = '';
@@ -77,7 +77,7 @@ test('las pantallas del panel llevan el orden y filtro por columna; la de entrad
   assert.doesNotMatch(login, /Quitar filtros/);
   // Los guiones van como texto, cada uno en su etiqueta, y tienen que ser JavaScript válido
   const scripts = [...render({ session: { csrf: 'c' }, path: '/admin/emails', script: ['var a=1;', 'var b=2;'] }).matchAll(/<script nonce="n">([^]*?)<\/script>/g)].map(m => m[1]);
-  assert.equal(scripts.length, 6); assert.deepEqual(scripts.slice(-2), ['var a=1;', 'var b=2;']);
+  assert.equal(scripts.length, 7); assert.deepEqual(scripts.slice(-2), ['var a=1;', 'var b=2;']);
   for (const js of scripts) assert.doesNotThrow(() => new Function(js));
   assert.ok(scripts.some(js => js.includes('Quitar filtros')));
 });
@@ -89,4 +89,15 @@ test('ningún guion de página sale del texto de una función', async () => {
   const files = readdirSync('api', { recursive: true }).filter(f => f.endsWith('.js')).map(f => `api/${f}`);
   assert.ok(files.includes('api/_lib/panel/layout.js'));
   for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), /\$\{\s*[\w.]+\s*\}\s*\)\s*\(|\.toString\(\)\s*\}\s*\)\s*\(/, f);
+});
+
+test('lo que no es del panel se abre en el visor, dentro del panel', () => {
+  // Pedido por Alfonso: que las cosas se vean siempre dentro, en una ventana, y no en otra pestaña
+  assert.equal(btn('Ver la web', { href: '/', view: 'capacero3d.com' }), `<a class="btn" href="/" ${VIEW} data-title="capacero3d.com">Ver la web</a>`);
+  assert.equal(btn('Ver', { href: '/x', view: true }), `<a class="btn" href="/x" ${VIEW}>Ver</a>`);
+  assert.match(VIEW, /^data-view /); assert.match(VIEW, /target="_blank"/); // si el guion faltara, se abre aparte
+  const inside = render({ session: { csrf: 'c' }, path: '/admin' });
+  assert.match(inside, /<a href="\/" data-view [^>]*data-title="capacero3d.com">/);
+  assert.match(inside, /a\[data-view\]/);
+  assert.doesNotMatch(render({}), /a\[data-view\]/);
 });
