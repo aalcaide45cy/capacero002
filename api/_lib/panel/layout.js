@@ -268,13 +268,15 @@ var at=m.querySelector('.tabs')||m.querySelector('.ph');if(at)at.insertAdjacentE
  * Listados: pulsar el título de una columna ordena por ella (otra vez, al revés); el embudo que sale junto a algunos títulos deja ver solo un valor;
  * «Quitar filtros» lo devuelve todo a como estaba, buscador y desplegables incluidos. Vale para cualquier tabla del panel con cabecera,
  * salvo las que llevan data-nosort (su orden significa algo) o data-server (paginadas: ordena el servidor, ver sortHead).
- * Se escribe como función normal y se incrusta su texto en la página, así que no puede usar nada de fuera.
+ * Es texto, no una función: lo que se incrusta en la página tiene que llegar tal cual. Al publicar, el empaquetador reescribe las funciones
+ * (les añade llamadas a utilidades suyas, como __name) y su texto ya no funciona en el navegador; así se quedó el panel sin guiones con el PR #124.
+ * Por eso las barras invertidas van dobles.
  */
-function tableTools() {
+const TABLE_JS = `(function tableTools() {
   var main = document.querySelector('main'); if (!main) return;
-  var DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:,? (\d{1,2}):(\d{2}))?/; // 25/12/26, 23:10 o 25/12/2026: se ordena por lo que la celda dice primero
+  var DATE = /^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{2,4})(?:,? (\\d{1,2}):(\\d{2}))?/; // 25/12/26, 23:10 o 25/12/2026: se ordena por lo que la celda dice primero
   var FUNNEL = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/></svg>';
-  var text = function (c) { return c.textContent.replace(/\s+/g, ' ').trim(); };
+  var text = function (c) { return c.textContent.replace(/\\s+/g, ' ').trim(); };
   var raw = function (c) { return c.dataset.s !== undefined ? c.dataset.s : text(c); };
   // El valor por el que se puede filtrar una celda: su etiqueta o, si no lleva, su primer dato, cuando es corto. null = esta columna no se presta a filtrar.
   var label = function (c) {
@@ -306,7 +308,7 @@ function tableTools() {
     function type(i) {
       if (types[i]) return types[i];
       var d = 0, num = 0, k = 0;
-      rows.forEach(function (r) { var c = r.cells[i], v = raw(c); if (!v || v === '—') return; k++; if (c.dataset.s !== undefined) { if (!isNaN(v)) num++; } else if (DATE.test(v)) d++; else if (/^[-+]?\d/.test(v)) num++; });
+      rows.forEach(function (r) { var c = r.cells[i], v = raw(c); if (!v || v === '—') return; k++; if (c.dataset.s !== undefined) { if (!isNaN(v)) num++; } else if (DATE.test(v)) d++; else if (/^[-+]?\\d/.test(v)) num++; });
       return (types[i] = k && d / k >= 0.6 ? 'd' : k && num / k >= 0.6 ? 'n' : 't');
     }
     function key(r, i, ty) {
@@ -314,7 +316,7 @@ function tableTools() {
       if (ty === 't') return v.toLowerCase();
       if (c.dataset.s !== undefined) return v === '' || isNaN(v) ? null : Number(v);
       if (ty === 'd') { m = DATE.exec(v); return m ? Date.UTC(m[3].length < 3 ? 2000 + Number(m[3]) : Number(m[3]), m[2] - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0)) : null; }
-      m = /-?\d[\d.]*(?:,\d+)?/.exec(v); return m ? Number(m[0].replace(/\./g, '').replace(',', '.')) : null;
+      m = /-?\\d[\\d.]*(?:,\\d+)?/.exec(v); return m ? Number(m[0].replace(/\\./g, '').replace(',', '.')) : null;
     }
     function order() {
       var i = state.col, list = rows.slice(), ty = i >= 0 && type(i), keys = new Map();
@@ -372,8 +374,7 @@ function tableTools() {
     table.parentNode.insertBefore(tools, table);
     paint();
   });
-}
-const TABLE_JS = `(${tableTools})();`;
+})();`;
 
 /**
  * Título de columna de una lista paginada, donde ordena el servidor: un enlace que ordena por ella y, si ya lo hace, le da la vuelta.
@@ -426,9 +427,10 @@ export function page(res, title, body, { nonce, session, status = 200, nav = tru
 <div class="scrim" data-nav-close></div>
 <div class="content"><main${pins ? ` data-pins="${esc(JSON.stringify(pins.map((x) => x.href)))}"` : ''}>${body}</main></div></div>`
     : `<div class="auth">${themeBtn('')}<div class="brand"><img src="/logo-emblem.png" alt=""><div>Capa Cero 3D</div></div>${body}</div>`;
-  const js = [shell ? SHELL_JS : EYE_JS, shell && TABLE_JS, THEME_JS, script].filter(Boolean).join('\n');
+  // Cada guion en su etiqueta: si uno falla, los demás siguen funcionando.
+  const js = [shell ? SHELL_JS : EYE_JS, shell && TABLE_JS, THEME_JS].concat(script).filter(Boolean).map(code => `<script nonce="${nonce}">${code}</script>`).join('');
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon-48x48.png"><title>${esc(title)} · Panel Capa Cero 3D</title>
-<script nonce="${nonce}">${THEME_HEAD}</script><style nonce="${nonce}">${ADMIN_CSS}</style></head><body>${layout}<script nonce="${nonce}">${js}</script></body></html>`;
+<script nonce="${nonce}">${THEME_HEAD}</script><style nonce="${nonce}">${ADMIN_CSS}</style></head><body>${layout}${js}</body></html>`;
   res.status(status).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
 }
