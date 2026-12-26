@@ -31,7 +31,8 @@ import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
 import { VIEW, btn, esc, head, icon, kpis, page, sectionOf } from './_lib/panel/layout.js';
 import { PINS_KEY, listPins, togglePin } from './_lib/panel/pins.js';
 
-const SESSION_HOURS = 12;
+// Plazo fijo desde que se entra, en cada dispositivo; no hay corte por inactividad.
+const SESSION_DAYS = 15;
 const fmtDate = (d) => d ? new Date(d).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'short', timeStyle: 'short' }) : '—';
 const fmtDay = (d) => d ? new Date(d).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const num = (n) => Number(n || 0).toLocaleString('es-ES');
@@ -55,9 +56,9 @@ async function audit(pool, session, action, detail, ip) {
 async function startSession(pool, req, res, adminId) {
   const token = randomToken(32);
   await pool.query(
-    `INSERT INTO admin_sessions (admin_id, token_hash, ip, user_agent, expires_at) VALUES ($1,$2,$3,$4, now() + ($5 || ' hours')::interval)`,
-    [adminId, sha256(token), clientIp(req), String(req.headers['user-agent'] || '').slice(0, 300), String(SESSION_HOURS)]);
-  res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}`);
+    `INSERT INTO admin_sessions (admin_id, token_hash, ip, user_agent, expires_at) VALUES ($1,$2,$3,$4, now() + ($5 || ' days')::interval)`,
+    [adminId, sha256(token), clientIp(req), String(req.headers['user-agent'] || '').slice(0, 300), String(SESSION_DAYS)]);
+  res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}`);
 }
 
 async function tooManyAttempts(pool, ip, email) {
@@ -441,7 +442,7 @@ async function pageSettings(pool, ctx) {
     <a href="/admin/tools">${icon('tools')}<span>Herramientas<small>Quién puede usar cada una</small></span></a>
     <a href="/admin/members">${icon('members')}<span>Miembros<small>Conexión con el canal e invitados</small></span></a></div></div>
   <div class="card"><h2>Estado de la configuración</h2><ul class="state">${configChecks().map(([l, ok]) => `<li${ok ? '' : ' class="no"'}><span>${esc(l)}${ok ? '' : ' <span class="bad">· falta</span>'}</span></li>`).join('')}</ul></div>
-  <div class="card"><h2>Seguridad</h2><p class="mut">Sesión de ${esc(ctx.session.email)}. Las sesiones caducan a las ${SESSION_HOURS} horas.</p>
+  <div class="card"><h2>Seguridad</h2><p class="mut">Sesión de ${esc(ctx.session.email)}. Cada dispositivo pide entrar de nuevo a los ${SESSION_DAYS} días.</p>
     <div class="acts left"><a href="/admin/password">Cambiar la contraseña</a><a href="/admin/audit">Ver la auditoría</a>
     <form method="post" action="/admin/logout-all"><input type="hidden" name="csrf" value="${csrf}"><button class="del">Cerrar todas las sesiones</button></form></div></div>`;
 }
@@ -729,6 +730,7 @@ export default async function handler(req, res) {
   }
   const pool = getPool();
   try {
+    if (route === 'login' && req.method === 'GET' && await getSession(pool, req)) return redirect(res, '/admin');
     if (route === 'login') return await handleLogin(pool, req, res, nonce);
     if (route === 'setup') return await handleSetup(pool, req, res, nonce);
 
