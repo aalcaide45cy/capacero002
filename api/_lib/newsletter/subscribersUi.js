@@ -1,6 +1,6 @@
 // api/_lib/newsletter/subscribersUi.js - /admin/subscribers: quién recibe los emails, con buscador, filtros y cambios en lote.
 import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, cleanEmail, looksMistyped, oneLine } from './core.js';
-import { btn, head, readSort, sortHead, sortPick } from '../panel/layout.js';
+import { btn, head, kpis, readSort, sortHead, sortPick } from '../panel/layout.js';
 
 const PAGE = 50, URL_BASE = '/admin/subscribers';
 const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', baja: 'Bajas y direcciones que fallan', falla: 'Solo direcciones que fallan' };
@@ -11,12 +11,23 @@ const CAN_ENABLE = `s.status = 'active' AND (s.consent_marketing OR (s.source LI
 // Por qué se puede ordenar la lista (?orden=clave, o -clave al revés). Sin elegir nada, primero quien se apuntó hace menos.
 const SORTS = { persona: 'lower(s.email)', pais: `nullif(lower(s.country), '')`, origen: 'lower(s.source)', alta: 's.created_at', estado: `(CASE WHEN s.status <> 'active' THEN 2 WHEN ${CAN_RECEIVE} THEN 0 ELSE 1 END)` };
 const NOWHERE = '-'; // en el filtro de país, quien no lo tiene
+// Contadores de la cabecera (?dias=N, 0 = todo). El 1 es hoy, desde las 0:00 de Madrid, y es lo que sale sin elegir nada.
+const PERIODS = [[1, 'Hoy', 'hoy'], [7, '7 días', 'últimos 7 días'], [15, '15 días', 'últimos 15 días'], [30, '1 mes', 'último mes'], [90, '3 meses', 'últimos 3 meses'], [180, '6 meses', 'últimos 6 meses'], [365, '1 año', 'último año'], [0, 'Todo', 'desde el principio']];
+/** Emails que han salido, emails que alguien ha abierto y guías que han salido en esos días. Un email cuenta como abierto una sola vez en el periodo, aunque se enviara antes; pulsar un enlace también es abrirlo. */
+export async function mailCounts(pool, days) {
+  const since = (c) => `($1 = 0 OR ${c} >= ((now() AT TIME ZONE 'Europe/Madrid')::date - ($1::int - 1))::timestamp AT TIME ZONE 'Europe/Madrid')`;
+  const { rows: [r] } = await pool.query(
+    `SELECT count(*)::int sent, count(*) FILTER (WHERE c.kind = 'guia1' OR t.audience = 'sin_guia')::int guides,
+       (SELECT count(DISTINCT e.delivery_id)::int FROM email_events e WHERE e.type IN ('open','click') AND ${since('e.at')}) opened
+     FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id LEFT JOIN email_templates t ON t.id = c.template_id WHERE d.status = 'sent' AND ${since('d.attempted_at')}`, [days]);
+  return r;
+}
 const USUAL = '-alta', SORT_COLS = [['persona', 'Persona'], ['pais', 'País'], ['origen', 'Origen'], ['alta', 'Se apuntó'], ['estado', 'Estado']];
 
 export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   function readFilter(src = {}) {
     const sort = readSort(src.orden, Object.keys(SORTS), USUAL);
-    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', o: oneLine(src.o, 60), pais: oneLine(src.pais, 60), orden: sort.value, sort };
+    const f = { q: oneLine(src.q, 80), st: src.st in STATES ? src.st : '', o: oneLine(src.o, 60), pais: oneLine(src.pais, 60), orden: sort.value, sort, dias: PERIODS.some(([d]) => String(d) === String(src.dias)) ? Number(src.dias) : 1 };
     const params = [], where = ['true'];
     if (f.q) { params.push(`%${f.q.replace(/[\\%_]/g, '\\$&')}%`); where.push(`(s.email ILIKE $1 OR concat_ws(' ', s.first_name, s.last_name) ILIKE $1)`); }
     if (f.o) { params.push(f.o); where.push(`s.source = $${params.length}`); }
@@ -28,28 +39,33 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (f.st === 'falla') where.push(`s.status = 'bounced'`);
     return { ...f, params, where: where.join(' AND ') };
   }
-  const listUrl = (f, pg, orden = f.orden) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, o: f.o, pais: f.pais, orden: orden === USUAL ? '' : orden, pg: pg > 1 ? pg : '' }).filter(([, v]) => v)); return `${URL_BASE}${u.size ? `?${u}` : ''}`; };
+  const dias = (f) => f.dias === 1 ? '' : String(f.dias); // «0» (todo) también va en la dirección
+  const listUrl = (f, pg, orden = f.orden) => { const u = new URLSearchParams(Object.entries({ q: f.q, st: f.st, o: f.o, pais: f.pais, orden: orden === USUAL ? '' : orden, dias: dias(f), pg: pg > 1 ? pg : '' }).filter(([, v]) => v)); return `${URL_BASE}${u.size ? `?${u}` : ''}`; };
 
   async function page(pool, ctx) {
     const f = readFilter(ctx.query);
-    const [{ rows: [t] }, { rows: [{ n: found }] }, { rows: sources }, { rows: countries }] = await Promise.all([
+    const [{ rows: [t] }, { rows: [{ n: found }] }, { rows: sources }, { rows: countries }, mails] = await Promise.all([
       pool.query(`SELECT count(*)::int total, count(*) FILTER (WHERE ${CAN_RECEIVE})::int yes, count(*) FILTER (WHERE s.status = 'active' AND NOT (${CAN_RECEIVE}))::int no, count(*) FILTER (WHERE s.status <> 'active')::int out, count(*) FILTER (WHERE s.status = 'bounced')::int dead FROM subscribers s`),
       pool.query(`SELECT count(*)::int n FROM subscribers s WHERE ${f.where}`, f.params),
       pool.query('SELECT source, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC'),
-      pool.query(`SELECT coalesce(country, '') country, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC, 1`)
+      pool.query(`SELECT coalesce(country, '') country, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC, 1`),
+      mailCounts(pool, f.dias)
     ]);
     const pages = Math.max(1, Math.ceil(found / PAGE)), pg = Math.min(pages, Math.max(1, parseInt(ctx.query.pg, 10) || 1));
     const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can FROM subscribers s WHERE ${f.where} ORDER BY ${SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'} NULLS LAST, s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
     const csrf = `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">`;
-    const keep = csrf + Object.entries({ q: f.q, st: f.st, o: f.o, pais: f.pais, orden: f.orden, pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
+    const keep = csrf + Object.entries({ q: f.q, st: f.st, o: f.o, pais: f.pais, orden: f.orden, dias: dias(f), pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
     const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
+    const period = PERIODS.find(([d]) => d === f.dias)[2];
     const state = (r) => r.status !== 'active' ? `<span class="tag">${OUT[r.status] || esc(r.status)}</span>` : r.gets ? '<span class="tag ok">Recibe emails</span>' : `<span class="tag">No recibe</span>${r.can ? '' : '<div class="mut">sin permiso</div>'}`;
     const one = (r, act, label, cls = '') => `<form method="post" action="${URL_BASE}/receive">${keep}<input type="hidden" name="scope" value="sel"><input type="hidden" name="ids" value="${r.id}"><button name="act" value="${act}"${cls}>${label}</button></form>`;
     return `${head('Suscriptores', { sub: 'Quién está apuntado a tus emails. Desactivar no es dar de baja: puedes volver a activar a esa persona cuando quieras. Para darla de baja o de alta, entra en su ficha.', actions: `${btn('Añadir suscriptor', { open: 'nuevo', ic: 'plus' })}${btn('Descargar CSV', { href: `${URL_BASE}/export`, sec: true })}` })}${flashBox(ctx.query)}
   <details class="card pop" id="nuevo"><summary>Añadir un suscriptor</summary><form class="form" method="post" action="${URL_BASE}/add">${csrf}
     <div class="row"><div><label>Email</label><input name="email" type="email" required></div><div><label>Nombre</label><input name="first_name" maxlength="80"></div><div><label>Origen</label><input name="source" value="manual" maxlength="60"></div></div>
     <div class="chk"><input type="checkbox" name="consent" id="c"><label for="c" style="margin:0;color:inherit">Ha dado su consentimiento para recibir emails</label></div><button>Añadir</button></form></details>
-  <div class="grid">${[['Total', t.total], ['Reciben emails', t.yes], ['No reciben', t.no], ['Bajas y fallidos', t.out]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${num(v)}</div></div>`).join('')}</div>
+  ${kpis([['Total', num(t.total)], ['Reciben emails', num(t.yes)], ['No reciben', num(t.no)], ['Bajas y fallidos', num(t.out)]])}
+  <div class="acts left" role="group" aria-label="Periodo de los contadores" style="margin:0 0 12px">${PERIODS.map(([d, l]) => `<a href="${esc(listUrl({ ...f, dias: d }, pg))}"${d === f.dias ? ' class="main" aria-current="true"' : ''}>${l}</a>`).join('')}</div>
+  ${kpis([['Emails enviados', num(mails.sent), period], ['Emails abiertos', num(mails.opened), period], ['Guías enviadas', num(mails.guides), period]])}
   ${t.dead ? `<details class="card"><summary style="cursor:pointer;font-weight:650">Eliminar ${t.dead === 1 ? 'la dirección que falla' : `las ${num(t.dead)} direcciones que fallan`}…</summary>
     <p class="mut">Rechazaron un email y ya no se les envía. Se borran con su historial y no se puede deshacer. Tampoco volverán a entrar si importas la lista. <a style="color:var(--acc)" href="${URL_BASE}?st=falla">Ver cuáles son</a></p>
     <form method="post" action="${URL_BASE}/purge">${csrf}<input type="hidden" name="expect" value="${t.dead}"><button class="danger">Eliminar</button></form></details>` : ''}
@@ -57,7 +73,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
     <select name="o" aria-label="Origen">${opt('', 'Todos los orígenes', !f.o)}${sources.map(s => opt(s.source, `${s.source} (${s.n})`, s.source === f.o)).join('')}</select>
     <select name="pais" aria-label="País">${opt('', 'Todos los países', !f.pais)}${countries.map(c => opt(c.country || NOWHERE, `${c.country || 'Sin dato'} (${c.n})`, (c.country || NOWHERE) === f.pais)).join('')}</select>
-    ${sortPick(f.sort, SORT_COLS)}<button class="sec">Buscar</button>${f.q || f.st || f.o || f.pais || f.orden ? `<a class="btn sec" href="${URL_BASE}">Quitar filtros</a>` : ''}</form>
+    ${sortPick(f.sort, SORT_COLS)}<input type="hidden" name="dias" value="${dias(f)}"><button class="sec">Buscar</button>${f.q || f.st || f.o || f.pais || f.orden ? `<a class="btn sec" href="${esc(listUrl(readFilter({ dias: f.dias }), 1))}">Quitar filtros</a>` : ''}</form>
   <form method="post" action="${URL_BASE}/receive" id="bulk" class="acts bulk">${keep}<input type="hidden" name="expect" value="${found}">
     <select name="scope" aria-label="A cuáles"><option value="sel">Marcadas</option><option value="all">Las ${num(found)} de esta búsqueda</option></select>
     <button name="act" value="on" class="go">Activar</button><button name="act" value="off">Desactivar</button></form>
