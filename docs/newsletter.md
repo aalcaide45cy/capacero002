@@ -71,3 +71,5 @@ La parte en negrita cambia en cada visita. Las 150 frases están en `LINE_HOOKS`
 ## Recuentos de captación
 
 `newsletter_stats` guarda, por día, sitio (línea, ventana o enlace de la guía) y frase, cuántas veces se ve, se abre, se empieza a escribir, se envía, se confirma y se cierra. El navegador lo junta en memoria (`src/utils/signupStats.js`) y viaja dentro del envío de la sesión a `/api/track`, así que no añade peticiones y solo cuenta con permiso de cookies. `confirm` usa la misma población que los demás pasos; `total` son todas las altas confirmadas. Se ve en `/admin/emails/stats`.
+
+`/admin/subscribers` lleva tres contadores por fechas (`mailCounts` en `subscribersUi.js`, `?dias=N`, sin nada es hoy y 0 es todo): emails enviados, emails abiertos y guías enviadas. Los días empiezan a las 0:00 de Madrid. Una apertura cuenta en el día en que se abre, una vez por email y periodo, aunque el email saliera antes. No filtran la lista.

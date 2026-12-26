@@ -16,6 +16,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
   const { runGuide } = await import('../api/_lib/newsletter/guide.js');
   const { saveConfig } = await import('../api/_lib/newsletter/config.js');
   const { GUIDE_FILE, GUIDE_URL, guideKeyOk, unsubToken } = await import('../api/_lib/newsletter/core.js');
+  const { mailCounts } = await import('../api/_lib/newsletter/subscribersUi.js');
   const admin = (await import('../api/admin.js')).default;
   const pool = getPool(), ORIGIN = 'https://www.capacero3d.com';
   const call = async (method, p, { body, query = {}, cookie, ip = '1.1.1.1', headers = {} } = {}) => {
@@ -134,6 +135,20 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
         assert.match(all, /<th aria-sort="ascending" data-pick="pais">/); assert.match(all, /<option value="México">México \(1\)</); assert.match(all, /data-l="País">México</);
         assert.match(ar, /pais@x\.es<\/a>/); assert.doesNotMatch(ar, /mex@x\.es<\/a>/); assert.match(none, /sinpais@x\.es<\/a>/); assert.doesNotMatch(none, /[^n]pais@x\.es<\/a>/);
         if (process.env.PANEL_SUBS) fs.writeFileSync(process.env.PANEL_SUBS, all); }
+      // Contadores por fechas: hoy empieza a las 0:00 de Madrid, y una apertura cuenta el día en que se abre, una vez por email
+      { const { rows: old } = await pool.query(`SELECT id, attempted_at FROM email_deliveries`), ev = (await pool.query('SELECT id, at FROM email_events')).rows;
+        await pool.query(`UPDATE email_deliveries SET attempted_at = now() - interval '2 years'`); await pool.query(`UPDATE email_events SET at = now() - interval '2 years'`);
+        const g = await one(`SELECT d.id FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id WHERE d.status = 'sent' AND c.kind = 'guia1' LIMIT 1`), o = await one(`SELECT d.id FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id WHERE d.status = 'sent' AND c.kind = 'manual' LIMIT 1`);
+        const midnight = `((now() AT TIME ZONE 'Europe/Madrid')::date)::timestamp AT TIME ZONE 'Europe/Madrid'`;
+        await pool.query(`UPDATE email_deliveries SET attempted_at = ${midnight} WHERE id = $1`, [g.id]); await pool.query(`UPDATE email_deliveries SET attempted_at = ${midnight} - interval '1 second' WHERE id = $1`, [o.id]);
+        const { rows: added } = await pool.query(`INSERT INTO email_events (delivery_id, type, at) VALUES ($1, 'open', now()), ($1, 'open', now()), ($1, 'click', now()), ($1, 'unsub', now()) RETURNING id`, [o.id]);
+        assert.deepEqual(await mailCounts(pool, 1), { sent: 1, guides: 1, opened: 1 }); assert.deepEqual(await mailCounts(pool, 7), { sent: 2, guides: 1, opened: 1 }); assert.deepEqual(await mailCounts(pool, 365), { sent: 2, guides: 1, opened: 1 });
+        const every = await mailCounts(pool, 0); assert.equal(every.sent, (await one(`SELECT count(*)::int n FROM email_deliveries WHERE status = 'sent'`)).n); assert.ok(every.sent > 2);
+        const list = async (query) => (await call('GET', 'subscribers', { cookie, query })).body, today = await list({}), week = await list({ dias: '7', pais: 'Argentina' });
+        assert.match(today, /class="main" aria-current="true">Hoy</); assert.match(today, /Emails enviados<\/div><div class="big">1<\/div><div class="mut">hoy</);
+        assert.match(week, /class="main" aria-current="true">7 días</); assert.match(week, /Emails enviados<\/div><div class="big">2</); assert.match(week, /pais=Argentina&amp;dias=15"/, 'cambiar de fechas no quita el filtro de la lista'); assert.match(week, /name="dias" value="7"/); assert.match(await list({ dias: 'x' }), /aria-current="true">Hoy</); assert.match(await list({ dias: '0' }), /aria-current="true">Todo</);
+        await pool.query('DELETE FROM email_events WHERE id = ANY($1::bigint[])', [added.map(r => r.id)]);
+        for (const r of old) await pool.query('UPDATE email_deliveries SET attempted_at = $2 WHERE id = $1', [r.id, r.attempted_at]); for (const r of ev) await pool.query('UPDATE email_events SET at = $2 WHERE id = $1', [r.id, r.at]); }
       await pool.query(`DELETE FROM subscribers WHERE email LIKE '%pais@x.es'`);
       outbox = []; await processCampaigns(pool); await follow(link(outbox.find(m => m.to === 'mex@x.es').html)); assert.equal((await seen()).d, true);
       const html = outbox.find(m => m.to === 'mex@x.es').html, [, d, u] = /newsletter\/c\?d=([\w.-]+)&amp;u=([^"]*join)"/.exec(html);
