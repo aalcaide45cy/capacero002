@@ -29,7 +29,7 @@ const ready = (design, loadFonts) => {
 const formSide = (pos) => `${/arriba/.test(pos) ? 'items-start' : /abajo/.test(pos) ? 'items-end' : 'items-center'} ${/izq/.test(pos) ? 'sm:justify-start' : /der/.test(pos) ? 'sm:justify-end' : 'sm:justify-center'} justify-center`;
 
 /**
- * La campaña activa de /admin/campaigns, o la ventana de la guía si no hay ninguna para esta visita: nunca las dos.
+ * La campaña activa de /admin/campaigns, o la ventana de la guía si no hay ninguna activa: nunca las dos.
  * `paused`: hay otra ventana abierta. `page`: 'portada' o 'video'.
  */
 export default function SiteCampaign({ paused = false, page = 'portada' }) {
@@ -53,11 +53,12 @@ export default function SiteCampaign({ paused = false, page = 'portada' }) {
     let off = false;
     (async () => {
       const { list = [], guide } = test ? {} : await fetch('/avisos/activos', { signal: AbortSignal.timeout(6000) }).then((r) => r.json());
-      const none = test || guide?.[window.innerWidth < 640 ? 'm' : 'd'] === false ? 'nada' : 'guia'; // el corte de MOBILE_MAX, sin cargar el dibujo
+      // Con una campaña activa la ventana no sale nunca, aunque a esta visita no le toque la campaña (pedido por Alfonso).
+      const none = test || list.length || guide?.[window.innerWidth < 640 ? 'm' : 'd'] === false ? 'nada' : 'guia'; // el corte de MOBILE_MAX, sin cargar el dibujo
       if (!test && !list.length) return none;
       const [M, R] = await Promise.all([import('../../campaign/model.js'), import('../../campaign/render.js')]);
       const device = R.deviceFor(window.innerWidth);
-      const c = test ? await previewed(test, M) : M.chooseCampaign(list, { device, page, signed: !popupAllowed(), seen: stored(localStorage, SEEN) || {} });
+      const c = test ? await previewed(test, M) : M.chooseCampaign(list, { device, page, signed: !popupAllowed() && !stored(localStorage, 'capacero_panel'), seen: stored(localStorage, SEEN) || {} });
       if (!c) return none;
       await ready(c.design, R.loadFonts);
       return { ...c, R, device };

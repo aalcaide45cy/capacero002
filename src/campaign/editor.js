@@ -40,6 +40,9 @@ function thumb(node, design, dev = 'd') {
   node.querySelector(':scope > .ce-th')?.remove();
   host.className = 'ce-th'; node.append(host); loadFonts(design);
 }
+// Este navegador es el de quien lleva el panel: la web le enseña las campañas aunque ya se haya apuntado (SiteCampaign.jsx).
+try { localStorage.setItem('capacero_panel', '1'); } catch { /* sin almacenamiento se comporta como un visitante */ }
+
 for (const n of document.querySelectorAll('[data-thumb]')) { try { thumb(n, M.cleanDesign(JSON.parse(n.dataset.thumb))); } catch (e) { console.error(e); } }
 
 const root = document.getElementById('cp-ed');
