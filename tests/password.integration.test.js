@@ -75,7 +75,18 @@ if (!URL_DB) { test('integración contraseña (omitida: falta TEST_DATABASE_URL)
     await pool.query(`DELETE FROM login_attempts; `); await pool.query(`DELETE FROM settings WHERE key = 'admin_totp_last'`);
     const login = (password) => call('POST', 'login', { body: { email: 'admin@x.es', password, code: codeFor(secret) }, ip: '2.2.2.2' });
     assert.equal((await login('la-antigua-123')).status, 401);
-    assert.equal((await login('una-nueva-456')).headers.location, '/admin');
+    const entered = await login('una-nueva-456');
+    assert.equal(entered.headers.location, '/admin');
+
+    // La sesión dura 15 días en el navegador y en la base, y con ella abierta no se vuelve a pedir la contraseña
+    assert.match(entered.headers['set-cookie'], /Max-Age=1296000$/);
+    const fresh = entered.headers['set-cookie'].split(';')[0];
+    const { rows: [s] } = await pool.query(`SELECT expires_at BETWEEN now() + interval '14 days 23 hours' AND now() + interval '15 days' ok FROM admin_sessions ORDER BY id DESC LIMIT 1`);
+    assert.equal(s.ok, true);
+    assert.equal((await call('GET', 'login', { cookie: fresh })).headers.location, '/admin');
+    await pool.query('UPDATE admin_sessions SET expires_at = now() WHERE id = (SELECT max(id) FROM admin_sessions)');
+    assert.equal((await call('GET', 'password', { cookie: fresh })).headers.location, '/admin/login');
+    assert.match((await call('GET', 'login', { cookie: fresh })).body, /Bienvenido/);
 
     // Tope propio de códigos fallidos
     for (let i = 0; i < 8; i++) assert.equal((await save({ code: 'abc' })).status, 400);
