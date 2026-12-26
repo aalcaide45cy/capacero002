@@ -11,3 +11,4 @@ Avisos con diseño propio que salen al entrar en la web. Se crean en `/admin/cam
 - **Vista previa**: `/?aviso=prueba` (lo que hay en el compositor, por `sessionStorage`) y `/?aviso=<id>` (guardada, pide la sesión del panel). No cuentan.
 - **Resultados** (`web_campaign_stats`): sumas por día y dispositivo, sin identificadores y solo de quien acepta las cookies; `total` son todas las altas confirmadas. Las altas llevan el origen `web: campaña`.
 - **Pruebas**: `tests/campaigns.test.js` y `tests/campaigns.integration.test.js`.
+- **Interruptores**: cada campaña, y la ventana de la guía (`settings.guide_popup`), se encienden por separado en móvil y ordenador desde `/admin/campaigns`. Llegan a la web en `/avisos/activos`; si no responde, no sale nada.

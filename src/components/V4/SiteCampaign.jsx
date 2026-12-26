@@ -33,7 +33,7 @@ const formSide = (pos) => `${/arriba/.test(pos) ? 'items-start' : /abajo/.test(p
  * `paused`: hay otra ventana abierta. `page`: 'portada' o 'video'.
  */
 export default function SiteCampaign({ paused = false, page = 'portada' }) {
-  const [pick, setPick] = useState(null); // null: preguntando · false: no hay · { id, design, rules, R }
+  const [pick, setPick] = useState(null); // null: preguntando · 'guia': no hay, va la ventana de la guía · 'nada' · { id, design, rules, R }
   const [phase, setPhase] = useState('waiting'); // 'waiting' | 'open' | 'form' | 'closed'
   const [hidden, setHidden] = useState(false);
   const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
@@ -42,6 +42,7 @@ export default function SiteCampaign({ paused = false, page = 'portada' }) {
   const form = useRef(null);
   const moved = useRef(false);
   const test = preview();
+  const live = typeof pick === 'object' ? pick : null;
 
   const count = useCallback((step) => {
     if (!pick?.id || !hasConsent()) return;
@@ -51,21 +52,22 @@ export default function SiteCampaign({ paused = false, page = 'portada' }) {
   useEffect(() => {
     let off = false;
     (async () => {
-      const list = test ? null : (await fetch('/avisos/activos', { signal: AbortSignal.timeout(6000) }).then((r) => r.json())).list;
-      if (!test && !list?.length) return null;
+      const { list = [], guide } = test ? {} : await fetch('/avisos/activos', { signal: AbortSignal.timeout(6000) }).then((r) => r.json());
+      const none = test || guide?.[window.innerWidth < 640 ? 'm' : 'd'] === false ? 'nada' : 'guia'; // el corte de MOBILE_MAX, sin cargar el dibujo
+      if (!test && !list.length) return none;
       const [M, R] = await Promise.all([import('../../campaign/model.js'), import('../../campaign/render.js')]);
       const device = R.deviceFor(window.innerWidth);
       const c = test ? await previewed(test, M) : M.chooseCampaign(list, { device, page, signed: !popupAllowed(), seen: stored(localStorage, SEEN) || {} });
-      if (!c) return null;
+      if (!c) return none;
       await ready(c.design, R.loadFonts);
       return { ...c, R, device };
-    })().catch(() => null).then((c) => { if (!off) setPick(c || false); });
+    })().catch(() => 'nada').then((c) => { if (!off) setPick(c); }); // sin respuesta no se sabe si está apagada, y tampoco se podrían apuntar
     return () => { off = true; };
   }, [test, page]);
 
   // Cuándo sale. Nunca a la vez que el aviso de cookies, otra ventana o un vídeo.
   useEffect(() => {
-    if (!pick || phase !== 'waiting') return undefined;
+    if (!live || phase !== 'waiting') return undefined;
     let seconds = 0, leaving = false;
     const { when, wait: after, scroll } = pick.rules;
     const due = () => {
@@ -102,8 +104,8 @@ export default function SiteCampaign({ paused = false, page = 'portada' }) {
     setPhase('form');
   }, [close, count]);
 
-  const pos = pick ? pick.design.win.pos[pick.R.deviceFor(size.w)] : '';
-  const cover = pick ? pick.R.covers(pos) : false;
+  const pos = live ? pick.design.win.pos[pick.R.deviceFor(size.w)] : '';
+  const cover = live ? pick.R.covers(pos) : false;
 
   useEffect(() => {
     if (!showing) return undefined;
@@ -134,7 +136,7 @@ export default function SiteCampaign({ paused = false, page = 'portada' }) {
 
   useEffect(() => { if (phase === 'form' && matchMedia('(hover: hover)').matches) form.current?.querySelector('input[autocomplete="given-name"]')?.focus({ preventScroll: true }); }, [phase]);
 
-  if (!pick) return <NewsletterPopup paused={paused || pick === null || Boolean(test)} />;
+  if (!live) return pick === 'nada' ? null : <NewsletterPopup paused={paused || pick === null} />;
   if (!visible) return null;
   const { win } = pick.design;
   return (

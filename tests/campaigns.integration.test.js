@@ -93,6 +93,17 @@ if (!URL_DB) { test('integración campañas (omitida: falta TEST_DATABASE_URL)',
     assert.deepEqual(Object.fromEntries(rows.map((r) => [r.step, r.n])), { view: 2, click: 1, sent: 1, confirm: 1, total: 2 });
     assert.match((await call('GET', 'campaigns', { cookie })).body, /Apuntados en total: <b>2<\/b>/);
 
+    // Interruptores de móvil y ordenador: los de la campaña y los de la ventana de la guía
+    const flip = (a, device) => call('POST', `campaigns/${a}`, { cookie, body: { csrf, id, device } });
+    await flip('device', 'm'); assert.equal((await active())[0].rules.devices, 'd');
+    await flip('device', 'd'); assert.deepEqual(await active(), [], 'apagada en los dos');
+    await flip('device', 'm'); assert.equal((await active())[0].rules.devices, 'm');
+    await flip('device', 'd'); assert.equal((await active())[0].rules.devices, 'todos');
+    const guide = async () => (await call('GET', 'avisos/activos')).body.guide;
+    assert.deepEqual(await guide(), { d: true, m: true });
+    await flip('guide', 'm'); assert.deepEqual(await guide(), { d: true, m: false });
+    await flip('guide', 'x'); await flip('guide', 'm'); assert.deepEqual(await guide(), { d: true, m: true });
+
     // Duplicar, apagar, borrar y recuperar
     const act = (a) => call('POST', `campaigns/${a}`, { cookie, body: { csrf, id } });
     await act('duplicate'); await act('toggle'); assert.deepEqual(await active(), []);

@@ -14,13 +14,22 @@ export const countStep = (pool, id, step, device = '') => pool.query(
   `INSERT INTO web_campaign_stats (campaign_id, day, step, device, n) SELECT id, ${TODAY}, $2, $3, 1 FROM web_campaigns WHERE id = $1
    ON CONFLICT (campaign_id, day, step, device) DO UPDATE SET n = web_campaign_stats.n + 1`, [id, step, device === 'd' || device === 'm' ? device : '']);
 
+/** La ventana de la guía que sale cuando no hay campaña: encendida o apagada en el ordenador (d) y en el móvil (m). */
+export const GUIDE_KEY = 'guide_popup';
+export async function guideSwitch(pool) {
+  const { rows: [r] } = await pool.query('SELECT value FROM settings WHERE key = $1', [GUIDE_KEY]);
+  return { d: r?.value?.d !== false, m: r?.value?.m !== false };
+}
+
 const readRow = (r) => ({ id: String(r.id), design: cleanDesign(r.design), rules: cleanRules(r.rules) });
 
 async function live(pool, res) {
-  const { rows } = await pool.query(`SELECT c.id, c.design, c.rules FROM web_campaigns c WHERE ${LIVE} ORDER BY c.activated_at DESC NULLS LAST, c.id DESC LIMIT 20`);
+  const [{ rows }, guide] = await Promise.all([
+    pool.query(`SELECT c.id, c.design, c.rules FROM web_campaigns c WHERE ${LIVE} ORDER BY c.activated_at DESC NULLS LAST, c.id DESC LIMIT 20`), guideSwitch(pool)
+  ]);
   // Un minuto en la caché de Cloudflare: es lo que tarda en notarse un cambio, y así cada visita no despierta la base de datos.
   res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60');
-  return res.status(200).json({ list: rows.map(readRow) });
+  return res.status(200).json({ list: rows.map(readRow), guide });
 }
 
 /** Foto o vídeo subido. El nombre nunca se reutiliza, así que se puede guardar para siempre. Safari pide los vídeos por trozos (Range). */

@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import { cleanDates, cleanDesign, cleanRules, problems } from '../../../src/campaign/model.js';
 import { VIEW, btn, head } from '../panel/layout.js';
-import { LIVE, MIME, campaignId } from './store.js';
+import { GUIDE_KEY, LIVE, MIME, campaignId, guideSwitch } from './store.js';
 
 export const CAMPAIGNS_SCRIPT = '/panel/campanas.js';
 const PATH = '/admin/campaigns', EDITOR = `${PATH}/editor`;
@@ -16,6 +16,8 @@ export const LIST_CSS = `
 .cp-in{padding:16px;display:flex;flex-direction:column;gap:12px;flex:1}.cp-in h2{margin:0}.cp-in h2 a{color:inherit;text-decoration:none}
 .cp-n{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0;padding:0;list-style:none}.cp-n b{display:block;font-size:20px;line-height:1.2}.cp-n span{color:var(--mut);font-size:12px}
 .cp-in .acts{margin-top:auto}
+.cp-sw{display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px}.cp-sw form{margin:0}.cp-sw button{display:inline-flex;align-items:center;gap:9px;padding:4px 0;background:none;box-shadow:none;color:var(--text);font-size:14px;font-weight:600}.cp-sw button::before{content:"";width:42px;height:24px;border-radius:99px;background:radial-gradient(circle at 12px 12px,#fff 8.5px,transparent 9px) var(--mut);transition:background .15s}.cp-sw button[aria-checked=true]::before{background:radial-gradient(circle at 30px 12px,#fff 8.5px,transparent 9px) var(--acc)}
+.cp-guide{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 30px}.cp-guide h2{margin:0 0 4px}.cp-guide p{margin:0}
 @media(max-width:700px){.cp-list{grid-template-columns:1fr}}`;
 
 /** Lo que dicen los primeros bytes: la extensión del nombre no es de fiar. SVG no se admite, porque puede llevar código. */
@@ -33,19 +35,23 @@ export function sniff(b) {
 /** h = { esc, num, flashBox, audit } (utilidades del panel, para no importar admin.js de forma circular). */
 export function makeCampaignsAdmin({ esc, num, flashBox, audit }) {
   const form = (ctx, action, id, label, cls = '') => `<form method="post" action="${PATH}/${action}"><input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}"><input type="hidden" name="id" value="${esc(id)}"><button${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+  /** Dos interruptores, móvil y ordenador. on = { m, d } */
+  const switches = (ctx, action, id, on) => `<div class="cp-sw">${[['m', 'Móvil'], ['d', 'Ordenador']].map(([k, l]) => `<form method="post" action="${PATH}/${action}"><input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}"><input type="hidden" name="id" value="${esc(id)}"><input type="hidden" name="device" value="${k}"><button role="switch" aria-checked="${on[k]}">${l}</button></form>`).join('')}</div>`;
+  const shownOn = (c) => { const { devices } = cleanRules(c.rules); return { d: c.active && devices !== 'm', m: c.active && devices !== 'd' }; };
   const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}\u00a0%` : '—');
   const dm = (d) => d.split('-').reverse().slice(0, 2).join('/');
   const COLS = `c.id, c.name, c.design, c.rules, c.active, to_char(c.starts_on, 'YYYY-MM-DD') starts_on, to_char(c.ends_on, 'YYYY-MM-DD') ends_on`;
   const get = async (pool, id) => (campaignId(id) ? (await pool.query(`SELECT ${COLS} FROM web_campaigns c WHERE c.id = $1 AND c.deleted_at IS NULL`, [id])).rows[0] : null);
 
   async function list(pool, ctx) {
-    const [{ rows }, { rows: gone }] = await Promise.all([
+    const [{ rows }, { rows: gone }, guide] = await Promise.all([
       pool.query(`SELECT ${COLS}, (${LIVE}) live, s.* FROM web_campaigns c
         LEFT JOIN LATERAL (SELECT ${['view', 'click', 'close', 'sent', 'confirm', 'total'].map((k) => `coalesce(sum(n) FILTER (WHERE step = '${k}'), 0)::int ${k}`).join(', ')},
           coalesce(sum(n) FILTER (WHERE step = 'view' AND device = 'm'), 0)::int mview, coalesce(sum(n) FILTER (WHERE step = 'click' AND device = 'm'), 0)::int mclick
           FROM web_campaign_stats WHERE campaign_id = c.id) s ON true
         WHERE c.deleted_at IS NULL ORDER BY live DESC, c.active DESC, c.activated_at DESC NULLS LAST, c.id DESC LIMIT 200`),
-      pool.query('SELECT id, name FROM web_campaigns WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 50')
+      pool.query('SELECT id, name FROM web_campaigns WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 50'),
+      guideSwitch(pool)
     ]);
     const { rows: days } = await pool.query(`SELECT to_char(day, 'DD/MM/YYYY') d, ${['view', 'click', 'close', 'sent', 'confirm'].map((k) => `coalesce(sum(n) FILTER (WHERE step = '${k}'), 0)::int ${k}`).join(', ')}
       FROM web_campaign_stats s JOIN web_campaigns c ON c.id = s.campaign_id WHERE c.deleted_at IS NULL AND day > (now() AT TIME ZONE 'Europe/Madrid')::date - 30 GROUP BY day ORDER BY day DESC`);
@@ -55,10 +61,12 @@ export function makeCampaignsAdmin({ esc, num, flashBox, audit }) {
     const onAir = rows.filter((c) => c.live).length;
     return `${head('Campañas', { sub: 'Avisos con tu diseño que salen al entrar en la web. Mientras haya una activa, sustituye a la ventana de la guía.', actions: btn('Nueva campaña', { href: EDITOR, ic: 'plus' }) })}${flashBox(ctx.query)}
   ${onAir > 1 ? '<p class="mut">Tienes varias en la web. Cada persona ve una sola: la que activaste más tarde de las que le tocan.</p>' : ''}
+  <div class="card cp-guide" id="ventana-guia"><div><h2>Ventana de la guía</h2><p class="mut">La que sale sola a los 8 segundos cuando no hay ninguna campaña.</p></div>${switches(ctx, 'guide', '', guide)}</div>
   <div class="cp-list" id="cp-list">${rows.map((c) => `<div class="card cp" data-loose><a class="cp-pic" href="${EDITOR}?id=${c.id}" aria-label="Editar ${esc(c.name)}" data-thumb="${esc(JSON.stringify(cleanDesign(c.design)))}">${state(c)}</a>
     <div class="cp-in"><div><h2><a href="${EDITOR}?id=${c.id}">${esc(c.name)}</a></h2><span class="mut">${dates(c)}</span></div>
     <ul class="cp-n"><li><b>${num(c.view)}</b><span>la ven</span></li><li><b>${num(c.click)}</b><span>la pulsan${c.view ? ` (${pct(c.click, c.view)})` : ''}</span></li><li><b>${num(c.sent)}</b><span>dejan su email${c.view ? ` (${pct(c.sent, c.view)})` : ''}</span></li><li><b>${num(c.confirm)}</b><span>confirman</span></li></ul>
     ${c.view || c.total ? `<span class="mut">En el móvil: ${num(c.mview)} la ven y ${num(c.mclick)} la pulsan. La cierran ${num(c.close)}. Apuntados en total: <b>${num(c.total)}</b>.</span>` : ''}
+    ${switches(ctx, 'device', c.id, shownOn(c))}
     <div class="acts left">${form(ctx, 'toggle', c.id, c.active ? 'Apagar' : 'Activar', c.active ? '' : 'main')}<a href="${EDITOR}?id=${c.id}">Editar</a><a href="/?aviso=${c.id}" ${VIEW} data-title="${esc(c.name)}">Ver en la web</a>${form(ctx, 'duplicate', c.id, 'Duplicar')}${form(ctx, 'delete', c.id, 'Borrar', 'del')}</div></div></div>`).join('')}</div>
   ${rows.length ? '' : `<div class="card"><h2>Aún no hay campañas</h2><p>Empieza por una plantilla, cambia los textos y actívala.</p><p style="margin-bottom:0">${btn('Crear la primera', { href: EDITOR, ic: 'plus' })}</p></div>`}
   ${days.length ? `<div class="card scroll" id="por-dias"><h2>Por días, últimos 30</h2><table><tr><th>Día</th><th>La ven</th><th>La pulsan</th><th>Dejan su email</th><th>Confirman</th><th>La cierran</th></tr>${days.map((d) => `<tr><td>${d.d}</td><td>${num(d.view)}</td><td>${num(d.click)} <span class="mut">${pct(d.click, d.view)}</span></td><td>${num(d.sent)}</td><td>${num(d.confirm)}</td><td>${num(d.close)}</td></tr>`).join('')}</table><p class="mut" style="margin:10px 0 0">Son veces, no personas: quien vuelve a entrar cuenta otra vez. Solo se cuenta a quien acepta las cookies, salvo «Apuntados en total», que son todos.</p></div>` : ''}
@@ -135,6 +143,25 @@ export function makeCampaignsAdmin({ esc, num, flashBox, audit }) {
       await pool.query('UPDATE web_campaigns SET active = NOT active, activated_at = CASE WHEN active THEN activated_at ELSE now() END, updated_at = now() WHERE id = $1', [c.id]);
       await audit(pool, ctx.session, c.active ? 'web_campaign_off' : 'web_campaign_on', { id: String(c.id), name: c.name }, ctx.ip);
       return [PATH, 'm', c.active ? 'Campaña apagada. Deja de salir en un minuto.' : 'Campaña activada. Sale en la web en un minuto.'];
+    },
+    async 'campaigns/device'(pool, ctx) {
+      const c = await get(pool, ctx.body.id), k = ctx.body.device;
+      if (!c || !['d', 'm'].includes(k)) return [PATH, 'e', 'Esa campaña no existe.'];
+      const on = shownOn(c); on[k] = !on[k];
+      const active = on.d || on.m, rules = { ...cleanRules(c.rules), ...(active ? { devices: on.d && on.m ? 'todos' : on.d ? 'd' : 'm' } : {}) };
+      const bad = active && !c.active ? problems(cleanDesign(c.design), rules) : [];
+      if (bad.length) return [`${EDITOR}?id=${c.id}`, 'e', bad.join(' ')];
+      await pool.query('UPDATE web_campaigns SET rules = $2, active = $3, activated_at = CASE WHEN $3 AND NOT active THEN now() ELSE activated_at END, updated_at = now() WHERE id = $1', [c.id, JSON.stringify(rules), active]);
+      await audit(pool, ctx.session, 'web_campaign_device', { id: String(c.id), name: c.name, ...on }, ctx.ip);
+      return [PATH, 'm', `«${c.name}» ${on[k] ? 'activada' : 'apagada'} en el ${k === 'm' ? 'móvil' : 'ordenador'}. Se nota en un minuto.`];
+    },
+    async 'campaigns/guide'(pool, ctx) {
+      const k = ctx.body.device, on = await guideSwitch(pool);
+      if (!['d', 'm'].includes(k)) return [PATH, 'e', 'No se ha podido cambiar.'];
+      on[k] = !on[k];
+      await pool.query('INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()', [GUIDE_KEY, JSON.stringify(on)]);
+      await audit(pool, ctx.session, 'guide_popup', on, ctx.ip);
+      return [PATH, 'm', `Ventana de la guía ${on[k] ? 'activada' : 'apagada'} en el ${k === 'm' ? 'móvil' : 'ordenador'}. Se nota en un minuto.`];
     },
     'campaigns/duplicate': change(`INSERT INTO web_campaigns (name, design, rules) SELECT left(name, 72) || ' (copia)', design, rules FROM web_campaigns WHERE id = $1 AND deleted_at IS NULL`, 'web_campaign_duplicated', 'Copia creada, apagada.'),
     'campaigns/delete': change('UPDATE web_campaigns SET deleted_at = now(), active = false WHERE id = $1 AND deleted_at IS NULL', 'web_campaign_deleted', 'Campaña borrada. Puedes recuperarla al final de la página.'),
