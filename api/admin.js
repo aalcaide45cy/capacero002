@@ -27,7 +27,7 @@ import { LIST_JS, READ_JS, SENDING_JS, TEMPLATES_JS, makeNewsletterAdmin } from 
 import { joinRedirect } from './_lib/messages/join.js';
 import { MESSAGES_JS, makeMessagesAdmin } from './_lib/messages/adminUi.js';
 import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
-import { btn, esc, head, icon, kpis, page, sectionOf } from './_lib/panel/layout.js';
+import { VIEW, btn, esc, head, icon, kpis, page, sectionOf } from './_lib/panel/layout.js';
 import { PINS_KEY, listPins, togglePin } from './_lib/panel/pins.js';
 
 const SESSION_HOURS = 12;
@@ -280,7 +280,7 @@ async function pageDashboard(pool, ctx) {
     ['messages', 'Copiar un mensaje privado', 'Para Instagram, TikTok…', '/admin/messages'],
     ['notifications', 'Enviar una notificación', 'Aviso push a los dispositivos', '/admin/notifications']
   ];
-  return `${head('Inicio', { sub: 'Lo pendiente, las cifras de hoy y los atajos a lo que más se usa.', actions: btn('Ver la web', { href: '/', ic: 'out', sec: true, blank: true }) })}${flashBox(ctx.query)}
+  return `${head('Inicio', { sub: 'Lo pendiente, las cifras de hoy y los atajos a lo que más se usa.', actions: btn('Ver la web', { href: '/', ic: 'eye', sec: true, view: 'capacero3d.com' }) })}${flashBox(ctx.query)}
   ${pins.length ? `<div class="card"><h2>Fijado por ti</h2><div class="quick fill">${pins.map(pinTile).join('')}</div></div>` : ''}
   <div class="card"><h2>Qué hacer</h2>${todo.length ? `<ul class="todo">${todo.map(([text, href, label]) => `<li><span class="t">${text}</span>${href ? `<span class="acts"><a href="${href}">${label}</a></span>` : ''}</li>`).join('')}</ul>` : '<p class="ok" style="margin:0">Nada pendiente.</p>'}</div>
   ${kpis([
@@ -325,7 +325,7 @@ async function pageVideos(pool, ctx) {
     <select aria-label="Estado"><option value="">Todos los estados</option>${Object.entries(VIDEO_VIEWS).map(([k, l]) => `<option value="${k}"${k === ver ? ' selected' : ''}>${l} (${num(count(k))})</option>`).join('')}</select>
     <select aria-label="Categoría"><option value="">Todas las categorías</option>${cats.map(c => `<option value="${esc(`c:${c}`)}">${esc(c)}</option>`).join('')}</select><span class="mut" data-count></span></div>
   <table class="rows" id="vids"><tr><th>Vídeo</th><th>Publicado</th><th class="num">Vistas</th><th></th></tr>
-  ${rows.map(v => `<tr data-row="|${esc(marks(v).join('|'))}|" data-find="${esc(`${v.title} ${v.category || ''}`)}"><td style="min-width:240px"><a class="t" href="/video/${esc(v.slug)}" target="_blank" rel="noopener">${esc(v.title)}</a>
+  ${rows.map(v => `<tr data-row="|${esc(marks(v).join('|'))}|" data-find="${esc(`${v.title} ${v.category || ''}`)}"><td style="min-width:240px"><a class="t" href="/video/${esc(v.slug)}" ${VIEW}>${esc(v.title)}</a>
     <div class="tags"><span class="tag">${esc(v.category || 'Sin categoría')}</span>${v.hidden ? '<span class="tag bad">Oculto</span>' : ''}${v.yt_public ? '' : '<span class="tag bad">No público en YouTube</span>'}${v.delay_hold ? '<span class="tag warn">Retenido</span>' : ''}${v.is_scheduled ? '<span class="tag">Programado</span>' : ''}${v.is_featured ? '<span class="tag ok">★ Destacado</span>' : ''}</div>
     <details style="margin-top:8px"><summary class="mut" style="cursor:pointer">Editar categoría y consejo</summary>
     <form method="post" action="/admin/videos/edit" style="max-width:420px"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}">
@@ -401,10 +401,10 @@ async function pageStats(pool) {
     ['messages', 'Enlace para hacerse miembro', 'Pulsaciones por red social', '/admin/messages#pulsaciones']
   ];
   return `${head('Estadísticas', { sub: 'Resumen del canal y de la web. Cada apartado guarda además sus propias cifras.' })}
-  <div class="card"><h2>Todas las estadísticas</h2><div class="quick two">${more.map(([ic, label, note, href, blank]) => `<a href="${href}"${blank ? ' target="_blank" rel="noopener"' : ''}>${icon(ic)}<span>${label}<small>${note}</small></span></a>`).join('')}</div></div>
+  <div class="card"><h2>Todas las estadísticas</h2><div class="quick two">${more.map(([ic, label, note, href, view]) => `<a href="${href}"${view ? ` ${VIEW} data-title="${label}"` : ''}>${icon(ic)}<span>${label}<small>${note}</small></span></a>`).join('')}</div></div>
   ${kpis([['Visualizaciones', num(tot.rows[0].v), 'en YouTube'], ['Me gusta', num(tot.rows[0].l)], ['Comentarios', num(tot.rows[0].c)], ['Visitas, 14 días', num(vis.rows.reduce((a, x) => a + Number(x.c), 0)), 'a la web'], ['Avisos push', num(subs.rows[0].active), 'dispositivos activos']])}
   <div class="card scroll"><h2>Vídeos más vistos</h2><table><tr><th>Vídeo</th><th class="num">Vistas</th><th class="num">Me gusta</th><th class="num">Comentarios</th></tr>
-  ${top.rows.map(x => `<tr><td><a class="t" href="/video/${esc(x.slug)}" target="_blank" rel="noopener">${esc(x.title)}</a></td><td class="num">${num(x.views)}</td><td class="num">${num(x.likes)}</td><td class="num">${num(x.comments)}</td></tr>`).join('')}</table></div>
+  ${top.rows.map(x => `<tr><td><a class="t" href="/video/${esc(x.slug)}" ${VIEW}>${esc(x.title)}</a></td><td class="num">${num(x.views)}</td><td class="num">${num(x.likes)}</td><td class="num">${num(x.comments)}</td></tr>`).join('')}</table></div>
   <div class="card scroll"><h2>Visitas a la web (14 días)</h2><table><tr><th>Día</th><th class="num">Visitas</th><th class="num">Visitantes</th></tr>${vis.rows.map(x => `<tr><td data-s="${new Date(x.d).getTime()}">${fmtDay(x.d)}</td><td class="num">${num(x.c)}</td><td class="num">${num(x.u)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay visitas registradas.</td></tr>'}</table></div>`;
 }
 
@@ -712,7 +712,7 @@ export default async function handler(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
-  res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`);
+  res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; frame-src 'self' https://www.youtube-nocookie.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`);
 
   if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
   const route = String(req.query.p || '').replace(/^\/+|\/+$/g, '');

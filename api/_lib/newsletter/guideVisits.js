@@ -112,7 +112,7 @@ export function makeGuideVisitsView({ esc, num, rate, top, listBar, row }) {
       pool.query(`SELECT to_char(${LOCAL}, 'DD/MM/YYYY') d, to_char(${LOCAL}, 'HH24:MI') h, v.*, y.title FROM guide_visits v LEFT JOIN videos y ON y.youtube_id = v.video WHERE ${where} ORDER BY v.at DESC LIMIT 500`, [days]),
       guidePeople(pool)
     ]);
-    const videoName = (id, title) => id ? `<a href="https://www.youtube.com/watch?v=${esc(id)}" target="_blank" rel="noopener">${esc(title || id)}</a>` : 'Sin vídeo indicado';
+    const videoName = (id, title) => id ? `<a href="https://www.youtube.com/watch?v=${esc(id)}" data-view="https://www.youtube-nocookie.com/embed/${esc(id)}?rel=0" target="_blank" rel="noopener">${esc(title || id)}</a>` : 'Sin vídeo indicado';
     const cameFrom = (v) => v.net ? `Mensaje de ${esc(NETWORKS[v.net] || v.net)}` : v.video ? videoName(v.video, v.title) : '';
     const reached = (v) => v.levels_at ? 'Fue a «Hazte miembro»' : v.downloaded_at ? 'Descargó la guía' : v.confirmed_at ? 'Confirmó' : v.sent_at ? 'Envió sus datos' : v.filled_at ? 'Empezó a escribir' : 'Solo la abrió';
     return `${top(URL_BASE, 'Quién pulsa capacero3d.com/guia, desde dónde y hasta dónde llega.')}
