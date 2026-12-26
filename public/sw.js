@@ -51,6 +51,7 @@ self.addEventListener('fetch', (event) => {
   if (
     url.origin !== location.origin ||
     url.pathname.startsWith('/api') ||
+    url.pathname.startsWith('/avisos/') ||
     url.pathname === '/admin' ||
     url.pathname.startsWith('/admin/') ||
     url.search.includes('timestamp=')

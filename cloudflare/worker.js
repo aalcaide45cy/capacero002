@@ -63,6 +63,14 @@ async function callApi(request, env, ctx) {
   if (cacheable) {
     const hit = await caches.default.match(request);
     if (hit) return hit;
+    // Los navegadores piden los vídeos por trozos, y un trozo no se puede guardar: se guarda entero y se sirve el trozo desde aquí, sin volver a la base de datos.
+    if (request.headers.has('range') && new URL(request.url).pathname.startsWith('/avisos/m/')) {
+      const whole = await apiServer(env).fetch(new Request(request.url));
+      if (whole.status !== 200) return whole;
+      await caches.default.put(request.url, whole);
+      const part = await caches.default.match(request);
+      if (part) return part;
+    }
   }
   // Lugar aproximado de la visita, solo para el enlace de la guía. Se pisa lo que mande el navegador.
   const headers = new Headers(request.headers);

@@ -11,7 +11,9 @@ export default function CookieBanner() {
     useEffect(() => {
         // El teleprompter (/tp, /tp/monitor, /tp/monitor-obs) no lleva aviso: sin permiso, tampoco se mide nada
         const p = window.location.pathname;
-        if (!getConsent() && p !== '/tp' && !p.startsWith('/tp/')) setShowBanner(true);
+        // Tampoco la vista previa de una campaña dentro del panel (/?aviso=…): taparía lo que se está mirando
+        const preview = window.self !== window.top && new URLSearchParams(window.location.search).has('aviso');
+        if (!preview && !getConsent() && p !== '/tp' && !p.startsWith('/tp/')) setShowBanner(true);
         return onOpenCookieSettings(() => setShowBanner(true));
     }, []);
 

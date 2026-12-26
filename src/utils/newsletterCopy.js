@@ -3,7 +3,7 @@
 export const CONSENT_COPY = 'Acepto recibir emails de Capa Cero 3D, según la política de privacidad';
 
 // Recuentos de Estadísticas: de dónde viene el alta y los pasos que cuenta el navegador, en orden.
-export const SIGNUP_PLACES = { 'web: portada': 'linea', 'web: ventana': 'ventana', 'web: guia': 'enlace' };
+export const SIGNUP_PLACES = { 'web: portada': 'linea', 'web: ventana': 'ventana', 'web: guia': 'enlace', 'web: campaña': 'campana' };
 // Quien se apunta desde aquí lo hace por la guía: el email de confirmación se lo recuerda.
 export const GUIDE_SOURCE = 'web: ventana';
 /** Página /guia, el enlace que va en los vídeos de YouTube. */

@@ -259,7 +259,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     return `<div class="card scroll" id="captacion"><h2>Cómo se apunta la gente en la web</h2>
   <p>${[[0, 'Todo'], [7, '7 días'], [30, '30 días'], [90, '90 días']].map(([d, l]) => d === days ? `<b>${l}</b>` : `<a href="${BACK}/stats?dias=${d}#captacion">${l}</a>`).join(' · ')}</p>
   <table><tr><th>Dónde</th><th>La ven</th><th>La abren</th><th>Empiezan a escribir</th><th>Envían el formulario</th><th>Confirman</th><th>La cierran</th></tr>
-  ${[['linea', 'Línea del buscador'], ['ventana', 'Ventana'], ['enlace', 'Enlace de la guía (YouTube)']].map(([k, l]) => { const r = sum(k); return `<tr><td>${l}</td><td>${num(r.view)}</td>${['open', 'fill', 'sent', 'confirm', 'close'].map(s => cell(r, s)).join('')}</tr>`; }).join('')}</table>
+  ${[['linea', 'Línea del buscador'], ['ventana', 'Ventana'], ['campana', 'Campañas'], ['enlace', 'Enlace de la guía (YouTube)']].map(([k, l]) => { const r = sum(k); return `<tr><td>${l}</td><td>${num(r.view)}</td>${['open', 'fill', 'sent', 'confirm', 'close'].map(s => cell(r, s)).join('')}</tr>`; }).join('')}</table>
   <p>Altas confirmadas en total: <b>${num(total)}</b></p>
   <p class="mut">La tabla solo cuenta a quien aceptó las cookies, sin guardar quién es. El total incluye a todos. Quien pulsa el enlace de la guía se ve entero en <a href="${BACK}/guide">Enlace de la guía</a>.</p></div>
   <div class="card scroll"><h2>Por frase</h2><p class="mut">Con pocas visitas, el porcentaje engaña: compara frases cuando cada una se haya visto al menos 100 veces.</p>

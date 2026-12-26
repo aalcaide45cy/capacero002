@@ -17,7 +17,7 @@ test('cada pantalla sabe a qué apartado del menú pertenece', () => {
   assert.equal(sectionOf('no-existe'), '');
   const routes = NAV.flatMap(g => g.items.map(([p]) => p));
   assert.equal(new Set(routes).size, routes.length, 'ningún apartado repetido');
-  assert.equal(routes.length, 13);
+  assert.equal(routes.length, 14);
 });
 
 test('el menú marca el apartado actual, agrupa y avisa con un número', () => {

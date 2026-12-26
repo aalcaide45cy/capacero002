@@ -219,3 +219,6 @@ a, button {
     animation: none;
   }
 }
+
+/* Fondo oscuro detrás de una campaña (SiteCampaign.jsx) */
+@keyframes campaign-fade { from { opacity: 0; } }

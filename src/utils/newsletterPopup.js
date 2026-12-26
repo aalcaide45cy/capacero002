@@ -13,3 +13,10 @@ export const stopPopup = () => { try { localStorage.setItem(KEY, 'done'); } catc
 
 /** Segundos en la página antes de que salga. Nunca al entrar: Google penaliza las ventanas que tapan la página nada más llegar. */
 export const POPUP_AFTER = 8;
+
+const inView = (el) => {
+  const r = el.getBoundingClientRect();
+  return r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
+};
+/** Las normas de YouTube no dejan tapar el reproductor, y a quien ya está escribiendo en la línea del buscador no se le interrumpe. */
+export const covered = () => [...document.querySelectorAll('iframe[src*="youtube"], #newsletter form')].some(inView);
