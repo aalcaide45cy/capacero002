@@ -24,6 +24,7 @@ import { makeSubscribersAdmin } from './_lib/newsletter/subscribersUi.js';
 import { CALENDAR_JS } from './_lib/newsletter/calendarUi.js';
 import { getConfig } from './_lib/newsletter/config.js';
 import { LIST_JS, READ_JS, SENDING_JS, TEMPLATES_JS, makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
+import { EDITOR_CSS, EDITOR_JS, OLD_WRITE_JS } from './_lib/newsletter/editorUi.js';
 import { joinRedirect } from './_lib/messages/join.js';
 import { MESSAGES_JS, makeMessagesAdmin } from './_lib/messages/adminUi.js';
 import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
@@ -274,7 +275,7 @@ async function pageDashboard(pool, ctx) {
   const checks = configChecks(), bad = checks.filter(([, ok]) => !ok).length;
   const quick = [
     ['videos', 'Añadir un vídeo', 'Pegando su enlace de YouTube', '/admin/videos#nuevo'],
-    ['emails', 'Escribir un email', 'A todos o a la lista del curso', '/admin/emails#escribir'],
+    ['emails', 'Escribir un email', 'A todos o a la lista del curso', '/admin/emails/editor'],
     ['subscribers', 'Emails enviados', 'Los que ya han salido y tus borradores', '/admin/emails#enviados'],
     ['calendar', 'Calendario de emails', 'Qué sale cada día', '/admin/emails/calendar'],
     ['messages', 'Copiar un mensaje privado', 'Para Instagram, TikTok…', '/admin/messages'],
@@ -763,6 +764,7 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, pins: next.pins.map((x) => x.href) });
       }
       if (route === 'password') return await handlePassword(pool, req, res, nonce, ctx);
+      if (route === 'emails/render') return await NEWSLETTER.render(pool, ctx, res);
       const action = POST_ACTIONS[route];
       if (!action) return res.status(404).send('No encontrado');
       const [to, kind, msg] = await action(pool, ctx);
@@ -792,8 +794,8 @@ export default async function handler(req, res) {
     ctx.pins = pins;
     if (!(route in views)) return page(res, 'No encontrado', `${head('No encontrado', { sub: 'Esa pantalla no existe.', actions: btn('Ir a Inicio', { href: '/admin' }) })}`, { nonce, session, status: 404, route, badges });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? [LIST_JS, SENDING_JS] : route === 'emails/calendar' ? CALENDAR_JS : ['videos', 'emails/stats', 'emails/guide', 'emails/web'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
-    return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? [].concat(script, READ_JS) : script, route, badges, pins });
+    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? [OLD_WRITE_JS, LIST_JS, SENDING_JS] : route === 'emails/calendar' ? CALENDAR_JS : route === 'emails/editor' ? EDITOR_JS : ['videos', 'emails/stats', 'emails/guide', 'emails/web'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
+    return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? [].concat(script, READ_JS) : script, css: route === 'emails/editor' ? EDITOR_CSS : '', route, badges, pins });
   } catch (err) {
     console.error('admin error:', err);
     return page(res, 'Error', '<div class="card"><h1>Algo ha fallado</h1><p>Revisa los registros del servidor.</p></div>', { nonce, status: 500, nav: false });

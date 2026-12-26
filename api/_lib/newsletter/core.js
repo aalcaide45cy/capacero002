@@ -81,9 +81,13 @@ export function fillName(text, name) {
   return n ? String(text).replaceAll('{nombre}', n) : String(text).replace(/,?\s*\{nombre\}/g, '');
 }
 
-// ---------- Texto del editor: párrafos, ## títulos, listas con -, **negrita** y [enlaces](https://...) ----------
+// ---------- Texto del editor: párrafos, ## títulos, listas con -, **negrita**, [enlaces](https://...), [[botones]](https://...),
+// ![imágenes](/email/...), --- (una línea) y {miembros} (el recuadro «Hazte miembro» en ese punto). Cada bloque va separado por una línea en blanco. ----------
 const LINK = /\[([^\]\n]+)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)/g;
 const BUTTON = /^\[\[([^\]\n]+)\]\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/;
+const IMAGE = /^!\[([^\]\n]*)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/;
+const RULE = /^-{3,}$/;
+export const MEMBERS_MARK = /^[ \t]*\{miembros\}[ \t]*$/m;
 const absolute = (url) => { const u = url.startsWith('/') ? MAIL_BASE + url : url; return u === GUIDE_URL ? guideLink() : u; };
 function inline(text) {
   let out = '', last = 0;
@@ -94,17 +98,22 @@ function inline(text) {
   }
   return out + plain(text.slice(last));
 }
-export function bodyToHtml(body) {
+/** `members`: el recuadro «Hazte miembro» ya montado, para ponerlo donde el texto diga {miembros}. Sin él, esa marca no deja nada. */
+export function bodyToHtml(body, { members = '' } = {}) {
   return String(body || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map(b => b.trim()).filter(Boolean).map(block => {
     const lines = block.split('\n');
-    const cta = BUTTON.exec(block);
+    const cta = BUTTON.exec(block), img = IMAGE.exec(block);
+    if (block === '{miembros}') return members;
+    if (RULE.test(block)) return '<hr style="border:0;border-top:1px solid #e5e7eb;margin:26px 0">';
+    if (img) return `<p style="margin:0 0 20px"><img src="${esc(absolute(img[2]))}" width="548" alt="${esc(img[1])}" style="display:block;width:100%;max-width:548px;height:auto;border:0;border-radius:10px"></p>`;
     if (cta) return `<p style="margin:0 0 20px">${button(absolute(cta[2]), cta[1])}</p>`;
     if (lines.length === 1 && /^##\s+/.test(block)) return `<h2 style="font-size:19px;line-height:1.35;margin:26px 0 10px;color:#111827">${inline(block.replace(/^##\s+/, ''))}</h2>`;
     if (lines.every(l => /^[-*]\s+/.test(l))) return `<ul style="margin:0 0 16px;padding-left:22px">${lines.map(l => `<li style="margin:0 0 6px">${inline(l.replace(/^[-*]\s+/, ''))}</li>`).join('')}</ul>`;
     return `<p style="margin:0 0 16px">${lines.map(inline).join('<br>')}</p>`;
-  }).join('\n');
+  }).filter(Boolean).join('\n');
 }
-export const bodyToText = (body) => String(body || '').replace(/\r\n?/g, '\n').replace(/\[\[([^\]\n]+)\]\]/g, '[$1]').replace(LINK, (_, t, u) => `${t} (${absolute(u)})`).replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/^##\s+/gm, '').trim();
+export const bodyToText = (body, { members = '' } = {}) => String(body || '').replace(/\r\n?/g, '\n').replace(/^!\[[^\]\n]*\]\([^\s)]+\)[ \t]*$/gm, '').replace(/^-{3,}[ \t]*$/gm, '')
+  .replace(new RegExp(MEMBERS_MARK.source, 'gm'), () => members).replace(/\n{3,}/g, '\n\n').replace(/\[\[([^\]\n]+)\]\]/g, '[$1]').replace(LINK, (_, t, u) => `${t} (${absolute(u)})`).replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/^##\s+/gm, '').trim();
 
 const button = (url, label) => `<a href="${esc(url)}" style="display:inline-block;background:#0b6fb8;color:#ffffff;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">${esc(label)}</a>`;
 
@@ -146,7 +155,8 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   // Una felicitación es solo eso: su imagen no enlaza y el recuadro de miembros es siempre el más neutro, o ninguno si ya lleva su propia oferta.
   const greeting = String(campaign.image || '').startsWith('/email/fiestas-');
   const guide = String(campaign.image || '').startsWith('/email/guia-');
-  const mention = members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) && !campaign.body.includes(JOIN_URL) ? (greeting || guide ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
+  const placed = MEMBERS_MARK.test(campaign.body); // el recuadro va donde lo puso quien escribió el email, y no se repite al final
+  const mention = placed || (members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) && !campaign.body.includes(JOIN_URL)) ? (greeting || guide ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
   const membersUrl = youtubeUrl(MEMBERS_VIDEO.youtube_id);
   const fill = (t) => fillName(t, name);
   const url = video && youtubeUrl(video.youtube_id);
@@ -156,7 +166,10 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const cardText = video ? `${video.title}\n${url}${video.sponsored ? `\n${ad}` : ''}` : '';
   const [before, ...rest] = fill(campaign.body).replace(/\r\n?/g, '\n').split(/^\s*\{video\}\s*$/m);
   const after = rest.join('\n\n');
-  let content = bodyToHtml(before) + card + bodyToHtml(after) + (mention ? `<div style="margin:28px 0 0;padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(JOIN_URL)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '');
+  const box = (margin) => mention ? `<div style="margin:${margin};padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(JOIN_URL)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '';
+  const boxText = mention ? `${mention[0]}\n${mention[1]}\nHazte miembro: ${JOIN_URL}` : '';
+  const inBody = { members: box('8px 0 24px') }, inText = { members: boxText };
+  let content = bodyToHtml(before, inBody) + card + bodyToHtml(after, inBody) + (placed ? '' : box('28px 0 0'));
   const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? MAIL_BASE + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : guide ? 'Guía «¿Por qué ha fallado?»' : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
   let hero = picture && !greeting ? `<a href="${esc(guide ? guideLink() : membersUrl)}">${picture}</a>` : picture;
   if (delivery) {
@@ -172,7 +185,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
       preheader: fill(campaign.preheader), hero, content,
       footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad</a>`
     }),
-    text: `${[bodyToText(before), cardText, bodyToText(after), mention && `${mention[0]}\n${mention[1]}\nHazte miembro: ${JOIN_URL}`].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
+    text: `${[bodyToText(before, inText), cardText, bodyToText(after, inText), !placed && boxText].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
   };
 }
 
