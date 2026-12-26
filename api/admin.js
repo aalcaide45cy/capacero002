@@ -25,6 +25,7 @@ import { CALENDAR_JS } from './_lib/newsletter/calendarUi.js';
 import { getConfig } from './_lib/newsletter/config.js';
 import { LIST_JS, READ_JS, SENDING_JS, TEMPLATES_JS, makeNewsletterAdmin } from './_lib/newsletter/adminUi.js';
 import { EDITOR_CSS, EDITOR_JS, OLD_WRITE_JS } from './_lib/newsletter/editorUi.js';
+import { BACKUP_JS, makeBackupAdmin } from './_lib/backup/adminUi.js';
 import { joinRedirect } from './_lib/messages/join.js';
 import { MESSAGES_JS, makeMessagesAdmin } from './_lib/messages/adminUi.js';
 import { CAMPAIGNS_SCRIPT, LIST_CSS as CAMPAIGNS_CSS, makeCampaignsAdmin } from './_lib/campaigns/adminUi.js';
@@ -249,7 +250,7 @@ const configChecks = () => [
 
 async function pageDashboard(pool, ctx) {
   const pins = ctx.pins || [];
-  const [v, s, n, r, d, q, live, col, subs, mem, auto] = await Promise.all([
+  const [v, s, n, r, d, q, live, col, subs, mem, auto, backup] = await Promise.all([
     pool.query(`SELECT count(*) total, coalesce(sum(views) FILTER (WHERE NOT hidden AND yt_public),0) views, max(published_at) last,
       count(*) FILTER (WHERE NOT hidden AND NOT is_short AND yt_public AND NOT delay_hold) visible,
       count(*) FILTER (WHERE NOT hidden AND yt_public AND delay_hold) held,
@@ -264,12 +265,14 @@ async function pageDashboard(pool, ctx) {
     safe(pool.query(`SELECT count(*)::int n FROM collaborations WHERE status = 'new'`)),
     safe(pool.query(`SELECT count(*)::int n FROM subscribers s WHERE ${CAN_RECEIVE}`)),
     safe(pool.query(`SELECT count(*)::int n FROM yt_members WHERE status = 'active'`)),
-    safe(getConfig(pool))
+    safe(getConfig(pool)),
+    safe(BACKUPS.todo(pool))
   ]);
   const run = r.rows[0], t = v.rows[0];
   const missing = searchesWithoutResults(q.rows, live.rows);
   const fresh = col?.rows[0].n || 0;
   const todo = [
+    backup,
     fresh && [`<a href="/admin/collaborations">${plural(fresh, 'mensaje nuevo', 'mensajes nuevos')}</a> en Colaboraciones.`, '/admin/collaborations', 'Leer'],
     Number(t.uncategorized) && [`<a href="/admin/videos?ver=sincat">${plural(t.uncategorized, 'vídeo sin categoría', 'vídeos sin categoría')}</a>: ponles una para que se sumen a su curso.`, '/admin/videos?ver=sincat', 'Ver cuáles'],
     Number(t.held) && [`<a href="/admin/videos?ver=retenido">${plural(t.held, 'vídeo retenido', 'vídeos retenidos')}</a>: sale solo al cumplirse el retraso, o ya con «Publicar ya».`, '/admin/videos?ver=retenido', 'Verlos'],
@@ -442,7 +445,8 @@ async function pageSettings(pool, ctx) {
   <div class="card"><h2>Otros ajustes</h2><p class="mut">Están junto a lo que cambian.</p><div class="quick">
     <a href="/admin/emails/calendar#ajustes">${icon('calendar')}<span>Newsletter<small>Días, hora, tope semanal y pausas</small></span></a>
     <a href="/admin/tools">${icon('tools')}<span>Herramientas<small>Quién puede usar cada una</small></span></a>
-    <a href="/admin/members">${icon('members')}<span>Miembros<small>Conexión con el canal e invitados</small></span></a></div></div>
+    <a href="/admin/members">${icon('members')}<span>Miembros<small>Conexión con el canal e invitados</small></span></a>
+    <a href="/admin/settings/backups">${icon('audit')}<span>Copias de seguridad<small>La base de datos, cada noche en tu Google Drive</small></span></a></div></div>
   <div class="card"><h2>Estado de la configuración</h2><ul class="state">${configChecks().map(([l, ok]) => `<li${ok ? '' : ' class="no"'}><span>${esc(l)}${ok ? '' : ' <span class="bad">· falta</span>'}</span></li>`).join('')}</ul></div>
   <div class="card"><h2>Seguridad</h2><p class="mut">Sesión de ${esc(ctx.session.email)}. Cada dispositivo pide entrar de nuevo a los ${SESSION_DAYS} días.</p>
     <div class="acts left"><a href="/admin/password">Cambiar la contraseña</a><a href="/admin/audit">Ver la auditoría</a>
@@ -523,8 +527,10 @@ const NEWSLETTER = makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit });
 const MESSAGES = makeMessagesAdmin({ esc, num, flashBox, audit });
 const CAMPAIGNS = makeCampaignsAdmin({ esc, num, flashBox, audit });
 const SUBSCRIBERS = makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit });
+const BACKUPS = makeBackupAdmin({ esc, fmtDate, num, flashBox, audit });
 
 const POST_ACTIONS = {
+  ...BACKUPS.actions,
   ...CAMPAIGNS.actions,
   ...ACCESS.actions,
   ...NEWSLETTER.actions,
@@ -801,14 +807,14 @@ export default async function handler(req, res) {
 
     if (route === 'campaigns/data') return await CAMPAIGNS.data(pool, ctx, res);
 
-    const views = { ...CAMPAIGNS.views, ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
+    const views = { ...BACKUPS.views, ...CAMPAIGNS.views, ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     // Un trozo de pantalla que se pide solo para refrescarlo no necesita el menú.
     const partial = Boolean(ctx.query.parte);
     const [badges, pins] = partial ? [{}, []] : await Promise.all([navBadges(pool), safe(getSetting(pool, PINS_KEY, [])).then(listPins)]);
     ctx.pins = pins;
     if (!(route in views)) return page(res, 'No encontrado', `${head('No encontrado', { sub: 'Esa pantalla no existe.', actions: btn('Ir a Inicio', { href: '/admin' }) })}`, { nonce, session, status: 404, route, badges });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? [OLD_WRITE_JS, LIST_JS, SENDING_JS] : route === 'emails/calendar' ? CALENDAR_JS : route === 'emails/editor' ? EDITOR_JS : ['videos', 'emails/stats', 'emails/guide', 'emails/web'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
+    const script = route === 'settings/backups' ? BACKUP_JS : route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? [OLD_WRITE_JS, LIST_JS, SENDING_JS] : route === 'emails/calendar' ? CALENDAR_JS : route === 'emails/editor' ? EDITOR_JS : ['videos', 'emails/stats', 'emails/guide', 'emails/web'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
     return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? [].concat(script, READ_JS) : script, src: route.startsWith('campaigns') ? CAMPAIGNS_SCRIPT : '', css: route === 'emails/editor' ? EDITOR_CSS : route === 'campaigns' ? CAMPAIGNS_CSS : route === 'campaigns/editor' ? COMPOSER_CSS : '', route, badges, pins });
   } catch (err) {
     console.error('admin error:', err);

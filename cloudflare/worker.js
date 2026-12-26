@@ -118,9 +118,16 @@ export default {
 
   // Sustituye a los crons de Vercel: misma ruta y misma clave.
   async scheduled(event, env) {
-    const res = await apiServer(env).fetch(`${SITE}/api/cron-sync`, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } });
-    const body = await res.text();
-    if (!res.ok) throw new Error(`cron-sync HTTP ${res.status}: ${body.slice(0, 200)}`);
-    console.log('cron-sync', body.slice(0, 1000));
+    const run = async (path) => {
+      const res = await apiServer(env).fetch(SITE + path, { headers: { Authorization: `Bearer ${env.CRON_SECRET}` } });
+      const body = await res.text();
+      if (!res.ok) throw new Error(`${path} HTTP ${res.status}: ${body.slice(0, 200)}`);
+      console.log(path, body.slice(0, 1000));
+    };
+    try {
+      await run('/api/cron-sync');
+    } finally {
+      await run('/api/cron-sync?tarea=copia'); // copia nocturna de la base: solo hace algo cuando toca
+    }
   }
 };

@@ -11,6 +11,7 @@ import { runAuto } from './_lib/newsletter/auto.js';
 import { collectBounces } from './_lib/newsletter/bounces.js';
 import { getConfig } from './_lib/newsletter/config.js';
 import { purgeRequests } from './_lib/newsletter/handler.js';
+import { backupIfDue } from './_lib/backup/run.js';
 import { syncMembersIfDue } from './_lib/access/members.js';
 
 export default async function handler(req, res) {
@@ -22,6 +23,8 @@ export default async function handler(req, res) {
   }
   const started = Date.now();
   try {
+    // La copia de la base va en su propia llamada: Cloudflare limita las peticiones de cada una y las de Google Drive no deben quitárselas al resto.
+    if (req.query?.tarea === 'copia') return res.status(200).json({ ok: true, copia: await backupIfDue(getPool()) });
     // El planificador llama cada hora; la frecuencia real la elige el administrador en el panel (Ajustes).
     const pool = getPool();
     // Miembros del canal: una vez al día (o en cuanto la última vez falló). Si hay fallo no se quita ningún acceso.
