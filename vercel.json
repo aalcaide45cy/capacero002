@@ -451,6 +451,10 @@
             "destination": "/api/admin?p=newsletter/:path*"
         },
         {
+            "source": "/avisos/:path*",
+            "destination": "/api/admin?p=avisos/:path*"
+        },
+        {
             "source": "/unirme/:path*",
             "destination": "/api/admin?p=unirme/:path*"
         },

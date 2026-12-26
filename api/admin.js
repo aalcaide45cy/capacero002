@@ -27,6 +27,8 @@ import { LIST_JS, READ_JS, SENDING_JS, TEMPLATES_JS, makeNewsletterAdmin } from 
 import { EDITOR_CSS, EDITOR_JS, OLD_WRITE_JS } from './_lib/newsletter/editorUi.js';
 import { joinRedirect } from './_lib/messages/join.js';
 import { MESSAGES_JS, makeMessagesAdmin } from './_lib/messages/adminUi.js';
+import { CAMPAIGNS_SCRIPT, LIST_CSS as CAMPAIGNS_CSS, makeCampaignsAdmin } from './_lib/campaigns/adminUi.js';
+import { COMPOSER_CSS } from './_lib/campaigns/composerCss.js';
 import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
 import { VIEW, btn, esc, head, icon, kpis, page, sectionOf } from './_lib/panel/layout.js';
 import { PINS_KEY, listPins, togglePin } from './_lib/panel/pins.js';
@@ -519,9 +521,11 @@ async function addVideo(pool, ctx) {
 const ACCESS = makeAccessAdmin({ esc, fmtDate, num, flashBox, audit });
 const NEWSLETTER = makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit });
 const MESSAGES = makeMessagesAdmin({ esc, num, flashBox, audit });
+const CAMPAIGNS = makeCampaignsAdmin({ esc, num, flashBox, audit });
 const SUBSCRIBERS = makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit });
 
 const POST_ACTIONS = {
+  ...CAMPAIGNS.actions,
   ...ACCESS.actions,
   ...NEWSLETTER.actions,
   ...SUBSCRIBERS.actions,
@@ -705,6 +709,11 @@ export default async function handler(req, res) {
     const { newsletterHandler } = await import('./_lib/newsletter/handler.js');
     return newsletterHandler(req, res, qroute, { pool: getPool() });
   }
+  // Campañas de la web: las activas, sus fotos y vídeos, y el recuento (públicas, sin sesión).
+  if (qroute.startsWith('avisos/')) {
+    const { campaignsHandler } = await import('./_lib/campaigns/store.js');
+    return campaignsHandler(req, res, qroute, { pool: getPool() });
+  }
   // Enlace corto para hacerse miembro: cuenta la pulsación y redirige a YouTube.
   if (qroute === 'unirme' || qroute.startsWith('unirme/')) return joinRedirect(req, res, qroute.slice(7), getPool);
   const nonce = crypto.randomBytes(16).toString('base64');
@@ -714,7 +723,7 @@ export default async function handler(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
-  res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; frame-src 'self' https://www.youtube-nocookie.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`);
+  res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'self' https://www.youtube-nocookie.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`);
 
   if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
   const route = String(req.query.p || '').replace(/^\/+|\/+$/g, '');
@@ -767,6 +776,7 @@ export default async function handler(req, res) {
       }
       if (route === 'password') return await handlePassword(pool, req, res, nonce, ctx);
       if (route === 'emails/render') return await NEWSLETTER.render(pool, ctx, res);
+      if (Object.hasOwn(CAMPAIGNS.json, route)) return await CAMPAIGNS.json[route](pool, ctx, res);
       const action = POST_ACTIONS[route];
       if (!action) return res.status(404).send('No encontrado');
       const [to, kind, msg] = await action(pool, ctx);
@@ -789,7 +799,9 @@ export default async function handler(req, res) {
     if (route === 'emails/guide-export' && req.method === 'GET') return await NEWSLETTER.exportGuide(pool, ctx, res);
     if (route === 'emails/preview' && req.method === 'GET') return await NEWSLETTER.preview(pool, req, res);
 
-    const views = { ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
+    if (route === 'campaigns/data') return await CAMPAIGNS.data(pool, ctx, res);
+
+    const views = { ...CAMPAIGNS.views, ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     // Un trozo de pantalla que se pide solo para refrescarlo no necesita el menú.
     const partial = Boolean(ctx.query.parte);
     const [badges, pins] = partial ? [{}, []] : await Promise.all([navBadges(pool), safe(getSetting(pool, PINS_KEY, [])).then(listPins)]);
@@ -797,7 +809,7 @@ export default async function handler(req, res) {
     if (!(route in views)) return page(res, 'No encontrado', `${head('No encontrado', { sub: 'Esa pantalla no existe.', actions: btn('Ir a Inicio', { href: '/admin' }) })}`, { nonce, session, status: 404, route, badges });
     const body = await views[route](pool, ctx);
     const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? [OLD_WRITE_JS, LIST_JS, SENDING_JS] : route === 'emails/calendar' ? CALENDAR_JS : route === 'emails/editor' ? EDITOR_JS : ['videos', 'emails/stats', 'emails/guide', 'emails/web'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
-    return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? [].concat(script, READ_JS) : script, css: route === 'emails/editor' ? EDITOR_CSS : '', route, badges, pins });
+    return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? [].concat(script, READ_JS) : script, src: route.startsWith('campaigns') ? CAMPAIGNS_SCRIPT : '', css: route === 'emails/editor' ? EDITOR_CSS : route === 'campaigns' ? CAMPAIGNS_CSS : route === 'campaigns/editor' ? COMPOSER_CSS : '', route, badges, pins });
   } catch (err) {
     console.error('admin error:', err);
     return page(res, 'Error', '<div class="card"><h1>Algo ha fallado</h1><p>Revisa los registros del servidor.</p></div>', { nonce, status: 500, nav: false });

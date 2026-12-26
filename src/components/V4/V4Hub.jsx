@@ -7,7 +7,7 @@ import V4StickySubscribe from './V4StickySubscribe';
 import V4Footer from './V4Footer';
 import V4CircuitBackground from './V4CircuitBackground';
 import V4InstallModal from './V4InstallModal';
-import NewsletterPopup from './NewsletterPopup';
+import SiteCampaign from './SiteCampaign';
 import CollaborationModal from '../CollaborationModal';
 import { loadV4Videos, getInitialV4Videos } from '../../utils/loadV4Videos';
 import { loadMakerWorldModels } from '../../utils/loadMakerWorldModels';
@@ -345,7 +345,7 @@ export default function V4Hub() {
         onClose={() => setIsInstallModalOpen(false)}
       />
 
-      {__NEWSLETTER__ && <NewsletterPopup paused={Boolean(selectedVideoModal || isCollaborationOpen || isInstallModalOpen)} />}
+      {__NEWSLETTER__ && <SiteCampaign paused={Boolean(selectedVideoModal || isCollaborationOpen || isInstallModalOpen)} />}
 
     </div>
   );

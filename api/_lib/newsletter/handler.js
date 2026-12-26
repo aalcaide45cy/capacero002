@@ -10,6 +10,8 @@ import { enqueue } from './guide.js';
 import { confirmVisit, laterVisit, markVisit, visitId } from './guideVisits.js';
 import { confirmTrail, openTrail } from './webTrail.js';
 import { badEmail } from '../emailDomain.js';
+import { CAMPAIGN_SOURCE } from '../../../src/campaign/model.js';
+import { campaignId, countStep } from '../campaigns/store.js';
 import { CONSENT_COPY, GUIDE_LINK_SOURCE, GUIDE_SOURCE, LINE_HOOKS } from '../../../src/utils/newsletterCopy.js';
 import { JOIN_URL } from '../access/core.js';
 import { ORIGINS } from '../origins.js';
@@ -55,18 +57,19 @@ async function subscribe(pool, req, res) {
   if (await badEmail(email)) return res.status(400).json({ ok: false, error: 'email' });
 
   const interests = INTERESTS.filter(i => Array.isArray(b.interests) && b.interests.includes(i));
-  const token = randomToken(32);
+  const token = randomToken(32), campaign = b.source === CAMPAIGN_SOURCE ? campaignId(b.campaign?.id) : null;
   const { rows } = await pool.query(
-    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted, visit) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true, visitId(b.visit?.id)]);
+    `INSERT INTO newsletter_requests (email, first_name, interests, source, token_hash, ip_hash, tracking, hook, counted, visit, campaign_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+    [email, name, interests, oneLine(b.source, 60) || 'web', sha256(token), ipHash, b.tracking === true, LINE_HOOKS.includes(b.hook) ? b.hook : null, b.counted === true, visitId(b.visit?.id), campaign]);
   try {
-    await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso'), guide: [GUIDE_SOURCE, GUIDE_LINK_SOURCE].includes(b.source) }) });
+    await sendMail({ to: email, ...confirmEmail(`${MAIL_BASE}/newsletter/confirmar?t=${token}`, { course: interests.includes('curso'), guide: [GUIDE_SOURCE, GUIDE_LINK_SOURCE, CAMPAIGN_SOURCE].includes(b.source) }) });
   } catch (err) {
     console.error('newsletter confirm mail error:', err.message);
     await pool.query('DELETE FROM newsletter_requests WHERE id = $1', [rows[0].id]);
     return res.status(502).json({ ok: false, error: 'correo' });
   }
   await openTrail(pool, req, b.trail, rows[0].id).catch(err => console.error('web trail error:', err.message));
+  if (campaign && b.counted === true) await countStep(pool, campaign, 'sent', b.campaign.device).catch(err => console.error('campaign stats error:', err.message));
   if (b.visit) await markVisit(pool, req, b.visit, 'sent').catch(err => console.error('guide visit error:', err.message));
   return res.status(200).json({ ok: true });
 }
@@ -95,6 +98,7 @@ async function confirm(pool, req, res) {
     [r.id, `Formulario web con confirmación por email: «${CONSENT_COPY}»`, `Formulario web: «${CONSENT_COPY}»`]);
   const place = placeOf(r.source), hook = r.hook || '';
   await addCounts(pool, ['total', ...(r.counted ? ['confirm'] : [])].map(step => ({ place, step, hook }))).catch(err => console.error('newsletter stats error:', err.message));
+  if (s && r.campaign_id) await Promise.all(['total', ...(r.counted ? ['confirm'] : [])].map(step => countStep(pool, r.campaign_id, step))).catch(err => console.error('campaign stats error:', err.message));
   // Desde aquí la visita va con el suscriptor y se borra con su baja: que no quede copia en sus peticiones.
   if (r.visit) await Promise.all([confirmVisit(pool, r.visit), pool.query('UPDATE newsletter_requests SET visit = NULL WHERE lower(email) = lower($1)', [r.email])]).catch(err => console.error('guide visit error:', err.message));
   if (s) await confirmTrail(pool, r.id, s.id).catch(err => console.error('web trail error:', err.message));

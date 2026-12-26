@@ -12,7 +12,7 @@ import { NextVideoCard, RejectedCookiesNotice, ResumeNotice, VideoChannelButtons
 import VideoDescription from './VideoDescription';
 import V4CircuitBackground from './V4CircuitBackground';
 import V4Footer from './V4Footer';
-import NewsletterPopup from './NewsletterPopup';
+import SiteCampaign from './SiteCampaign';
 
 function formatCounter(num) {
   if (num === undefined || num === null || isNaN(num) || num <= 0) return '0';
@@ -427,7 +427,7 @@ export default function V4VideoPage() {
       </main>
 
       <V4Footer />
-      {__NEWSLETTER__ && <NewsletterPopup />}
+      {__NEWSLETTER__ && <SiteCampaign page="video" />}
     </div>
   );
 }

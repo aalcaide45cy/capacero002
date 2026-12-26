@@ -6,6 +6,7 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp
 const ICONS = {
   '': '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   videos: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/>',
+  campaigns: '<path d="M3 10v4a1 1 0 0 0 1 1h3l8 4.5V4.5L7 9H4a1 1 0 0 0-1 1z"/><path d="M7 15l1.5 5h2.5l-1-4M18.5 9a4 4 0 0 1 0 6"/>',
   models: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
   subscribers: '<path d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20"/><circle cx="10" cy="8" r="3.5"/><path d="M20 20v-1.5a3.5 3.5 0 0 0-2.5-3.3M15.5 4.7a3.5 3.5 0 0 1 0 6.6"/>',
   collaborations: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 8 8 5 8-5"/>',
@@ -34,7 +35,7 @@ export const icon = (k) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stro
 /** El menú, en el orden en que se ve. Cada grupo junta lo que se usa para lo mismo. */
 export const NAV = [
   { items: [['', 'Inicio'], ['stats', 'Estadísticas']] },
-  { label: 'Contenido', items: [['videos', 'Vídeos'], ['models', 'Modelos']] },
+  { label: 'Contenido', items: [['campaigns', 'Campañas'], ['videos', 'Vídeos'], ['models', 'Modelos']] },
   { label: 'Emails', items: [['emails', 'Newsletter'], ['subscribers', 'Suscriptores']] },
   { label: 'Comunicación', items: [['messages', 'Mensajes privados'], ['collaborations', 'Colaboraciones'], ['notifications', 'Notificaciones push']] },
   { label: 'Membresía', items: [['members', 'Miembros'], ['tools', 'Herramientas']] },
@@ -436,7 +437,7 @@ export const kpis = (list) => `<div class="grid">${list.filter(Boolean).map(([la
   return href ? `<a class="card" href="${esc(href)}">${inner}</a>` : `<div class="card">${inner}</div>`;
 }).join('')}</div>`;
 
-export function page(res, title, body, { nonce, session, status = 200, nav = true, script = '', css = '', route = '', badges = {}, pins = null } = {}) {
+export function page(res, title, body, { nonce, session, status = 200, nav = true, script = '', src = '', css = '', route = '', badges = {}, pins = null } = {}) {
   const shell = nav && session;
   const link = ([p, l]) => `<a href="/admin${p ? '/' + p : ''}"${isHere(p, route) ? ' class="on" aria-current="page"' : ''}>${icon(p)}<span>${l}</span>${badges[p] ? `<b class="badge">${Number(badges[p]) > 99 ? '99+' : Number(badges[p])}</b>` : ''}</a>`;
   const menu = NAV.map(g => `${g.label ? `<div class="sect">${g.label}</div>` : ''}${g.items.map(link).join('')}`).join('');
@@ -449,7 +450,7 @@ export function page(res, title, body, { nonce, session, status = 200, nav = tru
 <div class="content"><main${pins ? ` data-pins="${esc(JSON.stringify(pins.map((x) => x.href)))}"` : ''}>${body}</main></div></div>`
     : `<div class="auth">${themeBtn('')}<div class="brand"><img src="/logo-emblem.png" alt=""><div>Capa Cero 3D</div></div>${body}</div>`;
   // Cada guion en su etiqueta: si uno falla, los demás siguen funcionando.
-  const js = [shell ? SHELL_JS : EYE_JS, shell && TABLE_JS, shell && VIEW_JS, THEME_JS].concat(script).filter(Boolean).map(code => `<script nonce="${nonce}">${code}</script>`).join('');
+  const js = [shell ? SHELL_JS : EYE_JS, shell && TABLE_JS, shell && VIEW_JS, THEME_JS].concat(script).filter(Boolean).map(code => `<script nonce="${nonce}">${code}</script>`).join('') + (src ? `<script nonce="${nonce}" src="${esc(src)}" defer></script>` : '');
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon-48x48.png"><title>${esc(title)} · Panel Capa Cero 3D</title>
 <script nonce="${nonce}">${THEME_HEAD}</script><style nonce="${nonce}">${ADMIN_CSS}${css}</style></head><body>${layout}${js}</body></html>`;
