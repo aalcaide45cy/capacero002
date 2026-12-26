@@ -7,6 +7,8 @@ import {
 import {
   JOIN_URL, safeNext, addCookie, siteCookie, loadAccessContext, createSiteSession, revokeSession
 } from './core.js';
+import { SCOPE_DRIVE } from '../backup/drive.js';
+import { PAGE as BACKUPS, runBackup, saveDrive } from '../backup/run.js';
 import { checkMemberLive, fetchOwnChannelId, saveOwnerConnection, syncMembers } from './members.js';
 
 const OAUTH_COOKIE = '__Host-cc_oauth';
@@ -38,12 +40,12 @@ function goTo(res, to) {
   html(res, 'Entrando…', `<h1>Entrando…</h1><p><a href="${esc(url)}">Continuar</a></p>`, 200, `<meta http-equiv="refresh" content="0;url=${esc(url)}">`);
 }
 
-function startOauth(req, res, { phase, next, scope, offline = false, loginHint, extra = {} }) {
+function startOauth(req, res, { phase, next, scope, offline = false, only = false, loginHint, extra = {} }) {
   const { verifier, challenge } = pkcePair();
   const state = randomToken(16), nonce = randomToken(16);
   const cookie = signState({ s: state, v: verifier, n: nonce, ph: phase, next: safeNext(next, '/'), ...extra }, 10 * 60000);
   addCookie(res, oauthCookie(cookie, 600));
-  const url = buildAuthUrl({ clientId: process.env.GOOGLE_CLIENT_ID, redirectUri: redirectUri(req), scope, state, nonce, challenge, loginHint, offline });
+  const url = buildAuthUrl({ clientId: process.env.GOOGLE_CLIENT_ID, redirectUri: redirectUri(req), scope, state, nonce, challenge, loginHint, offline, only });
   res.setHeader('Cache-Control', 'no-store');
   res.status(302).setHeader('Location', url).end();
 }
@@ -119,6 +121,20 @@ async function callback(req, res, deps) {
     return goTo(res, `/admin/members?${r.error ? 'e' : 'm'}=${encodeURIComponent(msg)}`);
   }
 
+  // --- Google Drive del propietario para las copias de seguridad (guarda el token de refresco cifrado) ---
+  if (st.ph === 'drive') {
+    const { rows } = await pool.query('SELECT id FROM admin_users WHERE id = $1', [st.admin || 0]);
+    if (!rows[0]) return errorPage(res, 'Esta conexión solo puede iniciarla el administrador desde el panel.', 403);
+    const back = (kind, msg) => goTo(res, `${BACKUPS}?${kind}=${encodeURIComponent(msg)}`);
+    if (!String(tokens.scope || '').split(' ').includes(SCOPE_DRIVE)) return back('e', 'Falta marcar la casilla de Google Drive. Vuelve a conectar y márcala.');
+    if (!tokens.refresh_token) return back('e', 'Google no entregó el permiso permanente. Vuelve a conectar.');
+    // Google solo manda esta caducidad cuando la app está en pruebas: el permiso duraría 7 días.
+    await saveDrive(pool, { refreshToken: tokens.refresh_token, account: claims.email, expires: tokens.refresh_token_expires_in });
+    const r = await runBackup(pool);
+    await deps.audit?.(pool, { adminId: rows[0].id }, 'backup_drive_connected', { account: claims.email, ok: r.ok, error: r.error }, clientIp(req));
+    return r.ok ? back('m', 'Google Drive conectado y primera copia guardada. A partir de ahora se hace sola cada noche.') : back('e', `Google Drive conectado, pero la primera copia ha fallado: ${r.error}`);
+  }
+
   // --- Inicio de sesión normal ---
   const ownerInfo = await isOwnerAccount(pool, claims);
   let user = await upsertUser(pool, claims, ownerInfo.owner);
@@ -172,6 +188,12 @@ export async function accessHandler(req, res, route, deps) {
       const admin = await deps.getAdminSession();
       if (!admin) { res.status(303).setHeader('Location', '/admin/login').end(); return; }
       return startOauth(req, res, { phase: 'connect', next: '/admin/members', scope: `${SCOPE_LOGIN} ${SCOPE_MEMBERS}`, offline: true, extra: { admin: admin.adminId } });
+    }
+    if (sub === 'drive' && req.method === 'GET') {
+      if (!googleConfigured()) return errorPage(res, 'Faltan GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en Cloudflare.', 503);
+      const admin = await deps.getAdminSession();
+      if (!admin) { res.status(303).setHeader('Location', '/admin/login').end(); return; }
+      return startOauth(req, res, { phase: 'drive', next: BACKUPS, scope: `${SCOPE_LOGIN} ${SCOPE_DRIVE}`, offline: true, only: true, loginHint: admin.email, extra: { admin: admin.adminId } });
     }
     if (sub === 'callback' && req.method === 'GET') {
       if (!googleConfigured()) return errorPage(res, 'El inicio de sesión con Google aún no está configurado.', 503);

@@ -26,11 +26,13 @@ export function pkcePair() {
   return { verifier, challenge: crypto.createHash('sha256').update(verifier).digest('base64url') };
 }
 
-export function buildAuthUrl({ clientId, redirectUri: ru, scope, state, nonce, challenge, loginHint, offline = false }) {
+export function buildAuthUrl({ clientId, redirectUri: ru, scope, state, nonce, challenge, loginHint, offline = false, only = false }) {
   const q = new URLSearchParams({
     client_id: clientId, redirect_uri: ru, response_type: 'code', scope, state, nonce,
-    code_challenge: challenge, code_challenge_method: 'S256', include_granted_scopes: 'true'
+    code_challenge: challenge, code_challenge_method: 'S256'
   });
+  // Con only, el permiso guardado vale solo para lo que se pide aquí, sin arrastrar los que la cuenta ya dio antes.
+  if (!only) q.set('include_granted_scopes', 'true');
   if (loginHint) q.set('login_hint', loginHint);
   if (offline) { q.set('access_type', 'offline'); q.set('prompt', 'consent'); } else q.set('prompt', 'select_account');
   return `${AUTH_URL}?${q}`;
