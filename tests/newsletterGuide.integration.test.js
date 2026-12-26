@@ -34,7 +34,7 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
-    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|034|035|036|047|048|049|050|052|053|055|056)_/;
+    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|034|035|036|047|048|049|050|052|053|055|056|057)_/;
     for (const f of fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => wanted.test(f)).sort()) await pool.query(fs.readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'));
     let outbox = [], woken = 0;
     setMailTransport(async (m) => { outbox.push(m); }); setWaker(() => { woken++; });
@@ -122,6 +122,19 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       outbox = []; assert.equal((await call('POST', 'newsletter/alta', { ip: 'mx', headers: from, body: { name: 'Mex', email: 'mex@x.es', consent: true, tracking: true, elapsed: 5000, source: 'web: guia', visit } })).status, 200);
       assert.equal((await seen()).s, true);
       await call('POST', 'newsletter/confirmar', { body: { t: /confirmar\?t=([\w-]+)/.exec(outbox[0].text)[1] } }); assert.equal((await seen()).c, true);
+      // El país queda en su ficha, venga del formulario que venga, y no pisa el que ya tenía
+      const land = async (email) => (await one('SELECT country FROM subscribers WHERE email = $1', [email])).country;
+      const joinFrom = async (email, headers) => { outbox = []; await call('POST', 'newsletter/alta', { ip: email, headers, body: { name: 'Pía', email, consent: true, elapsed: 5000, source: 'web: portada' } }); await call('POST', 'newsletter/confirmar', { body: { t: /confirmar\?t=([\w-]+)/.exec(outbox[0].text)[1] } }); return land(email); };
+      assert.equal(await land('mex@x.es'), 'México');
+      assert.equal(await joinFrom('pais@x.es', { 'cf-ipcountry': 'AR' }), 'Argentina'); assert.equal(await joinFrom('pais@x.es', { 'x-geo-country': 'FR' }), 'Argentina'); assert.equal(await joinFrom('sinpais@x.es', { 'x-geo-country': 'T1' }), null);
+      // La migración recupera el de quien se apuntó antes, desde su visita
+      await pool.query(`UPDATE subscribers SET country = NULL WHERE email = 'mex@x.es'`); await pool.query(fs.readFileSync(new URL('../db/migrations/057_pais_suscriptores.sql', import.meta.url), 'utf8'));
+      assert.equal(await land('mex@x.es'), 'México'); assert.equal(await land('pais@x.es'), 'Argentina');
+      { const list = async (query) => (await call('GET', 'subscribers', { cookie, query })).body, all = await list({ orden: 'pais' }), ar = await list({ pais: 'Argentina' }), none = await list({ pais: '-' });
+        assert.match(all, /<th aria-sort="ascending" data-pick="pais">/); assert.match(all, /<option value="México">México \(1\)</); assert.match(all, /data-l="País">México</);
+        assert.match(ar, /pais@x\.es<\/a>/); assert.doesNotMatch(ar, /mex@x\.es<\/a>/); assert.match(none, /sinpais@x\.es<\/a>/); assert.doesNotMatch(none, /[^n]pais@x\.es<\/a>/);
+        if (process.env.PANEL_SUBS) fs.writeFileSync(process.env.PANEL_SUBS, all); }
+      await pool.query(`DELETE FROM subscribers WHERE email LIKE '%pais@x.es'`);
       outbox = []; await processCampaigns(pool); await follow(link(outbox.find(m => m.to === 'mex@x.es').html)); assert.equal((await seen()).d, true);
       const html = outbox.find(m => m.to === 'mex@x.es').html, [, d, u] = /newsletter\/c\?d=([\w.-]+)&amp;u=([^"]*join)"/.exec(html);
       assert.equal((await seen()).l, false); await call('GET', 'newsletter/c', { query: { d, u: decodeURIComponent(u) } }); assert.equal((await seen()).l, true);

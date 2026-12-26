@@ -28,7 +28,7 @@ if (!URL_DB) { test('integración campañas (omitida: falta TEST_DATABASE_URL)',
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
-    const wanted = /^(001|003|006|010|01[4-9]|02\d|03[0-6]|047|048|049|050|052|053|055|056)_/;
+    const wanted = /^(001|003|006|010|01[4-9]|02\d|03[0-6]|047|048|049|050|052|053|055|056|057)_/;
     for (const f of fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter((f) => wanted.test(f)).sort()) await pool.query(fs.readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'));
     await pool.query(fs.readFileSync(new URL('../db/migrations/056_campanas_web.sql', import.meta.url), 'utf8')); // repetirla no rompe nada
     const token = crypto.randomBytes(32).toString('base64url'), cookie = `__Host-cc_admin=${token}`, csrf = csrfFor(token);
