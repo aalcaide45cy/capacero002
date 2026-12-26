@@ -792,8 +792,8 @@ export default async function handler(req, res) {
     ctx.pins = pins;
     if (!(route in views)) return page(res, 'No encontrado', `${head('No encontrado', { sub: 'Esa pantalla no existe.', actions: btn('Ir a Inicio', { href: '/admin' }) })}`, { nonce, session, status: 404, route, badges });
     const body = await views[route](pool, ctx);
-    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? LIST_JS + SENDING_JS : route === 'emails/calendar' ? CALENDAR_JS : ['videos', 'emails/stats', 'emails/guide', 'emails/web'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
-    return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? script + READ_JS : script, route, badges, pins });
+    const script = route === 'notifications' ? SUBSCRIBE_JS(session.csrf, process.env.VAPID_PUBLIC_KEY || '') : route === 'members' ? MEMBERS_JS : route === 'messages' ? MESSAGES_JS : route === 'emails' ? [LIST_JS, SENDING_JS] : route === 'emails/calendar' ? CALENDAR_JS : ['videos', 'emails/stats', 'emails/guide', 'emails/web'].includes(route) || (route === 'emails/templates' && ctx.query.enviar) ? LIST_JS : ['emails/templates', 'subscribers'].includes(route) ? TEMPLATES_JS : '';
+    return page(res, sectionOf(route) || 'Panel', body, { nonce, session, script: route.startsWith('emails') ? [].concat(script, READ_JS) : script, route, badges, pins });
   } catch (err) {
     console.error('admin error:', err);
     return page(res, 'Error', '<div class="card"><h1>Algo ha fallado</h1><p>Revisa los registros del servidor.</p></div>', { nonce, status: 500, nav: false });

@@ -75,7 +75,18 @@ test('las pantallas del panel llevan el orden y filtro por columna; la de entrad
   const inside = render({ session: { csrf: 'c' }, path: '/admin/videos' }), login = render({});
   assert.match(inside, /Quitar filtros/); assert.match(inside, /data-nosort/);
   assert.doesNotMatch(login, /Quitar filtros/);
-  // El guion se incrusta como texto: tiene que seguir siendo JavaScript válido
-  const js = /<script nonce="n">([^]*?)<\/script>/.exec(inside)[1];
-  assert.doesNotThrow(() => new Function(js));
+  // Los guiones van como texto, cada uno en su etiqueta, y tienen que ser JavaScript válido
+  const scripts = [...render({ session: { csrf: 'c' }, path: '/admin/emails', script: ['var a=1;', 'var b=2;'] }).matchAll(/<script nonce="n">([^]*?)<\/script>/g)].map(m => m[1]);
+  assert.equal(scripts.length, 6); assert.deepEqual(scripts.slice(-2), ['var a=1;', 'var b=2;']);
+  for (const js of scripts) assert.doesNotThrow(() => new Function(js));
+  assert.ok(scripts.some(js => js.includes('Quitar filtros')));
+});
+
+test('ningún guion de página sale del texto de una función', async () => {
+  // Al publicar, el empaquetador reescribe las funciones (les mete llamadas a utilidades suyas, como __name) y su texto deja de funcionar
+  // en el navegador. Pasó con el PR #124: en local iba bien y en la web real se quedó el panel sin visor ni buscadores.
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const files = readdirSync('api', { recursive: true }).filter(f => f.endsWith('.js')).map(f => `api/${f}`);
+  assert.ok(files.includes('api/_lib/panel/layout.js'));
+  for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), /\$\{\s*[\w.]+\s*\}\s*\)\s*\(|\.toString\(\)\s*\}\s*\)\s*\(/, f);
 });
