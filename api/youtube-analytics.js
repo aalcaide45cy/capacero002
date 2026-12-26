@@ -17,8 +17,6 @@ export default async function handler(req, res) {
   let token = '';
   if (authHeader.startsWith('Bearer ')) {
     token = authHeader.substring(7).trim();
-  } else if (req.query.auth_token) {
-    token = req.query.auth_token;
   }
 
   // Si existe STATS_SECRET, validar token obligatoriamente
@@ -197,8 +195,7 @@ export default async function handler(req, res) {
     console.error('Error procesando YouTube Analytics:', error);
     return res.status(500).json({
       error: 'internal_error',
-      message: 'Error al consultar la API de YouTube Analytics.',
-      details: error.message
+      message: 'Error al consultar la API de YouTube Analytics.'
     });
   }
 }

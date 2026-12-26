@@ -1,3 +1,9 @@
+# Protección básica en todas las páginas y ficheros: solo por HTTPS, sin incrustarse en webs ajenas y sin adivinar tipos de fichero.
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 

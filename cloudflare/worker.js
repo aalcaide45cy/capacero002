@@ -29,6 +29,7 @@ const HANDLERS = {
 };
 const { route, headersFor } = makeRouter(vercel);
 const SITE = 'https://www.capacero3d.com';
+const SECURITY_HEADERS = [['Strict-Transport-Security', 'max-age=31536000'], ['X-Content-Type-Options', 'nosniff'], ['X-Frame-Options', 'SAMEORIGIN']];
 
 export class ApiServer extends DurableObject {
   constructor(ctx, env) {
@@ -100,11 +101,10 @@ export default {
       headers.delete('if-none-match'); // un 304 aquí convertiría la página de error en una visita correcta
       res = await asset(env, new Request(request.url, { headers }), '/404', 404);
     }
-    const extra = headersFor(url.pathname);
-    if (extra.length) {
-      res = new Response(res.body, res);
-      for (const [k, v] of extra) res.headers.set(k, v);
-    }
+    res = new Response(res.body, res);
+    for (const [k, v] of headersFor(url.pathname)) res.headers.set(k, v);
+    // Las mismas protecciones que public/_headers da a los ficheros, para lo que responde este código. Lo que ya traiga la respuesta (el panel es más estricto) manda.
+    for (const [k, v] of SECURITY_HEADERS) if (!res.headers.has(k)) res.headers.set(k, v);
     return res;
   },
 
