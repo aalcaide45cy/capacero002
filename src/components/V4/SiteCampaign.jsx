@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import NewsletterFields from './NewsletterFields';
 import NewsletterPopup from './NewsletterPopup';
-import { POPUP_COPY } from '../../utils/newsletterCopy';
+import { CAMPAIGN_FORM_TITLE, POPUP_COPY } from '../../utils/newsletterCopy';
 import { covered, popupAllowed } from '../../utils/newsletterPopup';
 import { getConsent, hasConsent } from '../../utils/cookieConsent';
 import { trackEvent } from '../../utils/analytics';
@@ -140,15 +140,18 @@ export default function SiteCampaign({ paused = false, page = 'portada' }) {
   if (!visible) return null;
   const { win } = pick.design;
   return (
-    <div role="dialog" aria-label={phase === 'form' ? POPUP_COPY.title : 'Aviso'}>
+    <div role="dialog" aria-label={phase === 'form' ? CAMPAIGN_FORM_TITLE : 'Aviso'}>
       {(win.dim > 0 || win.blur || cover) && <div onClick={phase === 'form' ? undefined : close} aria-hidden="true" className="fixed inset-0 z-[59] animate-[campaign-fade_.4s]" style={{ background: `rgba(0,0,0,${win.dim / 100})`, backdropFilter: win.blur ? 'blur(7px)' : undefined, pointerEvents: cover ? 'auto' : 'none' }} />}
       <div ref={spot} tabIndex={-1} className="outline-none" />
       {phase === 'form' && (
         <div className={`fixed inset-0 z-[60] p-3 sm:p-6 flex pointer-events-none ${formSide(pos)}`}>
           <div ref={form} className="pointer-events-auto relative w-full sm:w-[400px] max-h-full overflow-y-auto p-5 rounded-2xl newsletter-glow text-left">
             <button type="button" onClick={close} aria-label="Cerrar" className="absolute top-2 right-2 w-11 h-11 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white cursor-pointer"><X className="w-5 h-5" aria-hidden="true" /></button>
-            <h2 className="pr-10 text-lg font-extrabold text-white leading-snug">{POPUP_COPY.title}</h2>
-            <p className="mt-2 text-sm text-zinc-300 leading-relaxed">{POPUP_COPY.form}</p>
+            <h2 className="pr-10 text-lg font-extrabold text-white leading-snug">{CAMPAIGN_FORM_TITLE}</h2>
+            <div className="mt-3 flex items-center gap-4">
+              <img src="/guia/portada.webp" width="52" height="74" alt="" className="shrink-0 rounded shadow-lg shadow-black/50" />
+              <p className="text-sm text-zinc-300 leading-relaxed">{POPUP_COPY.form}</p>
+            </div>
             <div className="mt-4"><NewsletterFields source="web: campaña" button={POPUP_COPY.submit} goal={POPUP_COPY.done} campaign={{ id: pick.id, device: pick.device }} compact /></div>
           </div>
         </div>

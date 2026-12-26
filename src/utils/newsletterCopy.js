@@ -179,3 +179,6 @@ export const POPUP_COPY = {
   done: 'para recibir la guía',
   dismiss: 'Ahora no',
 };
+
+/** Título del formulario que abre una campaña: el de la guía, para que siga el gancho y no parezca otra ventana. */
+export const CAMPAIGN_FORM_TITLE = '¿Por qué ha fallado?';

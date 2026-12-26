@@ -2,6 +2,7 @@
 // El compositor es src/campaign/editor.js, que se compila aparte (scripts/build-campaigns.js) y se carga como fichero.
 import crypto from 'node:crypto';
 import { cleanDates, cleanDesign, cleanRules, problems } from '../../../src/campaign/model.js';
+import { POPUP_COPY } from '../../../src/utils/newsletterCopy.js';
 import { VIEW, btn, head } from '../panel/layout.js';
 import { GUIDE_KEY, LIVE, MIME, campaignId, guideSwitch } from './store.js';
 
@@ -59,9 +60,9 @@ export function makeCampaignsAdmin({ esc, num, flashBox, audit }) {
       : c.starts_on > new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Madrid' }) ? `<span class="tag warn">Sale el ${dm(c.starts_on)}</span>` : '<span class="tag">Terminada</span>');
     const dates = (c) => (c.starts_on || c.ends_on ? [c.starts_on && `desde el ${dm(c.starts_on)}`, c.ends_on && `hasta el ${dm(c.ends_on)}`].filter(Boolean).join(' ') : 'sin fecha de fin');
     const onAir = rows.filter((c) => c.live).length;
-    return `${head('Campañas', { sub: 'Avisos con tu diseño que salen al entrar en la web. Mientras haya una activa, sustituye a la ventana de la guía.', actions: btn('Nueva campaña', { href: EDITOR, ic: 'plus' }) })}${flashBox(ctx.query)}
+    return `${head('Campañas', { sub: 'Avisos con tu diseño que salen al entrar en la web. Mientras haya una activa, sustituye a la ventana de abajo.', actions: btn('Nueva campaña', { href: EDITOR, ic: 'plus' }) })}${flashBox(ctx.query)}
   ${onAir > 1 ? '<p class="mut">Tienes varias en la web. Cada persona ve una sola: la que activaste más tarde de las que le tocan.</p>' : ''}
-  <div class="card cp-guide" id="ventana-guia"><div><h2>Ventana de la guía</h2><p class="mut">La que sale sola a los 8 segundos cuando no hay ninguna campaña.</p></div>${switches(ctx, 'guide', '', guide)}</div>
+  <div class="card cp-guide" id="ventana-guia"><div><h2>Ventana «${POPUP_COPY.title}»</h2><p class="mut">Sale sola a los 8 segundos, si no hay campaña. Apágala y no saldrá. Las campañas siguen pidiendo el nombre y el email al pulsarlas.</p></div>${switches(ctx, 'guide', '', guide)}</div>
   <div class="cp-list" id="cp-list">${rows.map((c) => `<div class="card cp" data-loose><a class="cp-pic" href="${EDITOR}?id=${c.id}" aria-label="Editar ${esc(c.name)}" data-thumb="${esc(JSON.stringify(cleanDesign(c.design)))}">${state(c)}</a>
     <div class="cp-in"><div><h2><a href="${EDITOR}?id=${c.id}">${esc(c.name)}</a></h2><span class="mut">${dates(c)}</span></div>
     <ul class="cp-n"><li><b>${num(c.view)}</b><span>la ven</span></li><li><b>${num(c.click)}</b><span>la pulsan${c.view ? ` (${pct(c.click, c.view)})` : ''}</span></li><li><b>${num(c.sent)}</b><span>dejan su email${c.view ? ` (${pct(c.sent, c.view)})` : ''}</span></li><li><b>${num(c.confirm)}</b><span>confirman</span></li></ul>
@@ -161,7 +162,7 @@ export function makeCampaignsAdmin({ esc, num, flashBox, audit }) {
       on[k] = !on[k];
       await pool.query('INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()', [GUIDE_KEY, JSON.stringify(on)]);
       await audit(pool, ctx.session, 'guide_popup', on, ctx.ip);
-      return [PATH, 'm', `Ventana de la guía ${on[k] ? 'activada' : 'apagada'} en el ${k === 'm' ? 'móvil' : 'ordenador'}. Se nota en un minuto.`];
+      return [PATH, 'm', `Ventana «${POPUP_COPY.title}» ${on[k] ? 'activada' : 'apagada'} en el ${k === 'm' ? 'móvil' : 'ordenador'}. Se nota en un minuto.`];
     },
     'campaigns/duplicate': change(`INSERT INTO web_campaigns (name, design, rules) SELECT left(name, 72) || ' (copia)', design, rules FROM web_campaigns WHERE id = $1 AND deleted_at IS NULL`, 'web_campaign_duplicated', 'Copia creada, apagada.'),
     'campaigns/delete': change('UPDATE web_campaigns SET deleted_at = now(), active = false WHERE id = $1 AND deleted_at IS NULL', 'web_campaign_deleted', 'Campaña borrada. Puedes recuperarla al final de la página.'),
