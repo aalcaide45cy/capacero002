@@ -79,6 +79,12 @@ if (!URL_DB) { test('integración miembros (omitida: falta TEST_DATABASE_URL)', 
     html = await view();
     assert.ok(html.includes('La lista de miembros es de hace 9 días') && html.includes('17,97') && html.includes('12,58') && html.includes('Hay 3 miembros sin precio'));
     assert.ok(html.includes('value="3,99"') && html.includes('Con un nivel que no reconozco') && html.includes('el mes pasado: 1'));
+    // Orden de la pantalla: primero el negocio (cifras, niveles, miembros y subir la lista); el acceso a las herramientas, plegado al final.
+    const at = (t) => { const i = html.indexOf(t); assert.ok(i > 0, t); return i; };
+    const order = ['Pagan al mes', 'id="niveles"', 'id="miembros"', '<details class="card" id="lista">', 'Acceso a las herramientas de la web', '<details class="card scroll" id="invitados">', '<details class="card scroll" id="cuentas">'].map(at);
+    assert.deepEqual(order, [...order].sort((x, y) => x - y));
+    assert.ok(html.includes('href="#lista" data-open="lista"') && html.includes('href="#invitar" data-open="invitar"') && !html.includes('<div class="mut">Con sesión abierta</div>'));
+    assert.ok(html.includes('Cuentas que han entrado en la web <small>0 sin contarte a ti · 0 con sesión abierta</small>') && html.includes('Invitados <small>ninguno</small>'));
     let home2 = await view('');
     assert.ok(home2.includes('<a href="/admin/members#lista">La lista de miembros</a> es de hace 9 días'), 'aviso en «Qué hacer» de Inicio');
     assert.ok(home2.includes('Plazas de la oferta</div><div class="big">2 de 100</div><div class="mut">SOPORTE POR DISCORD PROMO') && !home2.includes('plazas</a>') && !home2.includes('Quedan'), 'con 98 libres, cifra sí y aviso no');
