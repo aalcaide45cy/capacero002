@@ -404,6 +404,22 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     // Reutilizar: enviar una plantilla solo a los elegidos, y devolver una enviada a la cola
     const { rows: [tpl] } = await pool.query(`SELECT t.id, t.subject FROM email_templates t JOIN email_campaigns c ON c.template_id = t.id AND c.kind = 'cola' LIMIT 1`);
     { const { body } = await call('GET', 'emails/templates', { cookie, query: { enviar: String(tpl.id) } }); assert.match(body, /w2@x\.es/); assert.doesNotMatch(body, /w1@x\.es/); assert.match(body, /data-list="to"/); }
+    // Interesados: quien ya pulsó «Hazte miembro» en un email se puede ver aparte y recibir un email solo para ellos
+    { const list = async (query) => (await call('GET', 'subscribers', { cookie, query })).body, w2 = await idOf('w2@x.es');
+      assert.doesNotMatch(await list({}), /class="tag warn"[^>]*>Interesado/); assert.match(await list({ st: 'int' }), /Sin resultados\./); assert.doesNotMatch(await list({ st: 'int' }), /Enviarles un email/);
+      const { rows: [d] } = await pool.query(`INSERT INTO email_deliveries (campaign_id, subscriber_id, status) SELECT c.id, $1, 'sent' FROM email_campaigns c WHERE NOT EXISTS (SELECT 1 FROM email_deliveries x WHERE x.campaign_id = c.id AND x.subscriber_id = $1) LIMIT 1 RETURNING id`, [w2]);
+      await pool.query(`INSERT INTO email_events (delivery_id, type, url) VALUES ($1, 'click', 'https://www.youtube.com/channel/UCWKLBuYTfVEDwsCFc5GyEOQ/join'), ($1, 'click', 'https://youtu.be/otro')`, [d.id]);
+      const keen = await list({ st: 'int' });
+      assert.match(keen, /w2@x\.es/); assert.doesNotMatch(keen, /w3@x\.es/); assert.match(keen, /Pulsó «Hazte miembro» en un email">Interesado/); assert.match(keen, /href="\/admin\/emails\/templates\?para=int"[^>]*>.*Enviarles un email/);
+      assert.match(await list({}), /Interesados en ser miembro<\/div><div class="big">1</);
+      const pick = (await call('GET', 'emails/templates', { cookie, query: { para: 'int' } })).body;
+      assert.match(pick, /Elige el email para los interesados/); assert.match(pick, new RegExp(`enviar=${tpl.id}&marca=int" class="main">Enviar a los interesados`)); assert.match(pick, /name="para" value="int"/);
+      assert.doesNotMatch((await call('GET', 'emails/templates', { cookie })).body, /marca=int|Enviar a los interesados/);
+      const to = (await call('GET', 'emails/templates', { cookie, query: { enviar: String(tpl.id), marca: 'int' } })).body;
+      assert.match(to, new RegExp(`value="${w2}" id="p${w2}" checked`)); assert.equal(to.match(/name="ids"[^>]* checked/g).length, 1); assert.match(to, /<option value="int" selected>Han pulsado «Hazte miembro»/); assert.match(to, /Ya están marcados/);
+      const plain = (await call('GET', 'emails/templates', { cookie, query: { enviar: String(tpl.id) } })).body;
+      assert.doesNotMatch(plain, / checked|Ya están marcados|value="int" selected/); assert.match(plain, /<option value="int">Han pulsado/);
+      await pool.query('DELETE FROM email_deliveries WHERE id = $1', [d.id]); }
     outbox = [];
     assert.match(await post('emails/send-to', { id: tpl.id, ids: [await idOf('w1@x.es')] }), /Ninguna de esas personas/);
     assert.match(await post('emails/send-to', { id: tpl.id, ids: [await idOf('w1@x.es'), await idOf('w2@x.es')] }), /Enviados 1\./);

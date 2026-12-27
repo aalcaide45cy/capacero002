@@ -26,7 +26,9 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
       CREATE TABLE admin_users (id bigserial PRIMARY KEY, email text UNIQUE);
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE visits (ts timestamptz DEFAULT now(), visitor_id text);
-      CREATE TABLE subscribers (id bigserial PRIMARY KEY, email text, source text NOT NULL DEFAULT 'web', created_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE subscribers (id bigserial PRIMARY KEY, email text, source text NOT NULL DEFAULT 'web', created_at timestamptz NOT NULL DEFAULT now(),
+        status text NOT NULL DEFAULT 'active', consent_marketing boolean NOT NULL DEFAULT true, receives boolean NOT NULL DEFAULT true);
+      CREATE TABLE web_trails (id text PRIMARY KEY, subscriber_id bigint); CREATE TABLE web_steps (id bigserial PRIMARY KEY, trail text, at timestamptz NOT NULL DEFAULT now(), kind text, label text);
       CREATE TABLE email_campaigns (id bigserial PRIMARY KEY, subject text, started_at timestamptz);
       CREATE TABLE email_deliveries (id bigserial PRIMARY KEY, campaign_id bigint, subscriber_id bigint);
       CREATE TABLE email_events (id bigserial PRIMARY KEY, delivery_id bigint, type text, url text, at timestamptz NOT NULL DEFAULT now());
@@ -44,6 +46,7 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
     assert.ok(html.includes('<h1>Camino a miembro</h1>') && html.includes('Nadie ha pulsado «Hazte miembro»') && html.includes('que aún no se ha subido'));
     assert.equal(html.match(/Igual que antes/g).length, 5);
     assert.ok(!html.includes('Sin red'));
+    assert.ok(html.includes('Todavía nadie de tu lista ha pulsado «Hazte miembro»'));
 
     const ago = (d) => `now() - interval '${d} days'`;
     const join = 'https://www.youtube.com/channel/UCWKLBuYTfVEDwsCFc5GyEOQ/join';
@@ -59,6 +62,10 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
     await pool.query(`INSERT INTO yt_members (channel_id, member_since, status, first_seen_at, gone_at) VALUES ('m1', NULL, 'active', ${ago(1)}, NULL), ('m2', ${ago(9)}, 'active', now(), NULL), ('m3', ${ago(100)}, 'gone', ${ago(100)}, ${ago(2)})`);
     await pool.query(`INSERT INTO access_oauth (id, last_import_at, last_ok_at, members_api) VALUES (1, ${ago(1)}, now(), 'forbidden')`);
 
+    // Interesados: a@ pulsó en dos emails, b@ en un email hace poco, d@ en un botón de la web; c@ también, pero se dio de baja
+    await pool.query(`INSERT INTO web_trails (id, subscriber_id) VALUES ('t1', 4), ('t2', 3), ('t3', NULL)`);
+    await pool.query(`INSERT INTO web_steps (trail, at, kind, label) VALUES ('t1', ${ago(20)}, 'click', 'Hacerme miembro: Bajo el vídeo (web)'), ('t1', now(), 'click', 'YouTube'), ('t2', now(), 'click', 'Hacerme miembro: Cabecera del vídeo'), ('t3', now(), 'click', 'Hacerme miembro: x')`);
+    await pool.query(`UPDATE subscribers SET status = 'unsubscribed' WHERE id = 3`);
     const d = await pathData(pool, 7);
     assert.deepEqual(d.visits, { cur: 3, prev: 1 });
     assert.deepEqual(d.signups, { cur: 1, prev: 1 }, 'los importados y los añadidos a mano no cuentan');
@@ -68,6 +75,7 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
     assert.deepEqual(d.members, { cur: 1, prev: 1 }, 'sin fecha de YouTube vale el día en que apareció en la lista');
     assert.deepEqual(d.gone, { cur: 1, prev: 0 });
     assert.deepEqual(d.mails.map((m) => [m.id, m.people, m.clicks]), [['1', 2, 3]]);
+    assert.deepEqual(d.keen, { n: 3, cur: 2 }, 'solo quien sigue recibiendo emails');
     assert.equal(d.weeks.length, 8);
     assert.equal(d.weeks.reduce((a, w) => a + w.visits, 0), 5, 'ocho semanas: la visita de hace 70 días queda fuera');
 
@@ -76,6 +84,7 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
     assert.match(html, /<a href="\/admin\/camino\?dias=7" class="main" aria-current="true">7 días<\/a>/);
     assert.ok(html.includes('▲ 4 más</span> · antes 6') && html.includes('Sin red') && html.includes('ha habido 1 baja.'));
     assert.match(html, /<a href="\/admin\/camino" class="on" aria-current="page">/, 'está en el menú');
+    assert.ok(html.includes('<b>3 personas de tu lista han pulsado «Hazte miembro»</b>, 2 en estos 7 días') && html.includes('href="/admin/emails/templates?para=int"') && html.includes('href="/admin/subscribers?st=int"'));
     // Con 30 días entra todo lo de este mes y lo anterior queda como «antes».
     const month = await pathData(pool, 30);
     assert.deepEqual(month.visits, { cur: 4, prev: 1 });
