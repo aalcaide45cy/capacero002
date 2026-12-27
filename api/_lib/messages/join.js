@@ -1,5 +1,5 @@
 // api/_lib/messages/join.js - Enlace corto /unirme/<red>: suma una pulsación y redirige a la página de miembros del canal.
-// Solo se guarda un recuento por día y red; ningún dato de quien pulsa.
+// Solo se guarda un recuento por día y red (y, en los botones de la web, bajo qué vídeo); ningún dato de quien pulsa.
 import { JOIN_URL } from '../access/core.js';
 
 export const SHORT_LINK = 'https://www.capacero3d.com/unirme';
@@ -11,6 +11,15 @@ export const SOURCES = { ...NETWORKS, web: 'Botones de la web' };
 
 // Robots que abren los enlaces para la vista previa del chat. Los navegadores internos de las apps (Instagram, FBAN, BytedanceWebview) sí son personas.
 const BOTS = /bot\b|bot\/|crawl|spider|preview|facebookexternalhit|facebookcatalog|meta-external|whatsapp\/|slack|embedly|headless|lighthouse|curl|wget|python|okhttp|go-http|node-fetch|axios|java\/|scrap|googleother|google-/i;
+/** Dónde está el botón de la web que se pulsa: bajo el reproductor o en la cabecera de la ventana del vídeo. */
+export const PLACES = { bajo: 'Bajo el vídeo', cabecera: 'Arriba, en la cabecera' };
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+/** Vídeo y botón de una pulsación de la web (/unirme/web?v=<id>&l=<sitio>), o null si no vienen bien. */
+export function videoClick(net, query) {
+  const video = String(query?.v || ''), place = String(query?.l || '');
+  return net === 'web' && VIDEO_ID.test(video) && Object.hasOwn(PLACES, place) ? { video, place } : null;
+}
+
 export const isBot = (ua) => String(ua || '').length <= 20 || BOTS.test(ua);
 export function isPerson(req) {
   const purpose = `${req.headers['sec-purpose'] || ''} ${req.headers.purpose || ''}`;
@@ -23,9 +32,16 @@ export async function joinRedirect(req, res, net, getPool) {
   if (isPerson(req)) {
     const network = Object.hasOwn(SOURCES, net) ? net : 'otro';
     let timer;
-    const count = (async () => getPool().query(
-      `INSERT INTO join_clicks (day, network, clicks) VALUES ((now() AT TIME ZONE 'Europe/Madrid')::date, $1, 1)
-       ON CONFLICT (day, network) DO UPDATE SET clicks = join_clicks.clicks + 1`, [network]))().catch(err => console.error('unirme:', err.message));
+    const from = videoClick(net, req.query);
+    const count = (async () => {
+      const pool = getPool();
+      await Promise.all([pool.query(
+        `INSERT INTO join_clicks (day, network, clicks) VALUES ((now() AT TIME ZONE 'Europe/Madrid')::date, $1, 1)
+         ON CONFLICT (day, network) DO UPDATE SET clicks = join_clicks.clicks + 1`, [network]),
+      from && pool.query(
+        `INSERT INTO join_video_clicks (day, video, place, clicks) VALUES ((now() AT TIME ZONE 'Europe/Madrid')::date, $1, $2, 1)
+         ON CONFLICT (day, video, place) DO UPDATE SET clicks = join_video_clicks.clicks + 1`, [from.video, from.place]).catch(err => console.error('unirme vídeo:', err.message))]);
+    })().catch(err => console.error('unirme:', err.message));
     await Promise.race([count, new Promise(r => { timer = setTimeout(r, 2000); })]);
     clearTimeout(timer);
   }

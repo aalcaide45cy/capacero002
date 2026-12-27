@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FILL_JS, MESSAGES_JS } from '../api/_lib/messages/adminUi.js';
-import { isPerson, joinRedirect } from '../api/_lib/messages/join.js';
+import { isPerson, joinRedirect, videoClick } from '../api/_lib/messages/join.js';
 
 const fill = new Function(`${FILL_JS};return fill`)();
 
@@ -31,6 +31,17 @@ test('unirme: los botones de la web se cuentan aparte', async () => {
   const pool = { query: async (_, params) => { seen.push(params[0]); } };
   for (const net of ['web', 'ig', 'nada']) await joinRedirect(req('Mozilla/5.0 (Windows NT 10.0) Chrome/143'), res, net, () => pool);
   assert.deepEqual(seen, ['web', 'ig', 'otro']);
+});
+
+test('unirme: en la web se apunta bajo qué vídeo y en qué botón, y nada más', async () => {
+  assert.deepEqual(videoClick('web', { v: 'abcDEF_-123', l: 'bajo' }), { video: 'abcDEF_-123', place: 'bajo' });
+  for (const [net, q] of [['ig', { v: 'abcDEF_-123', l: 'bajo' }], ['web', { v: 'corto', l: 'bajo' }], ['web', { v: "abcDEF_-12'", l: 'bajo' }], ['web', { v: 'abcDEF_-123', l: 'otro' }],
+    ['web', { v: ['abcDEF_-123', 'x'], l: 'bajo' }], ['web', {}], ['web', undefined]]) assert.equal(videoClick(net, q), null, JSON.stringify(q));
+  const seen = [];
+  const res = { setHeader() { return res; }, status() { return res; }, end() { return res; } };
+  const pool = { query: async (sql, params) => { seen.push([/INSERT INTO (\w+)/.exec(sql)[1], ...params]); if (sql.includes('join_video_clicks')) throw new Error('sin tabla'); } };
+  await joinRedirect({ ...req('Mozilla/5.0 (Windows NT 10.0) Chrome/143'), query: { v: 'abcDEF_-123', l: 'cabecera' } }, res, 'web', () => pool);
+  assert.deepEqual(seen.sort(), [['join_clicks', 'web'], ['join_video_clicks', 'abcDEF_-123', 'cabecera']]);
 });
 
 test('unirme: redirige aunque la base falle', async () => {

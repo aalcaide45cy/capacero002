@@ -46,7 +46,7 @@ export function VideoChannelButtons({ video, source, subscribeOnly = false }) {
         href={JOIN_URL}
         target="_blank"
         rel="noopener"
-        onClick={() => trackJoin(`Bajo el vídeo (${source})`)}
+        onClick={() => trackJoin(`Bajo el vídeo (${source})`, video, 'bajo')}
         className={`${BIG_BUTTON} ${subscribeOnly ? '' : 'col-span-2 lg:col-span-1'} bg-amber-950/50 hover:bg-amber-900/60 border-amber-500/60 hover:border-amber-400 text-amber-100 hover:text-white`}
       >
         <Crown className="w-5 h-5 shrink-0 text-amber-400 fill-amber-400/40" />

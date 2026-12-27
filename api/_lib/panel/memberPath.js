@@ -1,6 +1,6 @@
 // api/_lib/panel/memberPath.js - /admin/camino: los pasos que van de visitar la web a hacerse miembro del canal, juntos en una pantalla.
 // No mide nada nuevo: lee lo que ya guardan las visitas, la newsletter, el enlace /unirme y la lista de miembros.
-import { head, kpis } from './layout.js';
+import { VIEW, head, kpis } from './layout.js';
 import { INTERESTED } from '../newsletter/interested.js';
 import { CAN_RECEIVE } from '../newsletter/core.js';
 
@@ -30,7 +30,7 @@ export function delta(cur, prev) {
 /** Todas las cifras de la pantalla para un periodo de `days` días. */
 export async function pathData(pool, days) {
   const one = (sql) => pool.query(sql, [days]).then((r) => r.rows[0]);
-  const [visits, signups, openers, mailClicks, links, members, gone, mails, weeks, list, keen] = await Promise.all([
+  const [visits, signups, openers, mailClicks, links, members, gone, mails, weeks, list, keen, videos] = await Promise.all([
     one(`SELECT ${pair('v.ts')} FROM visits v, ${B} WHERE v.ts >= b.prev`),
     one(`SELECT ${pair('s.created_at')} FROM subscribers s, ${B} WHERE s.created_at >= b.prev AND ${SIGNED_UP}`),
     one(`SELECT ${pair('e.at', 'DISTINCT d.subscriber_id')} FROM email_events e JOIN email_deliveries d ON d.id = e.delivery_id, ${B} WHERE e.type IN ('open','click') AND e.at >= b.prev`),
@@ -50,13 +50,18 @@ export async function pathData(pool, days) {
         (SELECT count(*)::int FROM yt_members m WHERE ${DAY('coalesce(m.member_since, m.first_seen_at)')} >= w.d AND ${DAY('coalesce(m.member_since, m.first_seen_at)')} < w.d + 7) members
       FROM (SELECT date_trunc('week', ${TODAY})::date - 7 * g d FROM generate_series(0, ${WEEKS - 1}) g) w ORDER BY w.d DESC`).then((r) => r.rows),
     pool.query(`SELECT CASE WHEN members_api = 'forbidden' THEN last_import_at ELSE greatest(last_import_at, last_ok_at) END at, (SELECT count(*)::int FROM yt_members WHERE status = 'active') active FROM access_oauth WHERE id = 1`).then((r) => r.rows[0] || null, () => null),
-    pool.query(`SELECT count(*)::int n, count(*) FILTER (WHERE i.last_at >= b.cur)::int cur FROM (${INTERESTED}) i JOIN subscribers s ON s.id = i.subscriber_id, ${B} WHERE ${CAN_RECEIVE}`, [days]).then((r) => r.rows[0])
+    pool.query(`SELECT count(*)::int n, count(*) FILTER (WHERE i.last_at >= b.cur)::int cur FROM (${INTERESTED}) i JOIN subscribers s ON s.id = i.subscriber_id, ${B} WHERE ${CAN_RECEIVE}`, [days]).then((r) => r.rows[0]),
+    // Si la tabla aún no existe (migración sin pasar), la pantalla sale igual, sin este bloque.
+    pool.query(`SELECT j.video, v.title, v.slug, sum(j.clicks)::int clicks, coalesce(sum(j.clicks) FILTER (WHERE j.place = 'bajo'), 0)::int bajo,
+                  coalesce(sum(j.clicks) FILTER (WHERE j.place = 'cabecera'), 0)::int cabecera
+                FROM join_video_clicks j LEFT JOIN videos v ON v.youtube_id = j.video, ${B}
+                WHERE j.day > b.today - $1::int GROUP BY j.video, v.title, v.slug ORDER BY clicks DESC, v.title LIMIT 20`, [days]).then((r) => r.rows, () => [])
   ]);
   const by = Object.fromEntries(links.map((r) => [r.network, r]));
   by.email = mailClicks;
   const origins = ORIGINS.map(([key, label]) => ({ key, label, cur: by[key]?.cur || 0, prev: by[key]?.prev || 0 })).filter((o) => o.key !== 'otro' || o.cur || o.prev);
   const clicks = { cur: origins.reduce((a, o) => a + o.cur, 0), prev: origins.reduce((a, o) => a + o.prev, 0) };
-  return { days, visits, signups, openers, clicks, members, gone, origins, mails, weeks, list, keen };
+  return { days, visits, signups, openers, clicks, members, gone, origins, mails, weeks, list, keen, videos };
 }
 
 /** h = { esc, num, fmtDate } (utilidades del panel, para no importar admin.js de forma circular). */
@@ -81,6 +86,11 @@ export function makeMemberPathAdmin({ esc, num, fmtDate }) {
     <table class="rows"><tr><th>Origen</th><th class="num">Últimos ${days} días</th><th class="num">Los ${days} anteriores</th></tr>
     ${d.origins.map((o) => `<tr><td><b>${o.label}</b></td><td class="num" data-l="Últimos ${days} días">${num(o.cur)}</td><td class="num mut" data-l="Los ${days} anteriores">${num(o.prev)}</td></tr>`).join('')}</table>
     <p class="mut" style="margin:10px 0 0">Los enlaces de cada red se copian en <a href="/admin/messages">Mensajes privados</a>.</p></div>
+  <div class="card scroll" id="videos"><h2>Vídeos que más pulsaciones traen</h2>
+    ${d.videos.length ? `<table class="rows"><tr><th>Vídeo</th><th class="num">Bajo el vídeo</th><th class="num">Arriba</th><th class="num">Pulsaciones</th></tr>
+    ${d.videos.map((v) => `<tr><td>${v.slug ? `<a class="t" href="/video/${esc(v.slug)}" ${VIEW}>${esc(v.title)}</a>` : `<span class="mut">Vídeo que ya no está en la web (${esc(v.video)})</span>`}</td><td class="num" data-l="Bajo el vídeo">${num(v.bajo)}</td><td class="num" data-l="Arriba">${num(v.cabecera)}</td><td class="num" data-l="Pulsaciones"><b>${num(v.clicks)}</b></td></tr>`).join('')}</table>
+    <p class="mut" style="margin:10px 0 0">Son los botones «Hacerme miembro» de la web: el grande bajo el reproductor y el pequeño de arriba.</p>`
+    : `<p class="mut" style="margin:0">Nadie ha pulsado «Hacerme miembro» bajo un vídeo en estos ${days} días. El vídeo se apunta desde finales de diciembre de 2026; de las pulsaciones anteriores solo se sabe que fueron en la web.</p>`}</div>
   <div class="card scroll" id="emails"><h2>Emails que más pulsaciones traen</h2>
     ${d.mails.length ? `<table class="rows"><tr><th>Email</th><th>Enviado</th><th class="num">Personas</th><th class="num">Pulsaciones</th></tr>
     ${d.mails.map((m) => `<tr><td><a class="t" href="/admin/emails/stats?id=${m.id}">${esc(m.subject)}</a></td><td class="mut" data-l="Enviado" style="white-space:nowrap">${fmtDate(m.started_at)}</td><td class="num" data-l="Personas">${num(m.people)}</td><td class="num" data-l="Pulsaciones">${num(m.clicks)}</td></tr>`).join('')}</table>`
@@ -93,6 +103,7 @@ export function makeMemberPathAdmin({ esc, num, fmtDate }) {
     <p><b>Se apuntan</b>: quien deja su correo en la web y lo confirma. No cuentan los importados ni los añadidos a mano.</p>
     <p><b>Abren un email</b>: personas distintas que abren o pulsan algún email. Solo se sabe de quien dio permiso para medirlo.</p>
     <p><b>Pulsan «Hacerme miembro»</b>: veces que se pulsa, no personas. YouTube no dice quién termina pagando.</p>
+    <p><b>Vídeos</b>: bajo qué vídeo de la web se pulsa el botón. Solo es un recuento por día, sin ningún dato de quien pulsa.</p>
     <p style="margin-bottom:0"><b>Miembros nuevos</b>: salen de la lista de miembros${d.list?.at ? `, actualizada el ${fmtDate(d.list.at)}` : ', que aún no se ha subido'}. Si entró alguien después, no aparece hasta <a href="/admin/members#lista">subirla de nuevo</a>.${d.gone.cur ? ` En estos ${days} días ha habido ${num(d.gone.cur)} ${d.gone.cur === 1 ? 'baja' : 'bajas'}.` : ''}</p></details>`;
   }
   return { views: { camino: page } };
