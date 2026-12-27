@@ -4,7 +4,7 @@ import { syncMembers, importMembersCsv } from './members.js';
 import { revokeLostAccess } from './core.js';
 import { googleConfigured } from './google.js';
 import { btn, head, kpis } from '../panel/layout.js';
-import { YT_CUT, businessData, eur, listState, priceField, savePrices } from './business.js';
+import { YT_CUT, businessData, eur, listState, priceField, saveLevels } from './business.js';
 
 const SLUG_RE = /^[a-z0-9-]{2,40}$/;
 const MODES = { admin: 'Solo yo (administrador)', members: 'Miembros e invitados, según nivel', public: 'Pública (cualquiera)' };
@@ -36,14 +36,15 @@ export function makeAccessAdmin(h) {
     const stale = biz.list?.stale ? `<div class="flash err">${biz.list.never ? 'Aún no has subido la lista de miembros' : `La lista de miembros es de hace ${num(biz.list.days)} días`}: las altas, las bajas y lo que pagan pueden no estar al día. <a href="#lista">Subirla ahora</a></div>` : '';
     const levels = `<div class="card scroll" id="niveles"><h2>Niveles</h2>
     ${biz.levels.length ? `<form method="post" action="/admin/members/prices">${csrfInput(ctx)}
-    <table class="rows" data-nosort><tr><th>Nivel</th><th class="num">Miembros</th><th>Precio al mes</th><th class="num">Pagan al mes</th></tr>
+    <table class="rows" data-nosort><tr><th>Nivel</th><th class="num">Miembros</th><th>Precio al mes</th><th>Plazas</th><th class="num">Pagan al mes</th></tr>
     ${biz.levels.map((l) => `<tr><td><b>${esc(l.name)}</b></td><td class="num" data-l="Miembros">${num(l.members)}</td>
       <td data-l="Precio al mes"><input type="hidden" name="level" value="${esc(l.level_id)}"><input name="price" inputmode="decimal" maxlength="8" value="${priceField(l.price_cents)}" placeholder="sin precio" aria-label="Precio al mes de ${esc(l.name)}" style="width:110px"> €</td>
+      <td data-l="Plazas"><input name="seats" inputmode="numeric" maxlength="6" value="${l.seats ?? ''}" placeholder="sin límite" aria-label="Plazas de ${esc(l.name)}" style="width:110px">${l.seats ? ` <span class="${l.used >= l.seats ? 'bad' : 'mut'}" style="white-space:nowrap">${num(l.used)} de ${num(l.seats)}</span>` : ''}</td>
       <td class="num" data-l="Pagan al mes">${l.price_cents == null ? '<span class="mut">—</span>' : eur(l.price_cents * l.members)}</td></tr>`).join('')}
-    ${biz.other ? `<tr><td class="mut">Con un nivel que no reconozco</td><td class="num" data-l="Miembros">${num(biz.other)}</td><td></td><td class="num mut">—</td></tr>` : ''}
-    <tr><td><b>Total</b></td><td class="num" data-l="Miembros"><b>${num(mv.active)}</b></td><td></td><td class="num" data-l="Pagan al mes"><b>${eur(biz.gross)}</b></td></tr></table>
-    <p style="margin:14px 0 0"><button>Guardar precios</button></p></form>
-    <p class="mut" style="margin:12px 0 0">YouTube no dice el precio de cada nivel: escríbelo tú y cámbialo si lo cambias allí. Lo que pagan es una estimación: YouTube se queda alrededor del ${Math.round(YT_CUT * 100)} %, así que te llegan unos <b>${eur(biz.net)}</b> al mes, antes de impuestos. En iPhone el precio es más alto y no se tiene en cuenta.${biz.unpriced ? ` Hay ${num(biz.unpriced)} ${biz.unpriced === 1 ? 'miembro sin precio' : 'miembros sin precio'}: el total se queda corto.` : ''}</p>`
+    ${biz.other ? `<tr><td class="mut">Con un nivel que no reconozco</td><td class="num" data-l="Miembros">${num(biz.other)}</td><td></td><td></td><td class="num mut">—</td></tr>` : ''}
+    <tr><td><b>Total</b></td><td class="num" data-l="Miembros"><b>${num(mv.active)}</b></td><td></td><td></td><td class="num" data-l="Pagan al mes"><b>${eur(biz.gross)}</b></td></tr></table>
+    <p style="margin:14px 0 0"><button>Guardar precios y plazas</button></p></form>
+    <p class="mut" style="margin:12px 0 0">YouTube no dice el precio de cada nivel: escríbelo tú y cámbialo si lo cambias allí. Lo que pagan es una estimación: YouTube se queda alrededor del ${Math.round(YT_CUT * 100)} %, así que te llegan unos <b>${eur(biz.net)}</b> al mes, antes de impuestos. En iPhone el precio es más alto y no se tiene en cuenta. <b>Plazas</b> es para un nivel con cupo, como una oferta para los 100 primeros: cuentan todos los que han entrado en ese nivel, sigan o no.${biz.unpriced ? ` Hay ${num(biz.unpriced)} ${biz.unpriced === 1 ? 'miembro sin precio' : 'miembros sin precio'}: el total se queda corto.` : ''}</p>`
     : '<p class="mut" style="margin:0">Los niveles aparecen al conectar el canal y pulsar «Sincronizar ahora».</p>'}</div>`;
     const c = counts.rows[0];
     const openTools = tools.rows.filter(t => t.access === 'members' && t.enabled);
@@ -143,10 +144,10 @@ export function makeAccessAdmin(h) {
       return ['/admin/members', 'm', `Sincronizado: ${r.members} miembros, ${r.gone} bajas, ${r.revoked.sessions} sesiones retiradas.`];
     },
     async 'members/prices'(pool, ctx) {
-      const r = await savePrices(pool, ctx.body.level, ctx.body.price);
+      const r = await saveLevels(pool, ctx.body.level, ctx.body.price, ctx.body.seats);
       if (r.error) return ['/admin/members', 'e', r.error];
       if (r.saved) await audit(pool, ctx.session, 'level_prices', { changed: r.saved }, ctx.ip);
-      return ['/admin/members', 'm', r.saved ? 'Precios guardados.' : 'No has cambiado ningún precio.'];
+      return ['/admin/members', 'm', r.saved ? 'Guardado.' : 'No has cambiado nada.'];
     },
     async 'members/import'(pool, ctx) {
       const text = String(ctx.body.csv || '');
@@ -246,7 +247,18 @@ export function makeAccessAdmin(h) {
       : `<a href="/admin/members#lista">La lista de miembros</a> es de hace ${num(st.days)} días. Súbela de nuevo para ver las altas y las bajas.`, '/admin/members#lista', 'Subirla'];
   }
 
-  return { views: { members: pageMembers, tools: pageTools }, actions, todo };
+  /** Niveles con cupo para Inicio: una cifra por oferta y, si quedan pocas plazas o ninguna, un aviso para «Qué hacer». */
+  async function offer(pool) {
+    const offers = (await businessData(pool)).offers, HREF = '/admin/members#niveles';
+    return {
+      tiles: offers.map((o) => ['Plazas de la oferta', `${num(o.used)} de ${num(o.seats)}`, esc(o.name), HREF]),
+      todo: offers.filter((o) => o.full || o.near).map((o) => [o.full
+        ? `<a href="${HREF}">«${esc(o.name)}»</a> ya no tiene plazas: ${num(o.used)} de ${num(o.seats)}. Decide si cierras ese nivel en YouTube o amplías la oferta.`
+        : `${o.left === 1 ? 'Queda 1 plaza' : `Quedan ${num(o.left)} plazas`} de <a href="${HREF}">«${esc(o.name)}»</a>: van ${num(o.used)} de ${num(o.seats)}.`, HREF, 'Ver niveles'])
+    };
+  }
+
+  return { views: { members: pageMembers, tools: pageTools }, actions, todo, offer };
 }
 
 /** Script de la página de miembros: lee el CSV elegido y lo pone en el formulario (sin subir archivos binarios). */
