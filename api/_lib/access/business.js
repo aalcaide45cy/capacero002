@@ -38,12 +38,14 @@ const JOINED = 'coalesce(m.member_since, m.first_seen_at)';
 
 /** Niveles con sus miembros activos y precio, altas y bajas de este mes y del anterior, y lo que pagan al mes. */
 export async function businessData(pool) {
-  const levelsSql = (price) => `SELECT l.level_id, l.name, ${price} price_cents, count(m.channel_id)::int members
-    FROM access_levels l LEFT JOIN yt_members m ON m.highest_level_id = l.level_id AND m.status = 'active'
+  // `used`: todos los que han pasado por el nivel, sigan o no. Es lo que cuenta para una oferta «para los 100 primeros».
+  const levelsSql = (price, seats) => `SELECT l.level_id, l.name, ${price} price_cents, ${seats} seats,
+      count(m.channel_id) FILTER (WHERE m.status = 'active')::int members, count(m.channel_id)::int used
+    FROM access_levels l LEFT JOIN yt_members m ON m.highest_level_id = l.level_id
     WHERE l.level_id <> '*' AND l.active GROUP BY l.level_id ORDER BY l.sort_order, l.name`;
   const [levels, other, moves, oauth] = await Promise.all([
-    // Sin la columna del precio (migración 061 sin pasar) salen los niveles igual, sin importes.
-    pool.query(levelsSql('l.price_cents')).catch(() => pool.query(levelsSql('NULL::int'))).then((r) => r.rows),
+    // Sin las columnas de precio o de plazas (migraciones 061 y 062 sin pasar) salen los niveles igual, sin esos datos.
+    pool.query(levelsSql('l.price_cents', 'l.seats')).catch(() => pool.query(levelsSql('l.price_cents', 'NULL::int'))).catch(() => pool.query(levelsSql('NULL::int', 'NULL::int'))).then((r) => r.rows),
     pool.query(`SELECT count(*)::int n FROM yt_members m WHERE m.status = 'active'
       AND NOT EXISTS (SELECT 1 FROM access_levels l WHERE l.level_id = m.highest_level_id AND l.level_id <> '*' AND l.active)`).then((r) => r.rows[0].n),
     pool.query(`SELECT count(*) FILTER (WHERE m.status = 'active')::int active,
@@ -58,16 +60,33 @@ export async function businessData(pool) {
   const gross = priced.reduce((a, l) => a + l.price_cents * l.members, 0);
   // Miembros cuyo nivel no tiene precio puesto: el total se queda corto y hay que decirlo.
   const unpriced = levels.filter((l) => l.price_cents == null && l.members).reduce((a, l) => a + l.members, 0) + other;
-  return { levels, other, moves, gross, net: Math.round(gross * (1 - YT_CUT)), unpriced, list: listState(oauth) };
+  return { levels, other, moves, gross, net: Math.round(gross * (1 - YT_CUT)), unpriced, list: listState(oauth), offers: offersOf(levels) };
 }
 
-/** Guarda los precios escritos en el panel. Devuelve { saved } o { error } sin tocar nada si alguno está mal escrito. */
-export async function savePrices(pool, ids, prices) {
-  const pairs = [].concat(ids || []).map((id, i) => [String(id), parsePrice([].concat(prices || [])[i])]);
-  if (pairs.some(([, p]) => p === undefined)) return { error: 'Algún precio está mal escrito. Ponlo así: 3,99' };
+/** A partir de cuántas plazas libres se avisa en Inicio. */
+export const SEATS_WARN = 10;
+/** Niveles con cupo: { name, used, seats, left, full, near }. */
+export const offersOf = (levels) => levels.filter((l) => l.seats).map((l) => {
+  const left = Math.max(0, l.seats - l.used);
+  return { name: l.name, used: l.used, seats: l.seats, left, full: !left, near: left > 0 && left <= SEATS_WARN };
+});
+
+/** «100» → 100. Vacío → null (sin límite). Mal escrito → undefined. */
+export function parseSeats(v) {
+  const t = String(v ?? '').trim();
+  if (!t) return null;
+  return /^\d{1,6}$/.test(t) && Number(t) >= 1 && Number(t) <= 100000 ? Number(t) : undefined;
+}
+
+/** Guarda los precios y las plazas escritos en el panel. Devuelve { saved } o { error } sin tocar nada si algo está mal escrito. */
+export async function saveLevels(pool, ids, prices, seats) {
+  const at = (list, i) => [].concat(list ?? [])[i];
+  const rows = [].concat(ids || []).map((id, i) => [String(id), parsePrice(at(prices, i)), parseSeats(at(seats, i))]);
+  if (rows.some(([, p]) => p === undefined)) return { error: 'Algún precio está mal escrito. Ponlo así: 3,99' };
+  if (rows.some(([, , n]) => n === undefined)) return { error: 'Las plazas van en número, sin letras: 100. Déjalo vacío si el nivel no tiene límite.' };
   let saved = 0;
-  for (const [id, cents] of pairs) {
-    const r = await pool.query(`UPDATE access_levels SET price_cents = $2 WHERE level_id = $1 AND level_id <> '*' AND price_cents IS DISTINCT FROM $2`, [id, cents]);
+  for (const [id, cents, n] of rows) {
+    const r = await pool.query(`UPDATE access_levels SET price_cents = $2, seats = $3 WHERE level_id = $1 AND level_id <> '*' AND (price_cents IS DISTINCT FROM $2 OR seats IS DISTINCT FROM $3)`, [id, cents, n]);
     saved += r.rowCount;
   }
   return { saved };

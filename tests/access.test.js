@@ -5,7 +5,7 @@ import { toolsFor, safeNext, addCookie } from '../api/_lib/access/core.js';
 import { parseIdToken, pkcePair, redirectUri, buildAuthUrl, SCOPE_MEMBERS } from '../api/_lib/access/google.js';
 import { normalizeMember, parseCsv, membersFromCsv } from '../api/_lib/access/members.js';
 import { accessHandler } from '../api/_lib/access/handler.js';
-import { eur, listState, parsePrice, priceField } from '../api/_lib/access/business.js';
+import { eur, listState, offersOf, parsePrice, parseSeats, priceField } from '../api/_lib/access/business.js';
 
 const TOOLS = [
   { slug: 'teleprompter', enabled: true, access: 'members' },
@@ -159,4 +159,13 @@ test('lista de miembros: avisa a los 7 días, o si nunca se ha subido y YouTube 
   assert.deepEqual(listState({ members_api: 'forbidden', last_import_at: ago(6.9), last_ok_at: ago(0) }, now), { days: 6, stale: false, manual: true });
   assert.deepEqual(listState({ members_api: 'forbidden', last_import_at: ago(7), last_ok_at: ago(0) }, now), { days: 7, stale: true, manual: true }, 'la sincronización de niveles no cuenta');
   assert.deepEqual(listState({ members_api: 'ok', last_import_at: ago(30), last_ok_at: ago(1) }, now), { days: 1, stale: false, manual: false }, 'si YouTube la da sola, vale la última sincronización');
+});
+
+test('plazas de un nivel: número entero o vacío; la oferta avisa cuando quedan 10 o menos', () => {
+  for (const [v, n] of [['100', 100], [' 5 ', 5], ['', null], [undefined, null]]) assert.equal(parseSeats(v), n, String(v));
+  for (const v of ['0', 'cien', '1,5', '-3', '1000000']) assert.equal(parseSeats(v), undefined, v);
+  const of = (used, seats) => offersOf([{ name: 'N', used, seats }])[0];
+  assert.deepEqual(offersOf([{ name: 'sin cupo', used: 50, seats: null }]), []);
+  assert.deepEqual(of(89, 100), { name: 'N', used: 89, seats: 100, left: 11, full: false, near: false });
+  assert.deepEqual([of(90, 100).near, of(99, 100).left, of(100, 100).full, of(100, 100).near, of(104, 100).left], [true, 1, true, false, 0]);
 });

@@ -55,6 +55,12 @@ if (!URL_DB) { test('integración miembros (omitida: falta TEST_DATABASE_URL)', 
     assert.deepEqual((await pool.query('SELECT level_id, price_cents FROM access_levels ORDER BY sort_order')).rows.map((r) => [r.level_id, r.price_cents]),
       [['*', null], ['a', 199], ['p', 399], ['s', 999], ['y', 4999], ['v', 999], ['n', null]], 'cada nivel coge su precio por el nombre, nuevo o antiguo');
 
+    // Antes de la 062 (sin plazas) la pantalla sale con los precios; después, la oferta lleva sus 100 plazas.
+    assert.ok((await view()).includes('value="3,99"'));
+    await pool.query(sql('062_plazas_niveles.sql'));
+    await pool.query(sql('062_plazas_niveles.sql'));
+    assert.deepEqual((await pool.query('SELECT level_id FROM access_levels WHERE seats = 100')).rows, [{ level_id: 'p' }]);
+
     const month = `date_trunc('month', now() AT TIME ZONE 'Europe/Madrid') AT TIME ZONE 'Europe/Madrid'`;
     await pool.query(`INSERT INTO yt_members (channel_id, display_name, highest_level_id, member_since, status, first_seen_at, gone_at) VALUES
       ('m1', 'Uno', 'p', NULL, 'active', ${month} + interval '1 hour', NULL), ('m2', 'Dos', 'p', ${month} - interval '10 days', 'active', now(), NULL),
@@ -68,23 +74,36 @@ if (!URL_DB) { test('integración miembros (omitida: falta TEST_DATABASE_URL)', 
     assert.deepEqual(d.moves, { active: 6, joined: 1, joined_prev: 1, gone: 1, gone_prev: 1 });
     assert.deepEqual([d.other, d.gross, d.net, d.unpriced], [2, 1797, 1258, 3], 'el nivel apagado y el desconocido van a «no reconozco»');
     assert.deepEqual(d.list, { days: 9, stale: true, manual: true });
+    assert.deepEqual(d.offers, [{ name: 'SOPORTE POR DISCORD PROMO', used: 2, seats: 100, left: 98, full: false, near: false }]);
 
     html = await view();
     assert.ok(html.includes('La lista de miembros es de hace 9 días') && html.includes('17,97') && html.includes('12,58') && html.includes('Hay 3 miembros sin precio'));
     assert.ok(html.includes('value="3,99"') && html.includes('Con un nivel que no reconozco') && html.includes('el mes pasado: 1'));
-    assert.ok((await view('')).includes('<a href="/admin/members#lista">La lista de miembros</a> es de hace 9 días'), 'aviso en «Qué hacer» de Inicio');
+    let home2 = await view('');
+    assert.ok(home2.includes('<a href="/admin/members#lista">La lista de miembros</a> es de hace 9 días'), 'aviso en «Qué hacer» de Inicio');
+    assert.ok(home2.includes('Plazas de la oferta</div><div class="big">2 de 100</div><div class="mut">SOPORTE POR DISCORD PROMO') && !home2.includes('plazas</a>') && !home2.includes('Quedan'), 'con 98 libres, cifra sí y aviso no');
+    assert.ok(html.includes('value="100"') && html.includes('2 de 100</span>'));
 
-    // Guardar precios: uno nuevo, uno cambiado y uno vaciado; mal escrito no guarda nada.
-    const ids = ['a', 'p', 's', 'y', 'n'];
-    assert.match((await call('POST', 'members/prices', { cookie, body: { csrf, level: ids, price: ['1,99', '3,99', 'caro', '49,99', '5'] } })).headers.location, /\?e=/);
-    assert.equal((await pool.query(`SELECT price_cents FROM access_levels WHERE level_id = 'n'`)).rows[0].price_cents, null);
-    const ok = await call('POST', 'members/prices', { cookie, body: { csrf, level: [...ids, '*'], price: ['', '4.50 €', '9,99', '49,99', '5', '1'] } });
-    assert.match(decodeURIComponent(ok.headers.location), /Precios guardados/);
-    assert.deepEqual((await pool.query('SELECT level_id, price_cents FROM access_levels WHERE active ORDER BY sort_order')).rows.map((r) => [r.level_id, r.price_cents]),
-      [['*', null], ['a', null], ['p', 450], ['s', 999], ['y', 4999], ['n', 500]]);
+    // Guardar precios y plazas: mal escrito no guarda nada; vacío quita el precio o el límite.
+    const ids = ['a', 'p', 's', 'y', 'n'], none = ['', '100', '', '', ''];
+    const save = (body) => call('POST', 'members/prices', { cookie, body: { csrf, ...body } });
+    assert.match((await save({ level: ids, price: ['1,99', '3,99', 'caro', '49,99', '5'], seats: none })).headers.location, /\?e=/);
+    assert.match(decodeURIComponent((await save({ level: ids, price: ['1,99', '3,99', '9,99', '49,99', '5'], seats: ['', 'cien', '', '', ''] })).headers.location), /Las plazas van en número/);
+    assert.deepEqual((await pool.query(`SELECT price_cents, seats FROM access_levels WHERE level_id IN ('n', 'p') ORDER BY level_id`)).rows, [{ price_cents: null, seats: null }, { price_cents: 399, seats: 100 }]);
+    const ok = await save({ level: [...ids, '*'], price: ['', '4.50 €', '9,99', '49,99', '5', '1'], seats: ['2', '10', '', '', '', '7'] });
+    assert.match(decodeURIComponent(ok.headers.location), /Guardado/);
+    assert.deepEqual((await pool.query('SELECT level_id, price_cents, seats FROM access_levels WHERE active ORDER BY sort_order')).rows.map((r) => [r.level_id, r.price_cents, r.seats]),
+      [['*', null, null], ['a', null, 2], ['p', 450, 10], ['s', 999, null], ['y', 4999, null], ['n', 500, null]]);
     assert.deepEqual((await pool.query(`SELECT detail FROM audit_log WHERE action = 'level_prices'`)).rows, [{ detail: { changed: 3 } }]);
-    assert.match(decodeURIComponent((await call('POST', 'members/prices', { cookie, body: { csrf, level: 'p', price: '4,5' } })).headers.location), /No has cambiado/);
+    assert.match(decodeURIComponent((await save({ level: 'p', price: '4,5', seats: '10' })).headers.location), /No has cambiado nada/);
     assert.equal((await call('POST', 'members/prices', { cookie, body: { level: 'p', price: '1' } })).status, 403, 'sin la marca del formulario no se guarda');
+    // Oferta casi llena (8 libres de 10) y oferta completa (los dos que pasaron por APOYO, aunque ya no estén): aviso en Inicio.
+    home2 = await view('');
+    assert.ok(home2.includes('Quedan 8 plazas de <a href="/admin/members#niveles">«SOPORTE POR DISCORD PROMO»</a>: van 2 de 10.'));
+    if (process.env.DUMP_HOME) fs.writeFileSync(process.env.DUMP_HOME, home2);
+    assert.ok(home2.includes('ya no tiene plazas: 2 de 2.') && home2.includes('<div class="big">2 de 2</div>'));
+    assert.ok((await view()).includes('<span class="bad" style="white-space:nowrap">2 de 2</span>'));
+    await save({ level: ['a', 'p'], price: ['', '4,50'], seats: ['', '100'] });
 
     // Con la lista al día no hay aviso, ni en Miembros ni en Inicio.
     await pool.query(`UPDATE access_oauth SET last_import_at = now() - interval '2 days'`);
