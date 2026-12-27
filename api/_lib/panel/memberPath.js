@@ -64,6 +64,24 @@ export async function pathData(pool, days) {
   return { days, visits, signups, openers, clicks, members, gone, origins, mails, weeks, list, keen, videos };
 }
 
+/**
+ * Los cuatro pasos del camino en los últimos `days` días frente a los anteriores, para Inicio: { visits, signups, clicks, members }, cada uno { cur, prev }.
+ * Un paso cuya tabla falte queda en null y los demás salen igual.
+ */
+export async function glance(pool, days = 7) {
+  const one = (sql) => pool.query(sql, [days]).then((r) => r.rows[0], () => null);
+  const [visits, signups, mails, links, members] = await Promise.all([
+    one(`SELECT ${pair('v.ts')} FROM visits v, ${B} WHERE v.ts >= b.prev`),
+    one(`SELECT ${pair('s.created_at')} FROM subscribers s, ${B} WHERE s.created_at >= b.prev AND ${SIGNED_UP}`),
+    one(`SELECT ${pair('e.at')} FROM email_events e, ${B} WHERE ${JOIN_CLICK} AND e.at >= b.prev`),
+    one(`SELECT coalesce(sum(j.clicks) FILTER (WHERE j.day > b.today - $1::int), 0)::int cur, coalesce(sum(j.clicks) FILTER (WHERE j.day <= b.today - $1::int), 0)::int prev
+         FROM join_clicks j, ${B} WHERE j.day > b.today - 2 * $1::int`),
+    one(`SELECT ${pair('coalesce(m.member_since, m.first_seen_at)')} FROM yt_members m, ${B} WHERE coalesce(m.member_since, m.first_seen_at) >= b.prev`)
+  ]);
+  const clicks = mails || links ? { cur: (mails?.cur || 0) + (links?.cur || 0), prev: (mails?.prev || 0) + (links?.prev || 0) } : null;
+  return { visits, signups, clicks, members };
+}
+
 /** h = { esc, num, fmtDate } (utilidades del panel, para no importar admin.js de forma circular). */
 export function makeMemberPathAdmin({ esc, num, fmtDate }) {
   async function page(pool, ctx) {
