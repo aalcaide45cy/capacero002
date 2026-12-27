@@ -34,6 +34,7 @@ import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
 import { VIEW, btn, esc, head, icon, kpis, page, sectionOf } from './_lib/panel/layout.js';
 import { PINS_KEY, listPins, togglePin } from './_lib/panel/pins.js';
 import { makeMemberPathAdmin } from './_lib/panel/memberPath.js';
+import { makeStatsAdmin } from './_lib/panel/statsHome.js';
 
 // Plazo fijo desde que se entra, en cada dispositivo; no hay corte por inactividad.
 const SESSION_DAYS = 15;
@@ -399,29 +400,6 @@ b&&b.addEventListener('click',async()=>{try{
  st.textContent=r.ok?'Dispositivo activado ✔':'Error al registrar ('+r.status+')';
 }catch(e){st.textContent='Error: '+e.message;}});`;
 
-async function pageStats(pool) {
-  const [tot, top, subs, vis] = await Promise.all([
-    pool.query(`SELECT coalesce(sum(views),0) v, coalesce(sum(likes),0) l, coalesce(sum(comments),0) c FROM videos WHERE NOT hidden AND yt_public`),
-    pool.query(`SELECT title, slug, views, likes, comments FROM videos WHERE NOT hidden AND yt_public ORDER BY views DESC LIMIT 10`),
-    pool.query(`SELECT count(*) FILTER (WHERE status = 'active') active FROM push_subscriptions`),
-    pool.query(`SELECT date_trunc('day', ts) d, count(*) c, count(DISTINCT visitor_id) u FROM visits WHERE ts > now() - interval '14 days' GROUP BY 1 ORDER BY 1 DESC`)
-  ]);
-  const more = [
-    ['camino', 'Camino a miembro', 'De la visita a hacerse miembro, paso a paso', '/admin/camino'],
-    ['stats', 'Panel completo de la web', 'Visitas, búsquedas, países y vídeos', '/estadisticas', true],
-    ['emails', 'Emails', 'Aperturas, clics y bajas', '/admin/emails/stats'],
-    ['subscribers', 'Enlace de la guía', 'Quién lo pulsa y hasta dónde llega', '/admin/emails/guide'],
-    ['subscribers', 'Qué hacen en la web', 'Qué ven y qué tocan los que se apuntan', '/admin/emails/web'],
-    ['messages', 'Enlace para hacerse miembro', 'Pulsaciones por red social', '/admin/messages#pulsaciones']
-  ];
-  return `${head('Estadísticas', { sub: 'Resumen del canal y de la web. Cada apartado guarda además sus propias cifras.' })}
-  <div class="card"><h2>Todas las estadísticas</h2><div class="quick two">${more.map(([ic, label, note, href, view]) => `<a href="${href}"${view ? ` ${VIEW} data-title="${label}"` : ''}>${icon(ic)}<span>${label}<small>${note}</small></span></a>`).join('')}</div></div>
-  ${kpis([['Visualizaciones', num(tot.rows[0].v), 'en YouTube'], ['Me gusta', num(tot.rows[0].l)], ['Comentarios', num(tot.rows[0].c)], ['Visitas, 14 días', num(vis.rows.reduce((a, x) => a + Number(x.c), 0)), 'a la web'], ['Avisos push', num(subs.rows[0].active), 'dispositivos activos']])}
-  <div class="card scroll"><h2>Vídeos más vistos</h2><table><tr><th>Vídeo</th><th class="num">Vistas</th><th class="num">Me gusta</th><th class="num">Comentarios</th></tr>
-  ${top.rows.map(x => `<tr><td><a class="t" href="/video/${esc(x.slug)}" ${VIEW}>${esc(x.title)}</a></td><td class="num">${num(x.views)}</td><td class="num">${num(x.likes)}</td><td class="num">${num(x.comments)}</td></tr>`).join('')}</table></div>
-  <div class="card scroll"><h2>Visitas a la web (14 días)</h2><table><tr><th>Día</th><th class="num">Visitas</th><th class="num">Visitantes</th></tr>${vis.rows.map(x => `<tr><td data-s="${new Date(x.d).getTime()}">${fmtDay(x.d)}</td><td class="num">${num(x.c)}</td><td class="num">${num(x.u)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay visitas registradas.</td></tr>'}</table></div>`;
-}
-
 async function pageSettings(pool, ctx) {
   const notif = asBool(await getSetting(pool, 'notifications_enabled', false));
   const auto = asBool(await getSetting(pool, 'auto_notify_new_video', false));
@@ -536,6 +514,7 @@ const CAMPAIGNS = makeCampaignsAdmin({ esc, num, flashBox, audit });
 const SUBSCRIBERS = makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit });
 const BACKUPS = makeBackupAdmin({ esc, fmtDate, num, flashBox, audit });
 const MEMBER_PATH = makeMemberPathAdmin({ esc, fmtDate, num });
+const STATS = makeStatsAdmin({ esc, num, fmtDay });
 
 const POST_ACTIONS = {
   ...BACKUPS.actions,
@@ -815,7 +794,7 @@ export default async function handler(req, res) {
 
     if (route === 'campaigns/data') return await CAMPAIGNS.data(pool, ctx, res);
 
-    const views = { ...BACKUPS.views, ...MEMBER_PATH.views, ...CAMPAIGNS.views, ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
+    const views = { ...BACKUPS.views, ...MEMBER_PATH.views, ...STATS.views, ...CAMPAIGNS.views, ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, settings: pageSettings, audit: pageAudit };
     // Un trozo de pantalla que se pide solo para refrescarlo no necesita el menú.
     const partial = Boolean(ctx.query.parte);
     const [badges, pins] = partial ? [{}, []] : await Promise.all([navBadges(pool), safe(getSetting(pool, PINS_KEY, [])).then(listPins)]);
