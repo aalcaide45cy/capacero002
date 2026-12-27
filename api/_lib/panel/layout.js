@@ -34,15 +34,18 @@ const ICONS = {
 export const icon = (k) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k] || ''}</svg>`;
 
 /** El menú, en el orden en que se ve. Cada grupo junta lo que se usa para lo mismo. */
+// El menú va por objetivo: lo que trae gente, los emails, los miembros, lo que se publica y los ajustes.
 export const NAV = [
   { items: [['', 'Inicio'], ['stats', 'Estadísticas']] },
-  { label: 'Contenido', items: [['campaigns', 'Campañas'], ['videos', 'Vídeos'], ['models', 'Modelos']] },
+  { label: 'Captar', items: [['camino', 'Camino a miembro'], ['campaigns', 'Campañas'], ['messages', 'Mensajes privados']] },
   { label: 'Emails', items: [['emails', 'Newsletter'], ['subscribers', 'Suscriptores']] },
-  { label: 'Comunicación', items: [['messages', 'Mensajes privados'], ['collaborations', 'Colaboraciones'], ['notifications', 'Notificaciones push']] },
-  { label: 'Membresía', items: [['camino', 'Camino a miembro'], ['members', 'Miembros'], ['tools', 'Herramientas']] },
+  { label: 'Miembros', items: [['members', 'Miembros']] },
+  { label: 'Contenido', items: [['videos', 'Vídeos'], ['models', 'Modelos'], ['notifications', 'Notificaciones push'], ['collaborations', 'Colaboraciones']] },
   { label: 'Sistema', items: [['settings', 'Ajustes'], ['audit', 'Auditoría']] }
 ];
-const isHere = (p, route) => p === route || (p !== '' && route.startsWith(p + '/'));
+/** Pantallas que no están en el menú y se abren desde otra: en el menú se marca esa. «Herramientas» está en Ajustes mientras no se ofrezcan. */
+const UNDER = { tools: 'settings' };
+const isHere = (p, r) => { const route = UNDER[r.split('/')[0]] ?? r; return p === route || (p !== '' && route.startsWith(p + '/')); };
 /** Nombre del apartado del menú al que pertenece una ruta ('emails/templates' -> 'Newsletter'). */
 export const sectionOf = (route) => NAV.flatMap(g => g.items).find(([p]) => isHere(p, route))?.[1] || '';
 

@@ -17,7 +17,11 @@ test('cada pantalla sabe a qué apartado del menú pertenece', () => {
   assert.equal(sectionOf('no-existe'), '');
   const routes = NAV.flatMap(g => g.items.map(([p]) => p));
   assert.equal(new Set(routes).size, routes.length, 'ningún apartado repetido');
-  assert.equal(routes.length, 15);
+  assert.equal(routes.length, 14);
+  assert.deepEqual(NAV.map(g => g.label), [undefined, 'Captar', 'Emails', 'Miembros', 'Contenido', 'Sistema']);
+  assert.ok(!routes.includes('tools'), '«Herramientas» no está en el menú');
+  assert.equal(sectionOf('tools'), 'Ajustes', 'se abre desde Ajustes y allí se marca');
+  assert.match(render({ session: { csrf: 'c' }, route: 'tools' }), /<a href="\/admin\/settings" class="on" aria-current="page">/);
 });
 
 test('el menú marca el apartado actual, agrupa y avisa con un número', () => {
