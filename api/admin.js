@@ -244,12 +244,15 @@ async function navBadges(pool) {
   return { collaborations: r?.rows[0].n || 0 };
 }
 
+// Lo que la web necesita tener puesto en Cloudflare: [qué es, en palabras llanas · si está · cómo se llama allí].
 const configChecks = () => [
-  ['Despliegue automático (Deploy Hook)', process.env.DEPLOY_HOOK_URL],
-  ['Notificaciones push (claves VAPID)', process.env.VAPID_PRIVATE_KEY && process.env.VAPID_PUBLIC_KEY],
-  ['Envío de emails (SMTP_USER y SMTP_PASS)', mailConfigured()],
-  ['Clave de la API de YouTube (estadísticas en vivo)', process.env.YOUTUBE_API_KEY]
+  ['Publicar la web sola al cambiar un vídeo', process.env.DEPLOY_HOOK_URL, 'DEPLOY_HOOK_URL'],
+  ['Claves para enviar las notificaciones push', process.env.VAPID_PRIVATE_KEY && process.env.VAPID_PUBLIC_KEY, 'VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY'],
+  ['Buzón para enviar los emails', mailConfigured(), 'SMTP_USER y SMTP_PASS'],
+  ['Clave de YouTube para tener las cifras al día', process.env.YOUTUBE_API_KEY, 'YOUTUBE_API_KEY']
 ];
+/** Una línea del estado: lo que falta dice además cómo se llama en Cloudflare, que es donde se añade. */
+const configLine = ([l, ok, name]) => `<li${ok ? '' : ' class="no"'}><span>${esc(l)}${ok ? '' : ` <span class="bad">· falta</span><div class="mut">En Cloudflare se llama ${esc(name)}</div>`}</span></li>`;
 
 async function pageDashboard(pool, ctx) {
   const pins = ctx.pins || [];
@@ -294,7 +297,7 @@ async function pageDashboard(pool, ctx) {
     ['subscribers', 'Emails enviados', 'Los que ya han salido y tus borradores', '/admin/emails#enviados'],
     ['calendar', 'Calendario de emails', 'Qué sale cada día', '/admin/emails/calendar'],
     ['messages', 'Copiar un mensaje privado', 'Para Instagram, TikTok…', '/admin/messages'],
-    ['notifications', 'Enviar una notificación', 'Aviso push a los dispositivos', '/admin/notifications']
+    ['notifications', 'Enviar una notificación', 'Aviso push a los dispositivos', '/admin/notifications#enviar']
   ];
   return `${head('Inicio', { sub: 'Lo pendiente, cómo va la semana y los atajos a lo que más se usa.', actions: btn('Ver la web', { href: '/', ic: 'eye', sec: true, view: 'capacero3d.com' }) })}${flashBox(ctx.query)}
   ${pins.length ? `<div class="card"><h2>Fijado por ti</h2><div class="quick fill">${pins.map(pinTile).join('')}</div></div>` : ''}
@@ -321,8 +324,8 @@ async function pageDashboard(pool, ctx) {
     <li class="${!run ? 'off' : run.status === 'ok' ? '' : 'no'}"><span>Sincronización con YouTube: ${run ? `${fmtDate(run.started_at)} · <span class="${run.status === 'ok' ? 'ok' : 'bad'}">${esc(run.status)}</span> · ${run.new_videos ?? 0} nuevos · ${run.updated_videos ?? 0} actualizados${run.error ? `<br><span class="bad">${esc(run.error)}</span>` : ''}` : 'aún no se ha ejecutado.'}<div class="mut">Último vídeo publicado: ${fmtDate(t.last)}</div></span></li>
     ${auto ? `<li class="${auto.on ? '' : 'off'}"><span>Newsletter automática: ${auto.on ? '<span class="ok">activada</span>' : 'apagada'} · <a href="/admin/emails">ver envíos</a></span></li>` : ''}
     <li class="${Number(n.rows[0].pending) ? '' : 'off'}"><span>Notificaciones push: ${plural(n.rows[0].pending, 'programada', 'programadas')}<div class="mut">Última enviada: ${fmtDate(n.rows[0].last)}</div></span></li></ul></div>
-  ${bad ? `<div class="card"><h2>Falta por configurar</h2><ul class="state">${checks.filter(([, ok]) => !ok).map(([l]) => `<li class="no"><span>${esc(l)}</span></li>`).join('')}</ul>
-    <p class="mut" style="margin:10px 0 0">Se añade en Cloudflare, como secreto del Worker. El estado completo está en <a href="/admin/settings">Ajustes</a>.</p></div>` : ''}</div>`;
+  ${bad ? `<div class="card"><h2>Falta por configurar</h2><ul class="state">${checks.filter(([, ok]) => !ok).map(configLine).join('')}</ul>
+    <p class="mut" style="margin:10px 0 0">Se añade en Cloudflare, en «Variables y secretos» de la web. El estado completo está en <a href="/admin/settings">Ajustes</a>.</p></div>` : ''}</div>`;
 }
 
 const VIDEO_VIEWS = { web: 'En la web', retenido: 'Retenidos', sincat: 'Sin categoría', oculto: 'Ocultos', nopublico: 'No públicos en YouTube', destacado: 'Destacados' };
@@ -380,17 +383,17 @@ async function pageNotifications(pool, ctx) {
   const csrf = esc(ctx.session.csrf);
   const enabled = asBool(await getSetting(pool, 'notifications_enabled', false));
   const STATUS = { draft: 'borrador', scheduled: 'programada', sending: 'enviando', sent: 'enviada', failed: 'falló', cancelled: 'cancelada' };
-  return `${head('Notificaciones push', { sub: 'Avisos que llegan al navegador o al móvil de quien los activó en la web. No son emails: esos están en Newsletter.' })}${flashBox(ctx.query)}
+  return `${head('Notificaciones push', { sub: 'Avisos que llegan al navegador o al móvil de quien los activó en la web. No son emails: esos están en Newsletter.', actions: btn('Enviar una notificación', { open: 'enviar', ic: 'plus' }) })}${flashBox(ctx.query)}
   ${enabled ? '' : '<div class="flash err">Las notificaciones están desactivadas en <a href="/admin/settings">Ajustes</a>: no se enviará nada.</div>'}
   ${kpis([['Dispositivos activos', num(subs.rows[0].active)], ['Registrados en total', num(subs.rows[0].total)], ['Programadas', num(list.rows.filter(x => x.status === 'scheduled').length)]])}
-  <div class="card"><h2>Enviar una notificación</h2>
+  <details class="card pop" id="enviar"><summary>Enviar una notificación</summary>
   <form class="form" method="post" action="/admin/notifications/send"><input type="hidden" name="csrf" value="${csrf}">
     <label>Título</label><input name="title" required maxlength="80"><label>Mensaje</label><textarea name="body" rows="3" required maxlength="200"></textarea>
-    <label>Enlace al pulsar (ruta de la web)</label><input name="url" value="/" maxlength="300">
+    <label>Página de la web que se abre al pulsar (/ es la portada)</label><input name="url" value="/" maxlength="300">
     <div class="row"><div><label>Cuándo</label><select name="when"><option value="now">Ahora</option><option value="later">Programar…</option></select></div>
     <div><label>Fecha y hora (hora de Madrid, solo si programas)</label><input name="at" type="datetime-local"></div></div>
-    <p><button>Enviar</button></p></form></div>
-  <div class="card scroll"><h2>Historial</h2><table class="rows"><tr><th>Aviso</th><th>Estado</th><th>Fecha</th><th>Enviados</th></tr>
+    <p><button>Enviar</button></p></form></details>
+  <div class="card scroll"><h2>Avisos enviados y programados</h2><table class="rows"><tr><th>Aviso</th><th>Estado</th><th>Fecha</th><th>Enviados</th></tr>
   ${list.rows.map(x => `<tr><td><b>${esc(x.title)}</b><div class="mut">${esc(x.body)}</div><div class="mut">${esc(x.url)}</div></td><td><span class="tag${x.status === 'sent' ? ' ok' : x.status === 'failed' ? ' bad' : x.status === 'scheduled' ? ' warn' : ''}">${STATUS[x.status] || esc(x.status)}</span>${x.status === 'scheduled' ? ` <form class="inline" method="post" action="/admin/notifications/cancel"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${x.id}"><button class="link">cancelar</button></form>` : ''}</td>
     <td class="mut" data-l="Fecha">${fmtDate(x.sent_at || x.scheduled_for || x.created_at)}</td><td data-l="Enviados">${x.status === 'sent' ? `${num(x.sent_count)} (${num(x.failed_count)} fallos)` : '—'}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Todavía no hay avisos.</td></tr>'}
   </table></div>
@@ -403,7 +406,7 @@ const b=document.getElementById('sub'),st=document.getElementById('subst');
 const key=${JSON.stringify(vapid)};
 function u8(s){const p='='.repeat((4-s.length%4)%4),r=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(r,c=>c.charCodeAt(0));}
 b&&b.addEventListener('click',async()=>{try{
- if(!key){st.textContent='Faltan las claves VAPID en el servidor.';return;}
+ if(!key){st.textContent='Faltan las claves de las notificaciones. Mira «Estado de la configuración» en Ajustes.';return;}
  if(!('serviceWorker' in navigator)||!('PushManager' in window)){st.textContent='Este navegador no admite push.';return;}
  if(await Notification.requestPermission()!=='granted'){st.textContent='Permiso denegado.';return;}
  const reg=await navigator.serviceWorker.register('/sw.js',{scope:'/'});await navigator.serviceWorker.ready;
@@ -445,7 +448,7 @@ async function pageSettings(pool, ctx) {
     <a href="/admin/tools">${icon('tools')}<span>Herramientas<small>Quién puede usar cada una</small></span></a>
     <a href="/admin/members">${icon('members')}<span>Miembros<small>Conexión con el canal e invitados</small></span></a>
     <a href="/admin/settings/backups">${icon('audit')}<span>Copias de seguridad<small>La base de datos, cada noche en tu Google Drive</small></span></a></div></div>
-  <div class="card"><h2>Estado de la configuración</h2><ul class="state">${configChecks().map(([l, ok]) => `<li${ok ? '' : ' class="no"'}><span>${esc(l)}${ok ? '' : ' <span class="bad">· falta</span>'}</span></li>`).join('')}</ul></div>
+  <div class="card"><h2>Estado de la configuración</h2><ul class="state">${configChecks().map(configLine).join('')}</ul></div>
   <div class="card"><h2>Seguridad</h2><p class="mut">Sesión de ${esc(ctx.session.email)}. Cada dispositivo pide entrar de nuevo a los ${SESSION_DAYS} días.</p>
     <div class="acts left"><a href="/admin/password">Cambiar la contraseña</a><a href="/admin/audit">Ver la auditoría</a>
     <form method="post" action="/admin/logout-all"><input type="hidden" name="csrf" value="${csrf}"><button class="del">Cerrar todas las sesiones</button></form></div></div>`;
@@ -492,8 +495,8 @@ async function pageCollaborations(pool, ctx) {
 
 async function pageAudit(pool) {
   const { rows } = await pool.query(`SELECT * FROM audit_log ORDER BY id DESC LIMIT 100`);
-  return `${head('Auditoría', { sub: 'Las últimas 100 acciones hechas en el panel, con su fecha y desde dónde.' })}<div class="card scroll"><table class="rows"><tr><th>Fecha</th><th>Acción</th><th>Detalle</th><th>IP</th></tr>
-  ${rows.map(r => `<tr><td style="white-space:nowrap">${fmtDate(r.ts)}</td><td>${esc(r.action)}</td><td class="mut" style="overflow-wrap:anywhere">${esc(JSON.stringify(r.detail))}</td><td class="mut" data-l="IP">${esc(r.ip)}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Todavía no hay acciones registradas.</td></tr>'}</table></div>`;
+  return `${head('Historial de cambios', { sub: 'Las últimas 100 cosas hechas en el panel, con su fecha y desde dónde.' })}<div class="card scroll"><table class="rows"><tr><th>Fecha</th><th>Qué se hizo</th><th>Detalle</th><th>Desde dónde</th></tr>
+  ${rows.map(r => `<tr><td style="white-space:nowrap">${fmtDate(r.ts)}</td><td>${esc(r.action)}</td><td class="mut" style="overflow-wrap:anywhere">${esc(JSON.stringify(r.detail))}</td><td class="mut" data-l="Desde dónde">${esc(r.ip)}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Todavía no hay acciones registradas.</td></tr>'}</table></div>`;
 }
 
 // ---------- Acciones (POST) ----------
@@ -517,7 +520,7 @@ async function addVideo(pool, ctx) {
   await audit(pool, ctx.session, 'video_added', { id, slug, deployed }, ctx.ip);
   return ['m', deployed
     ? `Añadido «${meta.title}». La web se está regenerando (1-2 minutos).${extra}`
-    : `Añadido «${meta.title}». Falta configurar el Deploy Hook: la página saldrá en el próximo despliegue automático.${extra}`];
+    : `Añadido «${meta.title}». La web todavía no se publica sola: la página saldrá la próxima vez que se publique.${extra}`];
 }
 
 const ACCESS = makeAccessAdmin({ esc, fmtDate, num, flashBox, audit });
@@ -551,7 +554,7 @@ const POST_ACTIONS = {
     await pool.query(`UPDATE videos SET ${field} = NOT ${field}, updated_at = now() WHERE youtube_id = $1`, [ctx.body.id]);
     await audit(pool, ctx.session, 'video_toggle', { id: ctx.body.id, field }, ctx.ip);
     const deployed = await triggerDeploy();
-    return ['/admin/videos', 'm', deployed ? 'Guardado. La web se está regenerando.' : 'Guardado. Se verá en el próximo despliegue.'];
+    return ['/admin/videos', 'm', deployed ? 'Guardado. La web se está regenerando.' : 'Guardado. Se verá la próxima vez que se publique la web.'];
   },
   async 'videos/release'(pool, ctx) {
     const id = String(ctx.body.id);
@@ -559,7 +562,7 @@ const POST_ACTIONS = {
     const rel = await releaseVideo(pool, id);
     if (!rel) return ['/admin/videos', 'e', 'Ese vídeo no está retenido o no es público.'];
     await audit(pool, ctx.session, 'video_released', { id, slug: rel.slug, deployed: rel.deployTriggered, notificationsQueued: rel.notificationsQueued }, ctx.ip);
-    return ['/admin/videos', 'm', `Publicado «${rel.title}». ${rel.deployTriggered ? 'La web se está regenerando (1-2 minutos).' : 'Se verá en el próximo despliegue.'}${rel.notificationsQueued ? ' Aviso a los suscriptores programado para dentro de 5 minutos.' : ''}`];
+    return ['/admin/videos', 'm', `Publicado «${rel.title}». ${rel.deployTriggered ? 'La web se está regenerando (1-2 minutos).' : 'Se verá la próxima vez que se publique la web.'}${rel.notificationsQueued ? ' Aviso a los suscriptores programado para dentro de 5 minutos.' : ''}`];
   },
   async 'videos/edit'(pool, ctx) {
     const id = String(ctx.body.id), category = String(ctx.body.category || '').trim(), tip = String(ctx.body.tip || '').trim().slice(0, 1000);
@@ -575,7 +578,7 @@ const POST_ACTIONS = {
        WHERE youtube_id = $1`, [id, tip || null, category]);
     await audit(pool, ctx.session, 'video_edited', { id, before, after: { category, tip } }, ctx.ip);
     const deployed = await triggerDeploy();
-    return ['/admin/videos', 'm', `Guardado «${rows[0].title}». ${deployed ? 'La web se está regenerando (1-2 minutos).' : 'Se verá en el próximo despliegue.'}`];
+    return ['/admin/videos', 'm', `Guardado «${rows[0].title}». ${deployed ? 'La web se está regenerando (1-2 minutos).' : 'Se verá la próxima vez que se publique la web.'}`];
   },
   async 'notifications/send'(pool, ctx) {
     const title = String(ctx.body.title || '').trim().slice(0, 80), body = String(ctx.body.body || '').trim().slice(0, 200);
@@ -674,7 +677,7 @@ const POST_ACTIONS = {
   async deploy(pool, ctx) {
     const ok = await triggerDeploy();
     await audit(pool, ctx.session, 'deploy_now', { ok }, ctx.ip);
-    return ['/admin/settings', ok ? 'm' : 'e', ok ? 'Despliegue lanzado.' : 'No hay Deploy Hook configurado (DEPLOY_HOOK_URL).'];
+    return ['/admin/settings', ok ? 'm' : 'e', ok ? 'La web se está publicando de nuevo (1-2 minutos).' : 'Desde aquí no se puede publicar la web: falta DEPLOY_HOOK_URL en Cloudflare.'];
   },
   async 'logout-all'(pool, ctx) {
     await pool.query(`UPDATE admin_sessions SET revoked_at = now() WHERE admin_id = $1 AND revoked_at IS NULL`, [ctx.session.adminId]);

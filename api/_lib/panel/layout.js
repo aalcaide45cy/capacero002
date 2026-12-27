@@ -42,7 +42,7 @@ export const NAV = [
   { label: 'Emails', items: [['emails', 'Newsletter'], ['subscribers', 'Suscriptores']] },
   { label: 'Miembros', items: [['members', 'Miembros']] },
   { label: 'Contenido', items: [['videos', 'Vídeos'], ['models', 'Modelos'], ['notifications', 'Notificaciones push'], ['collaborations', 'Colaboraciones']] },
-  { label: 'Sistema', items: [['settings', 'Ajustes'], ['audit', 'Auditoría']] }
+  { label: 'Sistema', items: [['settings', 'Ajustes'], ['audit', 'Historial de cambios']] }
 ];
 /** Pantallas que no están en el menú y se abren desde otra: en el menú se marca esa. «Herramientas» está en Ajustes mientras no se ofrezcan. */
 const UNDER = { tools: 'settings' };

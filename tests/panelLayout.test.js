@@ -124,3 +124,9 @@ test('buscador: encuentra pantallas sin acentos ni mayúsculas, y el menú lo ll
   assert.ok(html.includes('<form class="find" method="get" action="/admin/buscar" role="search">') && html.includes('<a class="s" href="/admin/buscar"'));
   assert.equal(sectionOf('buscar'), 'Buscar');
 });
+
+test('el menú usa palabras llanas', () => {
+  const labels = NAV.flatMap((g) => g.items.map(([, l]) => l));
+  assert.ok(labels.includes('Historial de cambios') && !labels.includes('Auditoría'));
+  assert.equal(findScreens('auditoria')[0][0], 'Historial de cambios', 'quien busque el nombre de antes lo encuentra');
+});
