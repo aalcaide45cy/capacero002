@@ -5,6 +5,7 @@ import { toolsFor, safeNext, addCookie } from '../api/_lib/access/core.js';
 import { parseIdToken, pkcePair, redirectUri, buildAuthUrl, SCOPE_MEMBERS } from '../api/_lib/access/google.js';
 import { normalizeMember, parseCsv, membersFromCsv } from '../api/_lib/access/members.js';
 import { accessHandler } from '../api/_lib/access/handler.js';
+import { eur, listState, parsePrice, priceField } from '../api/_lib/access/business.js';
 
 const TOOLS = [
   { slug: 'teleprompter', enabled: true, access: 'members' },
@@ -141,4 +142,21 @@ Sin canal,https://www.youtube.com/@x,Primera Capa,1,1`;
   assert.deepEqual(r.members[1].level_ids, []);
   assert.deepEqual(r.unknownLevels, ['Nivel raro']);
   assert.equal(r.skipped, 1);
+});
+
+test('precio de un nivel: se escribe con coma o punto; vacío es «sin precio» y lo raro no vale', () => {
+  for (const [v, c] of [['3,99', 399], ['3.99 €', 399], [' 4 ', 400], ['0,5', 50], ['49,99€', 4999], ['1000', 100000], ['', null], [undefined, null]]) assert.equal(parsePrice(v), c, String(v));
+  for (const v of ['caro', '3,999', '-1', '1e3', '1000,01', '12345', '3,9,9']) assert.equal(parsePrice(v), undefined, v);
+  assert.equal(priceField(399), '3,99'); assert.equal(priceField(500), '5,00'); assert.equal(priceField(null), '');
+  assert.match(eur(1797), /^17,97\s€$/);
+});
+
+test('lista de miembros: avisa a los 7 días, o si nunca se ha subido y YouTube no la deja leer', () => {
+  const now = Date.UTC(2026, 11, 27, 12), ago = (d) => new Date(now - d * 864e5);
+  assert.equal(listState(undefined, now), null);
+  assert.equal(listState({ members_api: null }, now), null, 'canal sin lista todavía');
+  assert.deepEqual(listState({ members_api: 'forbidden' }, now), { never: true, stale: true });
+  assert.deepEqual(listState({ members_api: 'forbidden', last_import_at: ago(6.9), last_ok_at: ago(0) }, now), { days: 6, stale: false, manual: true });
+  assert.deepEqual(listState({ members_api: 'forbidden', last_import_at: ago(7), last_ok_at: ago(0) }, now), { days: 7, stale: true, manual: true }, 'la sincronización de niveles no cuenta');
+  assert.deepEqual(listState({ members_api: 'ok', last_import_at: ago(30), last_ok_at: ago(1) }, now), { days: 1, stale: false, manual: false }, 'si YouTube la da sola, vale la última sincronización');
 });
