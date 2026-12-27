@@ -146,6 +146,14 @@ export async function fetchPublicVideos(ids, apiKey) {
   return out;
 }
 
+/** Suscriptores del canal según YouTube, que por encima de 1.000 da la cifra redondeada hacia abajo. Null sin clave o si el canal la oculta. */
+export async function fetchSubscriberCount(apiKey = process.env.YOUTUBE_API_KEY) {
+  if (!apiKey) return null;
+  const res = await fetch(`https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${CHANNEL_ID}&key=${apiKey}`, { signal: AbortSignal.timeout(5000) });
+  if (!res.ok) throw new Error(`YouTube channels HTTP ${res.status}`);
+  return Number((await res.json()).items?.[0]?.statistics?.subscriberCount) || null;
+}
+
 // Respaldo sin clave de API: feed RSS oficial (ya excluye los enlaces /shorts/).
 export async function fetchCandidatesRss() {
   const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${CHANNEL_ID}`, { signal: AbortSignal.timeout(8000) });

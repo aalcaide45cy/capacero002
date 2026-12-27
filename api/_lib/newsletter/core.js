@@ -132,6 +132,8 @@ ${hero && `<tr><td style="padding:0">${hero}</td></tr>`}
 
 const NO_REPLY = 'Este buzón no se atiende: por favor, no respondas a este email.';
 const PRIVACY = `${MAIL_BASE}/politica-privacidad#newsletter`;
+/** Página del canal con la ventana de suscribirse ya abierta. */
+export const SUBSCRIBE_URL = 'https://www.youtube.com/@CapaCero0?sub_confirmation=1';
 export const youtubeUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 
 // Vídeo que explica la membresía. En YouTube está «oculto» (solo con enlace), así que no figura entre los vídeos de la web.
@@ -166,15 +168,16 @@ const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) =
  * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
  * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics: nunca a quien lo retiró.
  * `members` añade al final un bloque sobre la membresía, salvo que el email ya trate de eso.
- * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía, salvo en las felicitaciones (`/email/fiestas-…`) y en la guía (`/email/guia-…`), que lleva a su descarga.
+ * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía, salvo en las felicitaciones (`/email/fiestas-…`) en la guía (`/email/guia-…`), que lleva a su descarga, y en la invitación al canal (`/email/canal-…`), que lleva a suscribirse y no añade el recuadro de miembros.
  */
 export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
   if (!MEMBERS_VIDEO_READY) { const [body, v] = toLevels(campaign.body, video); campaign = { ...campaign, body }; video = v; }
   // Una felicitación es solo eso: su imagen no enlaza y el recuadro de miembros es siempre el más neutro, o ninguno si ya lleva su propia oferta.
   const greeting = String(campaign.image || '').startsWith('/email/fiestas-');
   const guide = String(campaign.image || '').startsWith('/email/guia-');
+  const channel = String(campaign.image || '').startsWith('/email/canal-');
   const placed = MEMBERS_MARK.test(campaign.body); // el recuadro va donde lo puso quien escribió el email, y no se repite al final
-  const mention = placed || (members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) && !campaign.body.includes(JOIN_URL)) ? (greeting || guide ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
+  const mention = placed || (members && !channel && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) && !campaign.body.includes(JOIN_URL)) ? (greeting || guide ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
   const membersUrl = MEMBERS_VIDEO_READY ? youtubeUrl(MEMBERS_VIDEO.youtube_id) : JOIN_URL;
   const fill = (t) => fillName(t, name);
   const url = video && youtubeUrl(video.youtube_id);
@@ -188,8 +191,8 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const boxText = mention ? `${mention[0]}\n${mention[1]}\nHazte miembro: ${JOIN_URL}` : '';
   const inBody = { members: box('8px 0 24px') }, inText = { members: boxText };
   let content = bodyToHtml(before, inBody) + card + bodyToHtml(after, inBody) + (placed ? '' : box('28px 0 0'));
-  const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? MAIL_BASE + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : guide ? 'Guía «¿Por qué ha fallado?»' : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
-  let hero = picture && !greeting ? `<a href="${esc(guide ? guideLink() : membersUrl)}">${picture}</a>` : picture;
+  const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? MAIL_BASE + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : guide ? 'Guía «¿Por qué ha fallado?»' : channel ? 'Canal de YouTube de Capa Cero 3D' : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
+  let hero = picture && !greeting ? `<a href="${esc(guide ? guideLink() : channel ? SUBSCRIBE_URL : membersUrl)}">${picture}</a>` : picture;
   if (delivery) {
     const unesc = (u) => u.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     const tracked = (html) => html.replace(/href="(https:[^"]+)"/g, (_, u) => `href="${esc(clickUrl(delivery, unesc(u)))}"`);
