@@ -35,7 +35,7 @@ if (!URL_DB) { test('integración una sola vez (omitida: falta TEST_DATABASE_URL
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
-    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|034|035|036|047|048|049|050|052|053|055|056|057|063)_/;
+    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|034|035|036|047|048|049|050|052|053|055|056|057|063|064)_/;
     for (const f of fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => wanted.test(f)).sort()) await pool.query(fs.readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'));
     let outbox = [], reject = null;
     setMailTransport(async (m) => { if (m.to === reject) throw Object.assign(new Error('550 rejected as spam'), { responseCode: 550 }); outbox.push(m); });
@@ -67,7 +67,7 @@ if (!URL_DB) { test('integración una sola vez (omitida: falta TEST_DATABASE_URL
     let to = await page({ enviar: id }); assert.equal(to.match(/name="ids"[^>]* checked/g).length, 2); assert.match(to, /las 2 personas que aún no la han recibido/); assert.doesNotMatch(to, /c@x\.es/);
     reject = 'b@x.es'; assert.match(await post('emails/send-to', { id, ids: [a, b, c] }), /Enviados 1, 1 fallidos/); reject = null;
     const mail = outbox[0]; assert.deepEqual(sent(), ['a@x.es']);
-    assert.match(mail.text, /Hola, Luis:/); assert.match(mail.text, /Ya somos más de 3\.500\. Suscríbete/); assert.doesNotMatch(mail.html + mail.text, /Hazte miembro|\/join|\{/);
+    assert.match(mail.text, /Hola, Luis:/); assert.match(mail.text, /nos podemos ver en YouTube\?.*Ya somos más de 3\.500 y me encantaría que tú también estuvieras\. Suscribirte es gratis\./s); assert.doesNotMatch(mail.html + mail.text, /Hazte miembro|\/join|\{/);
     assert.equal(mail.html.match(/u=[^"]*sub_confirmation/g).length, 2, 'la imagen y el botón llevan a suscribirse');
     to = await page({ enviar: id }); assert.equal(to.match(/name="ids"/g).length, 1); assert.match(to, new RegExp(`value="${b}"[^>]* checked`)); assert.match(to, /Este ya lo recibió/);
     assert.match(await post('emails/send-to', { id, ids: [a] }), /ya la tienen/); assert.deepEqual(sent(), []);
