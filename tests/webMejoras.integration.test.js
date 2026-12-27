@@ -52,6 +52,17 @@ if (!URL_DB) { test('integración mejoras (omitida: falta TEST_DATABASE_URL)', {
     await pool.query(`CREATE TABLE collaborations (status text); INSERT INTO collaborations VALUES ('new'), ('read')`);
     { const now = await home(); assert.ok(now.includes('1 mensaje nuevo')); assert.match(now, /Colaboraciones<\/span><b class="badge">1<\/b>/); }
 
+    // La semana frente a la anterior: solo los pasos que tienen tabla. Y la configuración solo se enseña si falta algo.
+    await pool.query(`INSERT INTO visits (ts) VALUES (now()), (now() - interval '2 days'), (now() - interval '3 days'), (now() - interval '9 days')`);
+    { const now = await home();
+      assert.ok(now.includes('Últimos 7 días, frente a los 7 anteriores') && now.includes('<div class="mut">Visitan la web</div><div class="big">3</div><div class="mut"><span class="ok">▲ 2 más</span> · antes 1</div>'));
+      assert.ok(!now.includes('Se apuntan') && !now.includes('Miembros nuevos'));
+      assert.ok(now.includes('<h2>Falta por configurar</h2>') && !now.includes('Estado de la configuración'));
+      const keys = ['DEPLOY_HOOK_URL', 'VAPID_PRIVATE_KEY', 'VAPID_PUBLIC_KEY', 'SMTP_USER', 'SMTP_PASS', 'YOUTUBE_API_KEY'], before = keys.map((k) => process.env[k]);
+      for (const k of keys) process.env[k] = 'x';
+      try { const full = await home(); assert.ok(!full.includes('Falta por configurar') && full.includes('<h2>Estado</h2>')); }
+      finally { keys.forEach((k, i) => { if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i]; }); } }
+
     // Chinchetas: sin la tabla de ajustes no hay ninguna; con ella se fijan, salen en Inicio y se quitan.
     assert.ok(!(await home()).includes('Fijado por ti'));
     await pool.query(`CREATE TABLE settings (key text PRIMARY KEY, value jsonb, updated_at timestamptz)`);

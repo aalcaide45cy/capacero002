@@ -33,7 +33,7 @@ import { COMPOSER_CSS } from './_lib/campaigns/composerCss.js';
 import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
 import { VIEW, btn, esc, head, icon, kpis, page, sectionOf } from './_lib/panel/layout.js';
 import { PINS_KEY, listPins, togglePin } from './_lib/panel/pins.js';
-import { makeMemberPathAdmin } from './_lib/panel/memberPath.js';
+import { delta, glance, makeMemberPathAdmin } from './_lib/panel/memberPath.js';
 import { makeStatsAdmin } from './_lib/panel/statsHome.js';
 import { cleanQuery, likeOf, makeSearchAdmin } from './_lib/panel/search.js';
 
@@ -253,7 +253,7 @@ const configChecks = () => [
 
 async function pageDashboard(pool, ctx) {
   const pins = ctx.pins || [];
-  const [v, s, n, r, d, q, live, col, subs, mem, auto, backup, memList, offer] = await Promise.all([
+  const [v, s, n, r, week, q, live, col, subs, mem, auto, backup, memList, offer] = await Promise.all([
     pool.query(`SELECT count(*) total, coalesce(sum(views) FILTER (WHERE NOT hidden AND yt_public),0) views, max(published_at) last,
       count(*) FILTER (WHERE NOT hidden AND NOT is_short AND yt_public AND NOT delay_hold) visible,
       count(*) FILTER (WHERE NOT hidden AND yt_public AND delay_hold) held,
@@ -261,7 +261,7 @@ async function pageDashboard(pool, ctx) {
     pool.query(`SELECT count(*) FILTER (WHERE status='active') active FROM push_subscriptions`),
     pool.query(`SELECT count(*) FILTER (WHERE status='scheduled') pending, max(sent_at) last FROM notifications`),
     pool.query(`SELECT * FROM sync_runs ORDER BY id DESC LIMIT 1`),
-    pool.query(`SELECT count(*) c FROM visits WHERE ts > now() - interval '7 days'`),
+    glance(pool, 7),
     pool.query(`SELECT lower(x) term, count(*)::int sessions FROM analytics_sessions, jsonb_array_elements_text(searches) x
       WHERE ts > now() - interval '30 days' GROUP BY 1 ORDER BY 2 DESC LIMIT 200`),
     pool.query(`SELECT title, description, slug, key_tip, extra->>'category' category FROM videos WHERE NOT hidden AND NOT is_short AND yt_public AND NOT delay_hold`),
@@ -286,6 +286,8 @@ async function pageDashboard(pool, ctx) {
     missing.length && [`Lo buscan en la web y no hay vídeo (30 días): ${missing.map((m) => `<b>${esc(m.term)}</b> (${num(m.sessions)})`).join(', ')}.`]
   ].filter(Boolean);
   const checks = configChecks(), bad = checks.filter(([, ok]) => !ok).length;
+  // Cada paso de la semana con su diferencia frente a la anterior. Sin su tabla, el paso no sale.
+  const step = (label, v, href) => v && [label, num(v.cur), delta(v.cur, v.prev), href];
   const quick = [
     ['videos', 'Añadir un vídeo', 'Pegando su enlace de YouTube', '/admin/videos#nuevo'],
     ['emails', 'Escribir un email', 'A todos o a la lista del curso', '/admin/emails/editor'],
@@ -294,11 +296,18 @@ async function pageDashboard(pool, ctx) {
     ['messages', 'Copiar un mensaje privado', 'Para Instagram, TikTok…', '/admin/messages'],
     ['notifications', 'Enviar una notificación', 'Aviso push a los dispositivos', '/admin/notifications']
   ];
-  return `${head('Inicio', { sub: 'Lo pendiente, las cifras de hoy y los atajos a lo que más se usa.', actions: btn('Ver la web', { href: '/', ic: 'eye', sec: true, view: 'capacero3d.com' }) })}${flashBox(ctx.query)}
+  return `${head('Inicio', { sub: 'Lo pendiente, cómo va la semana y los atajos a lo que más se usa.', actions: btn('Ver la web', { href: '/', ic: 'eye', sec: true, view: 'capacero3d.com' }) })}${flashBox(ctx.query)}
   ${pins.length ? `<div class="card"><h2>Fijado por ti</h2><div class="quick fill">${pins.map(pinTile).join('')}</div></div>` : ''}
   <div class="card"><h2>Qué hacer</h2>${todo.length ? `<ul class="todo">${todo.map(([text, href, label]) => `<li><span class="t">${text}</span>${href ? `<span class="acts"><a href="${href}">${label}</a></span>` : ''}</li>`).join('')}</ul>` : '<p class="ok" style="margin:0">Nada pendiente.</p>'}</div>
+  <p class="mut" style="margin:0 0 8px">Últimos 7 días, frente a los 7 anteriores</p>
   ${kpis([
-    ['Visitas, 7 días', num(d.rows[0].c), 'a la web', '/admin/stats'],
+    step('Visitan la web', week.visits, '/admin/stats'),
+    step('Se apuntan', week.signups, '/admin/subscribers'),
+    step('Pulsan «Hacerme miembro»', week.clicks, '/admin/camino'),
+    step('Miembros nuevos', week.members, '/admin/members')
+  ])}
+  <p class="mut" style="margin:0 0 8px">Ahora mismo</p>
+  ${kpis([
     subs && ['Reciben emails', num(subs.rows[0].n), 'suscriptores', '/admin/subscribers'],
     mem && ['Miembros activos', num(mem.rows[0].n), 'del canal', '/admin/members'],
     ...(offer?.tiles || []),
@@ -312,8 +321,8 @@ async function pageDashboard(pool, ctx) {
     <li class="${!run ? 'off' : run.status === 'ok' ? '' : 'no'}"><span>Sincronización con YouTube: ${run ? `${fmtDate(run.started_at)} · <span class="${run.status === 'ok' ? 'ok' : 'bad'}">${esc(run.status)}</span> · ${run.new_videos ?? 0} nuevos · ${run.updated_videos ?? 0} actualizados${run.error ? `<br><span class="bad">${esc(run.error)}</span>` : ''}` : 'aún no se ha ejecutado.'}<div class="mut">Último vídeo publicado: ${fmtDate(t.last)}</div></span></li>
     ${auto ? `<li class="${auto.on ? '' : 'off'}"><span>Newsletter automática: ${auto.on ? '<span class="ok">activada</span>' : 'apagada'} · <a href="/admin/emails">ver envíos</a></span></li>` : ''}
     <li class="${Number(n.rows[0].pending) ? '' : 'off'}"><span>Notificaciones push: ${plural(n.rows[0].pending, 'programada', 'programadas')}<div class="mut">Última enviada: ${fmtDate(n.rows[0].last)}</div></span></li></ul></div>
-  <div class="card"><h2>Estado de la configuración</h2><ul class="state">${checks.map(([l, ok]) => `<li${ok ? '' : ' class="no"'}><span>${esc(l)}${ok ? '' : ' <span class="bad">· falta</span>'}</span></li>`).join('')}</ul>
-    ${bad ? '<p class="mut" style="margin:10px 0 0">Lo que falta se añade en Cloudflare, como secreto del Worker.</p>' : ''}</div></div>`;
+  ${bad ? `<div class="card"><h2>Falta por configurar</h2><ul class="state">${checks.filter(([, ok]) => !ok).map(([l]) => `<li class="no"><span>${esc(l)}</span></li>`).join('')}</ul>
+    <p class="mut" style="margin:10px 0 0">Se añade en Cloudflare, como secreto del Worker. El estado completo está en <a href="/admin/settings">Ajustes</a>.</p></div>` : ''}</div>`;
 }
 
 const VIDEO_VIEWS = { web: 'En la web', retenido: 'Retenidos', sincat: 'Sin categoría', oculto: 'Ocultos', nopublico: 'No públicos en YouTube', destacado: 'Destacados' };

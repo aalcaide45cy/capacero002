@@ -10,7 +10,7 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
   Object.assign(process.env, { DATABASE_URL: URL_DB, ADMIN_ENC_KEY: crypto.randomBytes(32).toString('base64') });
   const { getPool } = await import('../api/_lib/db.js');
   const { sha256 } = await import('../api/_lib/adminSecurity.js');
-  const { pathData } = await import('../api/_lib/panel/memberPath.js');
+  const { glance, pathData } = await import('../api/_lib/panel/memberPath.js');
   const admin = (await import('../api/admin.js')).default;
   const pool = getPool();
   const call = async (p, { cookie, query = {} } = {}) => {
@@ -88,6 +88,7 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
     assert.deepEqual(d.mails.map((m) => [m.id, m.people, m.clicks]), [['1', 2, 3]]);
     assert.deepEqual(d.keen, { n: 3, cur: 2 }, 'solo quien sigue recibiendo emails');
     assert.deepEqual(d.videos.map((v) => [v.video, v.bajo, v.cabecera, v.clicks]), [['bbbbbbbbbbb', 5, 0, 5], ['aaaaaaaaaaa', 1, 1, 2], ['ccccccccccc', 0, 1, 1]], 'ni robots ni vídeos mal escritos');
+    assert.deepEqual(await glance(pool, 7), { visits: d.visits, signups: d.signups, clicks: d.clicks, members: d.members }, 'Inicio enseña los mismos pasos, sin el resto de la pantalla');
     assert.equal(d.weeks.length, 8);
     assert.equal(d.weeks.reduce((a, w) => a + w.visits, 0), 5, 'ocho semanas: la visita de hace 70 días queda fuera');
 
