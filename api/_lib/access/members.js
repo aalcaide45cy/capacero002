@@ -81,6 +81,8 @@ export async function applyLevels(pool, levels) {
        ON CONFLICT (level_id) DO UPDATE SET name = EXCLUDED.name, sort_order = EXCLUDED.sort_order, active = true, synced_at = now()`, [l.level_id, l.name, l.sort_order]);
   }
   if (levels.length) await pool.query(`UPDATE access_levels SET active = false WHERE level_id <> '*' AND level_id <> ALL($1::text[])`, [levels.map(l => l.level_id)]);
+  // Si en YouTube se cambia el nombre de un nivel, quien ya lo tiene lo ve también con el nombre nuevo.
+  await pool.query('UPDATE yt_members m SET highest_level_name = l.name FROM access_levels l WHERE l.level_id = m.highest_level_id AND m.highest_level_name IS DISTINCT FROM l.name');
 }
 
 /** Guarda la lista completa de miembros y marca como baja a los que ya no aparecen. */
