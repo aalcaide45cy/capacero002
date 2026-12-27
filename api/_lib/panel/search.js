@@ -29,7 +29,7 @@ export const SCREENS = [
   ['Ajustes', '/admin/settings', 'settings', 'configuracion retraso contrasena seguridad'],
   ['Copias de seguridad', '/admin/settings/backups', 'audit', 'copia backup drive base de datos'],
   ['Herramientas', '/admin/tools', 'tools', 'teleprompter editor acceso quien puede'],
-  ['Auditoría', '/admin/audit', 'audit', 'registro historial cambios quien hizo']
+  ['Historial de cambios', '/admin/audit', 'audit', 'auditoria registro quien hizo']
 ];
 
 export const plain = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

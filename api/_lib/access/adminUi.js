@@ -61,7 +61,7 @@ export function makeAccessAdmin(h) {
     ${o.connected ? `<form method="post" action="/admin/members/sync">${csrfInput(ctx)}<button>Sincronizar ahora</button></form>` : ''}</div>
     <p class="mut" style="margin:12px 0 0">La sincronización se hace sola cada día y retira el acceso a quien ya no sea miembro.</p>${o.connected ? '</details>' : '</div>'}`;
     return `${head('Miembros', { sub: 'Quién es miembro del canal, de qué nivel y cuánto pagan. El acceso a las herramientas de la web va plegado al final.', actions: `${btn('Subir lista de miembros', { open: 'lista', ic: 'plus' })}${btn('Invitar a alguien', { open: 'invitar', sec: true })}` })}${flashBox(ctx.query)}
-  ${configured ? '' : '<div class="flash err">Faltan <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> en Cloudflare. Mientras no estén, el inicio de sesión con Google no funciona y las herramientas siguen abiertas.</div>'}
+  ${configured ? '' : '<div class="flash err">Falta conectar el inicio de sesión con Google: mientras tanto nadie puede entrar con su cuenta y las herramientas siguen abiertas. En Cloudflare se llama <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code>.</div>'}
   ${stale}
   ${kpis([
     ['Miembros activos', num(mv.active), `${num(c.gone)} ${c.gone === 1 ? 'baja' : 'bajas'} desde el principio`, '#miembros'],
@@ -77,10 +77,10 @@ export function makeAccessAdmin(h) {
       <td>${m.status === 'active' ? '<span class="tag ok">Activo</span>' : `<span class="tag bad">Baja</span><div class="mut">${fmtDate(m.gone_at)}</div>`}</td>
       <td class="mut">${m.web_email ? `${esc(m.web_email)}<div>último acceso ${fmtDate(m.last_login_at)}</div>` : 'aún no ha entrado'}</td></tr>`).join('') || `<tr><td colspan="5" class="mut">${o.connected ? 'Sin resultados.' : 'Conecta el canal para ver los miembros.'}</td></tr>`}</table></div>
   <details class="card" id="lista"><summary>Subir lista de miembros <small>${o.last_import_at ? `última: ${fmtDate(o.last_import_at)}${csv35 ? ', hace más de un mes' : ''}` : 'aún no has subido ninguna'}</small></summary>
-    <p class="mut">En YouTube Studio: <b>Ingresos → Miembros del canal → Ver los miembros de tu canal</b> y pulsa el icono de descarga (↓). Sube aquí ese archivo CSV. La lista sustituye a la anterior: quien ya no aparezca pierde el acceso. Hazlo cada semana o cada mes, o cuando haya altas.</p>
+    <p class="mut">En YouTube Studio: <b>Ingresos → Miembros del canal → Ver los miembros de tu canal</b> y pulsa el icono de descarga (↓). Sube aquí ese archivo, tal cual se descarga. La lista sustituye a la anterior: quien ya no aparezca pierde el acceso. Hazlo cada semana o cada mes, o cuando haya altas.</p>
     ${csv35 ? '<p class="bad">La última subida es de hace más de un mes: conviene subirla de nuevo.</p>' : ''}
     <form class="form" method="post" action="/admin/members/import">${csrfInput(ctx)}
-      <label>Archivo CSV de Studio</label><input type="file" accept=".csv,text/csv,text/plain" data-csv-file>
+      <label>Archivo descargado de Studio</label><input type="file" accept=".csv,text/csv,text/plain" data-csv-file>
       <label>…o pega aquí su contenido</label><textarea name="csv" rows="3" required data-csv-text placeholder="Se rellena solo al elegir el archivo"></textarea>
       <p style="margin-top:12px"><button>Subir lista</button></p></form></details>
   <details class="card pop" id="invitar"><summary>Invitar a alguien (acceso manual)</summary><p class="mut">Entra con su cuenta de Google aunque no sea miembro. Solo las herramientas que marques.</p>
@@ -121,7 +121,7 @@ export function makeAccessAdmin(h) {
       <div class="chk"><input type="checkbox" name="enabled" id="te" ${t.enabled ? 'checked' : ''}><label for="te" style="margin:0;color:inherit">Activa</label></div>
       <label>Quién puede usarla</label><select name="access">${modes(t.access)}</select>
       <p><button>Guardar</button> ${edit.rows[0] ? '<a href="/admin/tools" style="color:var(--mut);margin-left:10px">cancelar</a>' : ''}</p></form>
-    <p class="mut">Para que una herramienta <b>nueva</b> quede protegida, su página debe envolverse con <code>ToolGate</code> con este mismo identificador (ver docs/acceso-miembros.md). Aquí solo se decide quién la puede usar.</p></details>
+    <p class="mut">Aquí solo se decide quién puede usar cada herramienta. Para proteger una <b>nueva</b> hay que prepararla antes en el código de la web: pídeselo a Claude y dile este mismo identificador.</p></details>
   <div class="card scroll"><h2>Quién puede usar cada una</h2><table class="rows"><tr><th>Herramienta</th><th>Ruta</th><th>Quién puede usarla</th><th></th></tr>
     ${tools.rows.map(x => `<tr><td><b>${esc(x.name)}</b> ${x.enabled ? '' : '<span class="tag bad">Desactivada</span>'}<div class="mut">${esc(x.description)}</div></td><td data-l="Ruta"><code style="white-space:nowrap">${esc(x.path)}</code></td>
       <td><form method="post" action="/admin/tools/mode" class="acts left" style="flex-wrap:nowrap">${csrfInput(ctx)}<input type="hidden" name="slug" value="${esc(x.slug)}"><select name="access" aria-label="Quién puede usar ${esc(x.name)}" style="height:34px;padding:0 8px;font-size:13px;min-width:150px">${modes(x.access)}</select><button>Cambiar</button></form></td>
@@ -151,7 +151,7 @@ export function makeAccessAdmin(h) {
     },
     async 'members/import'(pool, ctx) {
       const text = String(ctx.body.csv || '');
-      if (!text.trim()) return ['/admin/members', 'e', 'Elige el archivo CSV de Studio.'];
+      if (!text.trim()) return ['/admin/members', 'e', 'Elige el archivo que has descargado de Studio.'];
       if (text.length > 2_000_000) return ['/admin/members', 'e', 'El archivo es demasiado grande.'];
       const r = await importMembersCsv(pool, text);
       await audit(pool, ctx.session, 'members_import', r.error ? { error: r.error } : { members: r.members, gone: r.gone, sessions: r.revoked.sessions, unknownLevels: r.unknownLevels }, ctx.ip);

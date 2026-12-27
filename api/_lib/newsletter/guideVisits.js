@@ -120,7 +120,7 @@ export function makeGuideVisitsView({ esc, num, rate, top, listBar, row }) {
   <p>${PERIODS.map(([d, l]) => d === days ? `<b>${l}</b>` : `<a href="${URL_BASE}?dias=${d}">${l}</a>`).join(' · ')}</p>
   <div class="grid">${COLS.map(([k, l], i) => `<div class="card"><div class="mut">${l}</div><div class="big">${num(t[k])}${i ? ` · ${rate(t[k], t.n)}` : ''}</div></div>`).join('')}</div>
   <p class="mut">Cuenta cada vez que alguien abre capacero3d.com/guia. Solo se sabe quién es si deja sus datos. Si la misma persona la abre dos veces, son dos. Los porcentajes son sobre las veces que se pulsa. Las horas son de Madrid.</p>
-  <p><a style="color:var(--acc)" href="/admin/emails/guide-export">Descargar todas las visitas (CSV)</a></p>
+  <p><a style="color:var(--acc)" href="/admin/emails/guide-export">Descargar todas las visitas (para hoja de cálculo)</a></p>
   <div class="card scroll"><h2>Qué hace cada persona</h2><p class="mut">Quien dejó sus datos para pedir la guía, desde el enlace, la ventana de la web o una campaña, sea cual sea el periodo. El vídeo y el lugar se ven si vino del enlace y sigue suscrito. Pulsa en el email para ver su ficha.</p>
   ${listBar('personas', 'Buscar por email o nombre', [['Origen', 'Todos los orígenes', { enlace: 'Desde el enlace', ventana: 'Desde la ventana', campana: 'Desde una campaña' }], ['Qué hizo', 'Todos', { pendiente: 'No ha confirmado', guia: 'Descargó la guía', noguia: 'Confirmó y no la descargó', niveles: 'Fue a «Hazte miembro»', baja: 'Se dio de baja' }]])}
   <table id="personas"><tr><th>Persona</th><th>Se apuntó</th><th>Desde</th><th>Vídeo o mensaje</th><th>Lugar</th><th>Confirmó</th><th>Emails abiertos</th><th>Clics</th><th>Descargó la guía</th><th>Fue a «Hazte miembro»</th></tr>
