@@ -166,6 +166,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .quick a small{display:block;color:var(--mut);font-size:12.5px;font-weight:500}
 .state{list-style:none;margin:0;padding:0}.state li{display:flex;gap:10px;align-items:baseline;padding:6px 0}.state li::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--ok);transform:translateY(-1px)}.state li.no::before{background:var(--bad)}.state li.off::before{background:var(--mut)}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:16px}.cols>.card{margin:0}
+.figs{display:flex;flex-wrap:wrap;gap:12px 30px}.figs b{display:block;font-size:24px;font-weight:700;letter-spacing:-.4px;line-height:1.2}
 
 /* Newsletter: calendario y lector de emails */
 .days{display:flex;flex-wrap:wrap;gap:4px 18px}.days .chk{margin:6px 0}
