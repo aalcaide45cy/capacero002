@@ -14,6 +14,8 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
   const { csrfFor, sha256 } = await import('../api/_lib/adminSecurity.js');
   const { esc } = await import('../api/_lib/panel/layout.js');
   const { PACE, processCampaigns, sendNext, setWaker } = await import('../api/_lib/newsletter/campaigns.js');
+  const { MEMBERS_VIDEO, MEMBERS_VIDEO_READY, campaignEmail } = await import('../api/_lib/newsletter/core.js');
+  const { JOIN_URL } = await import('../api/_lib/access/core.js');
   const admin = (await import('../api/admin.js')).default;
   const tracker = (await import('../api/track.js')).default;
   const pool = getPool();
@@ -260,6 +262,12 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       // Cada email pide una cosa: suscribirse (vídeos nuevos y bienvenida del curso) o la membresía (los demás; los que llevan otro vídeo, con el recuadro final)
       assert.equal(t.body.includes('sub_confirmation'), t.kind.startsWith('video') || (t.kind === 'cola' && t.position === 1), t.subject);
       if (!t.youtube_id && t.kind === 'cola' && !t.yearly && t.topic !== 'Guía') { assert.ok(t.body.includes('skuAHe8m0oQ'), t.subject); assert.match(t.body, /soporte (por|de) Discord|con soporte|Discord de soporte|el Taller|del Taller|al Taller|SOPORTE/, t.subject); assert.ok(t.topic, t.subject); } }
+    // Sin vídeo de miembros nuevo, ningún email montado lleva al viejo ni lo anuncia: abre los niveles
+    if (!MEMBERS_VIDEO_READY) for (const t of tpls) {
+      const m = campaignEmail(t, t.youtube_id ? { youtube_id: t.youtube_id, title: 'V' } : null, 'https://x/u', { members: true });
+      assert.doesNotMatch(m.html + m.text, new RegExp(`${MEMBERS_VIDEO.youtube_id}|51 segundos|\\[\\[`), t.subject);
+      if (t.body.includes(MEMBERS_VIDEO.youtube_id) || t.youtube_id === MEMBERS_VIDEO.youtube_id) assert.ok(m.html.includes(JOIN_URL) && m.text.includes(JOIN_URL), t.subject);
+    }
     const cola = tpls.filter(t => t.kind === 'cola'), enCola = cola.filter(t => !t.yearly);
     assert.deepEqual(enCola.map(t => t.position).sort((a, b) => a - b), Array.from({ length: enCola.length }, (_, i) => i + 1)); assert.ok(cola.length >= 120);
     assert.equal(new Set(cola.map(t => t.subject.toLowerCase())).size, cola.length, 'asuntos repetidos');

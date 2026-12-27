@@ -136,6 +136,23 @@ export const youtubeUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 
 // Vídeo que explica la membresía. En YouTube está «oculto» (solo con enlace), así que no figura entre los vídeos de la web.
 export const MEMBERS_VIDEO = { youtube_id: 'skuAHe8m0oQ', title: 'Qué tienes si te haces miembro del canal', sponsored: false };
+// Mientras no haya vídeo nuevo (el actual nombra niveles que ya no existen), lo que llevaba a él abre los niveles de YouTube. Decidido por Alfonso, 27-12-2026.
+// Las plantillas no cambian: al grabarlo, basta con poner su id arriba y esto en true.
+export const MEMBERS_VIDEO_READY = false;
+const SEE_LEVELS = `[[Ver los niveles]](${JOIN_URL})`;
+/** Devuelve [body, video] sin rastro del vídeo de miembros: sus botones abren los niveles y los que decían «vídeo» o «51 segundos» cambian de texto. */
+export function toLevels(body, video) {
+  const own = video?.youtube_id === MEMBERS_VIDEO.youtube_id;
+  const link = `https://(?:www\\.youtube\\.com/watch\\?v=|youtu\\.be/)${MEMBERS_VIDEO.youtube_id}[^)\\s]*`;
+  let out = String(body);
+  if (own) out = /^\s*\{video\}\s*$/m.test(out) ? out.replace(/^[ \t]*\{video\}[ \t]*$/m, SEE_LEVELS) : `${out}\n\n${SEE_LEVELS}`;
+  out = out.replace(new RegExp(`\\[\\[([^\\]]*)\\]\\]\\(${link}\\)`, 'g'), (_, label) => /v[ií]deo|segundos/i.test(label) ? SEE_LEVELS : `[[${label}]](${JOIN_URL})`)
+    .replace(new RegExp(link, 'g'), JOIN_URL)
+    .replace('En este vídeo te explico cómo va. Dura 51 segundos, y debajo tienes el botón «Unirme»:', 'Aquí ves los niveles y lo que lleva cada uno:')
+    .replace('Te lo cuento en 51 segundos. Debajo del vídeo tienes el botón «Unirme»:', 'Aquí ves los niveles y lo que lleva cada uno:')
+    .replace('los precios de cada nivel salen al pulsar «Unirme», debajo del vídeo.', 'los precios de cada nivel salen al pulsar el botón.');
+  return [out, own ? null : video];
+}
 // Bloque final de los emails que no tratan de la membresía. Varía según el asunto para no repetir siempre lo mismo.
 const MEMBERS_BOX = [
   ['¿Se te resiste una pieza?', 'Los miembros con soporte me enseñan la foto en el Discord privado y vemos por dónde empezar.'],
@@ -152,12 +169,13 @@ const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) =
  * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía, salvo en las felicitaciones (`/email/fiestas-…`) y en la guía (`/email/guia-…`), que lleva a su descarga.
  */
 export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
+  if (!MEMBERS_VIDEO_READY) { const [body, v] = toLevels(campaign.body, video); campaign = { ...campaign, body }; video = v; }
   // Una felicitación es solo eso: su imagen no enlaza y el recuadro de miembros es siempre el más neutro, o ninguno si ya lleva su propia oferta.
   const greeting = String(campaign.image || '').startsWith('/email/fiestas-');
   const guide = String(campaign.image || '').startsWith('/email/guia-');
   const placed = MEMBERS_MARK.test(campaign.body); // el recuadro va donde lo puso quien escribió el email, y no se repite al final
   const mention = placed || (members && video?.youtube_id !== MEMBERS_VIDEO.youtube_id && !campaign.body.includes(MEMBERS_VIDEO.youtube_id) && !campaign.body.includes(JOIN_URL)) ? (greeting || guide ? MEMBERS_BOX.at(-1) : membersBox(campaign.subject)) : null;
-  const membersUrl = youtubeUrl(MEMBERS_VIDEO.youtube_id);
+  const membersUrl = MEMBERS_VIDEO_READY ? youtubeUrl(MEMBERS_VIDEO.youtube_id) : JOIN_URL;
   const fill = (t) => fillName(t, name);
   const url = video && youtubeUrl(video.youtube_id);
   const ad = 'Publicidad: este vídeo incluye una colaboración pagada.';
