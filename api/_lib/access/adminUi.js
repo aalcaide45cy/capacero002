@@ -112,7 +112,7 @@ export function makeAccessAdmin(h) {
     const on = new Set(lt.rows.map(r => `${r.level_id}|${r.tool_slug}`));
     const t = edit.rows[0] || { slug: '', name: '', description: '', path: '/', enabled: true, access: 'admin', sort_order: (tools.rows.length ? Math.max(...tools.rows.map(x => x.sort_order)) + 10 : 10) };
     const modes = (sel) => Object.entries(MODES).map(([k, l]) => `<option value="${k}"${sel === k ? ' selected' : ''}>${l}</option>`).join('');
-    return `${head('Herramientas', { sub: 'Quién puede usar cada herramienta de la web: solo tú, los miembros según su nivel o cualquiera.', actions: btn('Añadir herramienta', { open: 'nueva', ic: 'plus' }) })}${flashBox(ctx.query)}
+    return `${head('Herramientas', { sub: 'Quién puede usar cada herramienta de la web: solo tú, los miembros según su nivel o cualquiera.', back: ['/admin/settings', 'Ajustes'], actions: btn('Añadir herramienta', { open: 'nueva', ic: 'plus' }) })}${flashBox(ctx.query)}
   <details class="card pop" id="nueva"${edit.rows[0] ? ' open' : ''}><summary>${edit.rows[0] ? `Editar «${esc(t.name)}»` : 'Añadir una herramienta'}</summary>
     <form class="form" method="post" action="/admin/tools/save">${csrfInput(ctx)}<input type="hidden" name="editing" value="${edit.rows[0] ? '1' : ''}">
       <div class="row"><div><label>Identificador (a-z, 0-9, guiones)</label><input name="slug" required pattern="[a-z0-9\\-]{2,40}" value="${esc(t.slug)}" ${edit.rows[0] ? 'readonly' : ''}></div><div><label>Nombre</label><input name="name" required maxlength="80" value="${esc(t.name)}"></div>
