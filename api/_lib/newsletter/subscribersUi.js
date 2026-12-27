@@ -1,9 +1,10 @@
 // api/_lib/newsletter/subscribersUi.js - /admin/subscribers: quién recibe los emails, con buscador, filtros y cambios en lote.
 import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, cleanEmail, looksMistyped, oneLine } from './core.js';
 import { btn, head, kpis, readSort, sortHead, sortPick } from '../panel/layout.js';
+import { INTERESTED, INTERESTED_LABEL, whereOf } from './interested.js';
 
 const PAGE = 50, URL_BASE = '/admin/subscribers';
-const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', baja: 'Bajas y direcciones que fallan', falla: 'Solo direcciones que fallan' };
+const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', int: INTERESTED_LABEL, baja: 'Bajas y direcciones que fallan', falla: 'Solo direcciones que fallan' };
 const OUT = { unsubscribed: 'Baja', bounced: 'No le llegan', invalid: 'Dirección mal escrita' };
 // Se puede activar a quien ya aceptó, y a los del curso, que aceptaron al apuntarse. Nunca a quien se dio de baja: eso se deshace persona a persona, en su ficha.
 const CAN_ENABLE = `s.status = 'active' AND (s.consent_marketing OR (s.source LIKE 'lista-espera-curso%' AND s.unsubscribed_at IS NULL AND NOT EXISTS (SELECT 1 FROM newsletter_bajas b WHERE b.subscriber_id = s.id)))`;
@@ -37,6 +38,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
     if (f.st === 'no') where.push(`s.status = 'active' AND NOT (${CAN_RECEIVE})`);
     if (f.st === 'baja') where.push(`s.status <> 'active'`);
     if (f.st === 'falla') where.push(`s.status = 'bounced'`);
+    if (f.st === 'int') where.push(`s.id IN (SELECT i.subscriber_id FROM (${INTERESTED}) i)`);
     return { ...f, params, where: where.join(' AND ') };
   }
   const dias = (f) => f.dias === 1 ? '' : String(f.dias); // «0» (todo) también va en la dirección
@@ -45,25 +47,26 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   async function page(pool, ctx) {
     const f = readFilter(ctx.query);
     const [{ rows: [t] }, { rows: [{ n: found }] }, { rows: sources }, { rows: countries }, mails] = await Promise.all([
-      pool.query(`SELECT count(*)::int total, count(*) FILTER (WHERE ${CAN_RECEIVE})::int yes, count(*) FILTER (WHERE s.status = 'active' AND NOT (${CAN_RECEIVE}))::int no, count(*) FILTER (WHERE s.status <> 'active')::int out, count(*) FILTER (WHERE s.status = 'bounced')::int dead FROM subscribers s`),
+      pool.query(`SELECT count(*)::int total, count(*) FILTER (WHERE ${CAN_RECEIVE})::int yes, count(*) FILTER (WHERE s.status = 'active' AND NOT (${CAN_RECEIVE}))::int no, count(*) FILTER (WHERE s.status <> 'active')::int out, count(*) FILTER (WHERE s.status = 'bounced')::int dead,
+        (SELECT count(*)::int FROM (${INTERESTED}) i JOIN subscribers s ON s.id = i.subscriber_id WHERE ${CAN_RECEIVE}) keen FROM subscribers s`),
       pool.query(`SELECT count(*)::int n FROM subscribers s WHERE ${f.where}`, f.params),
       pool.query('SELECT source, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC'),
       pool.query(`SELECT coalesce(country, '') country, count(*)::int n FROM subscribers GROUP BY 1 ORDER BY n DESC, 1`),
       mailCounts(pool, f.dias)
     ]);
     const pages = Math.max(1, Math.ceil(found / PAGE)), pg = Math.min(pages, Math.max(1, parseInt(ctx.query.pg, 10) || 1));
-    const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can FROM subscribers s WHERE ${f.where} ORDER BY ${SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'} NULLS LAST, s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
+    const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can, i.last_at keen_at, i.by_email, i.by_web FROM subscribers s LEFT JOIN (${INTERESTED}) i ON i.subscriber_id = s.id WHERE ${f.where} ORDER BY ${SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'} NULLS LAST, s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
     const csrf = `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">`;
     const keep = csrf + Object.entries({ q: f.q, st: f.st, o: f.o, pais: f.pais, orden: f.orden, dias: dias(f), pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
     const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
     const period = PERIODS.find(([d]) => d === f.dias)[2];
     const state = (r) => r.status !== 'active' ? `<span class="tag">${OUT[r.status] || esc(r.status)}</span>` : r.gets ? '<span class="tag ok">Recibe emails</span>' : `<span class="tag">No recibe</span>${r.can ? '' : '<div class="mut">sin permiso</div>'}`;
     const one = (r, act, label, cls = '') => `<form method="post" action="${URL_BASE}/receive">${keep}<input type="hidden" name="scope" value="sel"><input type="hidden" name="ids" value="${r.id}"><button name="act" value="${act}"${cls}>${label}</button></form>`;
-    return `${head('Suscriptores', { sub: 'Quién está apuntado a tus emails. Desactivar no es dar de baja: puedes volver a activar a esa persona cuando quieras. Para darla de baja o de alta, entra en su ficha.', actions: `${btn('Añadir suscriptor', { open: 'nuevo', ic: 'plus' })}${btn('Descargar CSV', { href: `${URL_BASE}/export`, sec: true })}` })}${flashBox(ctx.query)}
+    return `${head('Suscriptores', { sub: 'Quién está apuntado a tus emails. Desactivar no es dar de baja: puedes volver a activar a esa persona cuando quieras. Para darla de baja o de alta, entra en su ficha.', actions: `${f.st === 'int' && t.keen ? btn('Enviarles un email', { href: '/admin/emails/templates?para=int', ic: 'emails' }) : ''}${btn('Añadir suscriptor', { open: 'nuevo', ic: 'plus', sec: f.st === 'int' && t.keen > 0 })}${btn('Descargar CSV', { href: `${URL_BASE}/export`, sec: true })}` })}${flashBox(ctx.query)}
   <details class="card pop" id="nuevo"><summary>Añadir un suscriptor</summary><form class="form" method="post" action="${URL_BASE}/add">${csrf}
     <div class="row"><div><label>Email</label><input name="email" type="email" required></div><div><label>Nombre</label><input name="first_name" maxlength="80"></div><div><label>Origen</label><input name="source" value="manual" maxlength="60"></div></div>
     <div class="chk"><input type="checkbox" name="consent" id="c"><label for="c" style="margin:0;color:inherit">Ha dado su consentimiento para recibir emails</label></div><button>Añadir</button></form></details>
-  ${kpis([['Total', num(t.total)], ['Reciben emails', num(t.yes)], ['No reciben', num(t.no)], ['Bajas y fallidos', num(t.out)]])}
+  ${kpis([['Total', num(t.total)], ['Reciben emails', num(t.yes)], ['No reciben', num(t.no)], ['Bajas y fallidos', num(t.out)], ['Interesados en ser miembro', num(t.keen), 'han pulsado «Hazte miembro»', `${URL_BASE}?st=int`]])}
   <div class="acts left" role="group" aria-label="Periodo de los contadores" style="margin:0 0 12px">${PERIODS.map(([d, l]) => `<a href="${esc(listUrl({ ...f, dias: d }, pg))}"${d === f.dias ? ' class="main" aria-current="true"' : ''}>${l}</a>`).join('')}</div>
   ${kpis([['Emails enviados', num(mails.sent), period], ['Emails abiertos', num(mails.opened), period], ['Guías enviadas', num(mails.guides), period]])}
   ${t.dead ? `<details class="card"><summary style="cursor:pointer;font-weight:650">Eliminar ${t.dead === 1 ? 'la dirección que falla' : `las ${num(t.dead)} direcciones que fallan`}…</summary>
@@ -80,7 +83,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <div class="card scroll"><table class="rows" data-server><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th>${SORT_COLS.map(([key, label]) => sortHead(label, key, f.sort, (o) => listUrl(f, 1, o), { desc: key === 'alta', pick: { pais: 'pais', origen: 'o', estado: 'st' }[key] })).join('')}<th></th></tr>
   ${rows.map(r => `<tr><td class="pick"><input type="checkbox" name="ids" value="${r.id}" form="bulk" aria-label="Marcar ${esc(r.email)}"></td>
     <td><a href="/admin/emails/stats?persona=${r.id}">${esc(r.email)}</a><div class="mut">${esc([r.first_name, r.last_name].filter(Boolean).join(' '))}</div></td>
-    <td class="mut" data-l="País">${esc(r.country || '—')}</td><td class="mut" data-l="Origen">${esc(r.source)}</td><td class="mut" data-l="Se apuntó" style="white-space:nowrap">${fmtDate(r.created_at)}</td><td>${state(r)}</td>
+    <td class="mut" data-l="País">${esc(r.country || '—')}</td><td class="mut" data-l="Origen">${esc(r.source)}</td><td class="mut" data-l="Se apuntó" style="white-space:nowrap">${fmtDate(r.created_at)}</td><td>${state(r)}${r.keen_at ? `<div class="tags"><span class="tag warn" title="Pulsó «Hazte miembro» ${whereOf(r)}">Interesado</span></div><div class="mut">pulsó el ${fmtDate(r.keen_at).split(',')[0]}</div>` : ''}</td>
     <td><div class="acts"><a href="/admin/emails/stats?persona=${r.id}#editar">Editar</a>${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="7" class="mut">Sin resultados.</td></tr>'}
   </table>${pages > 1 ? `<div class="acts pager">${pg > 1 ? `<a href="${esc(listUrl(f, pg - 1))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(listUrl(f, pg + 1))}">Siguiente</a>` : ''}</div>` : ''}</div>
   <p class="mut">«Descargar CSV» incluye solo a quienes reciben emails.</p>`;

@@ -1,6 +1,8 @@
 // api/_lib/panel/memberPath.js - /admin/camino: los pasos que van de visitar la web a hacerse miembro del canal, juntos en una pantalla.
 // No mide nada nuevo: lee lo que ya guardan las visitas, la newsletter, el enlace /unirme y la lista de miembros.
 import { head, kpis } from './layout.js';
+import { INTERESTED } from '../newsletter/interested.js';
+import { CAN_RECEIVE } from '../newsletter/core.js';
 
 export const PATH_PERIODS = [7, 30, 90];
 const USUAL = 30, WEEKS = 8, URL_BASE = '/admin/camino';
@@ -28,7 +30,7 @@ export function delta(cur, prev) {
 /** Todas las cifras de la pantalla para un periodo de `days` días. */
 export async function pathData(pool, days) {
   const one = (sql) => pool.query(sql, [days]).then((r) => r.rows[0]);
-  const [visits, signups, openers, mailClicks, links, members, gone, mails, weeks, list] = await Promise.all([
+  const [visits, signups, openers, mailClicks, links, members, gone, mails, weeks, list, keen] = await Promise.all([
     one(`SELECT ${pair('v.ts')} FROM visits v, ${B} WHERE v.ts >= b.prev`),
     one(`SELECT ${pair('s.created_at')} FROM subscribers s, ${B} WHERE s.created_at >= b.prev AND ${SIGNED_UP}`),
     one(`SELECT ${pair('e.at', 'DISTINCT d.subscriber_id')} FROM email_events e JOIN email_deliveries d ON d.id = e.delivery_id, ${B} WHERE e.type IN ('open','click') AND e.at >= b.prev`),
@@ -47,13 +49,14 @@ export async function pathData(pool, days) {
           + (SELECT count(*)::int FROM email_events e WHERE ${JOIN_CLICK} AND ${DAY('e.at')} >= w.d AND ${DAY('e.at')} < w.d + 7) clicks,
         (SELECT count(*)::int FROM yt_members m WHERE ${DAY('coalesce(m.member_since, m.first_seen_at)')} >= w.d AND ${DAY('coalesce(m.member_since, m.first_seen_at)')} < w.d + 7) members
       FROM (SELECT date_trunc('week', ${TODAY})::date - 7 * g d FROM generate_series(0, ${WEEKS - 1}) g) w ORDER BY w.d DESC`).then((r) => r.rows),
-    pool.query(`SELECT CASE WHEN members_api = 'forbidden' THEN last_import_at ELSE greatest(last_import_at, last_ok_at) END at, (SELECT count(*)::int FROM yt_members WHERE status = 'active') active FROM access_oauth WHERE id = 1`).then((r) => r.rows[0] || null, () => null)
+    pool.query(`SELECT CASE WHEN members_api = 'forbidden' THEN last_import_at ELSE greatest(last_import_at, last_ok_at) END at, (SELECT count(*)::int FROM yt_members WHERE status = 'active') active FROM access_oauth WHERE id = 1`).then((r) => r.rows[0] || null, () => null),
+    pool.query(`SELECT count(*)::int n, count(*) FILTER (WHERE i.last_at >= b.cur)::int cur FROM (${INTERESTED}) i JOIN subscribers s ON s.id = i.subscriber_id, ${B} WHERE ${CAN_RECEIVE}`, [days]).then((r) => r.rows[0])
   ]);
   const by = Object.fromEntries(links.map((r) => [r.network, r]));
   by.email = mailClicks;
   const origins = ORIGINS.map(([key, label]) => ({ key, label, cur: by[key]?.cur || 0, prev: by[key]?.prev || 0 })).filter((o) => o.key !== 'otro' || o.cur || o.prev);
   const clicks = { cur: origins.reduce((a, o) => a + o.cur, 0), prev: origins.reduce((a, o) => a + o.prev, 0) };
-  return { days, visits, signups, openers, clicks, members, gone, origins, mails, weeks, list };
+  return { days, visits, signups, openers, clicks, members, gone, origins, mails, weeks, list, keen };
 }
 
 /** h = { esc, num, fmtDate } (utilidades del panel, para no importar admin.js de forma circular). */
@@ -70,6 +73,10 @@ export function makeMemberPathAdmin({ esc, num, fmtDate }) {
     step(4, 'Pulsan «Hacerme miembro»', d.clicks, '#origen'),
     step(5, 'Miembros nuevos', d.members, '/admin/members')
   ])}
+  <div class="card" id="interesados"><h2>Interesados</h2>
+    ${d.keen.n ? `<p style="margin:0 0 12px"><b>${num(d.keen.n)} ${d.keen.n === 1 ? 'persona de tu lista ha pulsado' : 'personas de tu lista han pulsado'} «Hazte miembro»</b>${d.keen.cur ? `, ${num(d.keen.cur)} en estos ${days} días` : ''}. Son las que más cerca están de serlo.</p>
+    <div class="acts left"><a class="main" href="/admin/emails/templates?para=int">Enviarles un email</a><a href="/admin/subscribers?st=int">Ver quiénes son</a></div>`
+    : '<p class="mut" style="margin:0">Todavía nadie de tu lista ha pulsado «Hazte miembro». Aquí saldrán en cuanto alguien lo haga, para escribirles solo a ellos.</p>'}</div>
   <div class="card scroll" id="origen"><h2>De dónde vienen las pulsaciones</h2>
     <table class="rows"><tr><th>Origen</th><th class="num">Últimos ${days} días</th><th class="num">Los ${days} anteriores</th></tr>
     ${d.origins.map((o) => `<tr><td><b>${o.label}</b></td><td class="num" data-l="Últimos ${days} días">${num(o.cur)}</td><td class="num mut" data-l="Los ${days} anteriores">${num(o.prev)}</td></tr>`).join('')}</table>
