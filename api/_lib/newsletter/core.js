@@ -164,13 +164,20 @@ const MEMBERS_BOX = [
 ];
 const membersBox = (subject) => MEMBERS_BOX[[...String(subject)].reduce((n, c) => n + c.codePointAt(0), 0) % MEMBERS_BOX.length];
 
+/** Con esto terminan todos los emails de la newsletter, después de todo lo demás. Texto de Alfonso (28-12-2026). */
+export const FAREWELL = 'Que tengas un buen día 😊👍';
+/** Los emails intentados antes de esta fecha salieron sin despedida. */
+export const FAREWELL_SINCE = Date.parse('2026-12-28T00:00:00Z');
+const FAREWELL_LINE = /^[^\p{L}\n]*que tengas (?:un )?buen d[ií]a[^\p{L}\n]*$/gimu; // escrita también en el mensaje: se quita para no repetirla
+
 /**
  * campaign: { subject, preheader, body }, video: { title, youtube_id, sponsored } | null.
  * El vídeo va donde el texto diga {video}, o al final. Con `delivery` (id del envío) se miden aperturas y clics: nunca a quien lo retiró.
- * `members` añade al final un bloque sobre la membresía, salvo que el email ya trate de eso.
+ * `members` añade al final un bloque sobre la membresía, salvo que el email ya trate de eso. `farewell`: la despedida final.
  * `campaign.image` es la ruta de una ilustración propia: va arriba, a todo el ancho, y lleva al vídeo de la membresía, salvo en las felicitaciones (`/email/fiestas-…`) en la guía (`/email/guia-…`), que lleva a su descarga, y en la invitación al canal (`/email/canal-…`), que lleva a suscribirse y no añade el recuadro de miembros.
  */
-export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false } = {}) {
+export function campaignEmail(campaign, video, unsubscribe, { name = '', delivery = null, members = false, farewell = true } = {}) {
+  if (farewell) campaign = { ...campaign, body: String(campaign.body).replace(FAREWELL_LINE, '') };
   if (!MEMBERS_VIDEO_READY) { const [body, v] = toLevels(campaign.body, video); campaign = { ...campaign, body }; video = v; }
   // Una felicitación es solo eso: su imagen no enlaza y el recuadro de miembros es siempre el más neutro, o ninguno si ya lleva su propia oferta.
   const greeting = String(campaign.image || '').startsWith('/email/fiestas-');
@@ -190,7 +197,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
   const box = (margin) => mention ? `<div style="margin:${margin};padding:22px;background:#0a1730;border-radius:10px;color:#dbe7ff"><p style="margin:0 0 8px;font-size:19px;font-weight:700;color:#ffffff">${esc(mention[0])}</p><p style="margin:0 0 16px">${esc(mention[1])}</p><a href="${esc(JOIN_URL)}" style="display:inline-block;background:#38bdf8;color:#06202f;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px">Hazte miembro</a></div>` : '';
   const boxText = mention ? `${mention[0]}\n${mention[1]}\nHazte miembro: ${JOIN_URL}` : '';
   const inBody = { members: box('8px 0 24px') }, inText = { members: boxText };
-  let content = bodyToHtml(before, inBody) + card + bodyToHtml(after, inBody) + (placed ? '' : box('28px 0 0'));
+  let content = bodyToHtml(before, inBody) + card + bodyToHtml(after, inBody) + (placed ? '' : box('28px 0 0')) + (farewell ? `<p style="margin:28px 0 0">${FAREWELL}</p>` : '');
   const picture = campaign.image ? `<img src="${esc(campaign.image.startsWith('/') ? MAIL_BASE + campaign.image : campaign.image)}" width="600" alt="${greeting ? esc(oneLine(fill(campaign.subject), 200)) : guide ? 'Guía «¿Por qué ha fallado?»' : channel ? 'Canal de YouTube de Capa Cero 3D' : 'Qué tienes si te haces miembro'}" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : '';
   let hero = picture && !greeting ? `<a href="${esc(guide ? guideLink() : channel ? SUBSCRIBE_URL : membersUrl)}">${picture}</a>` : picture;
   if (delivery) {
@@ -206,7 +213,7 @@ export function campaignEmail(campaign, video, unsubscribe, { name = '', deliver
       preheader: fill(campaign.preheader), hero, content,
       footer: `${why}<br><a href="${esc(unsubscribe)}" style="color:#6b7280">Darme de baja</a> · <a href="${PRIVACY}" style="color:#6b7280">Privacidad</a>`
     }),
-    text: `${[bodyToText(before, inText), cardText, bodyToText(after, inText), !placed && boxText].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
+    text: `${[bodyToText(before, inText), cardText, bodyToText(after, inText), !placed && boxText, farewell && FAREWELL].filter(Boolean).join('\n\n')}\n\n--\n${why}\nDarme de baja: ${unsubscribe}`
   };
 }
 

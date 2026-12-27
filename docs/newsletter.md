@@ -33,6 +33,7 @@
   A mano: Plantillas, «Enviar a quien no la tiene», con los que faltan ya marcados; se puede repetir. A quien se le rechazó o se le canceló sí se le puede volver a enviar.
   Solas (`runOnce`, encendidas con `approved`): a los `auto_days` días de apuntarse, a quien lo haga en la web desde `auto_since`. Usan la hora, los días, las pausas y el tope semanal de los demás automáticos; si ese día la persona ya recibe otro email, esperan al siguiente. No gastan el tope general ni entran en la cola o el calendario.
   `{suscriptores}` es la cifra del canal a la centena de abajo; se pide a YouTube al enviar (como mucho una vez por hora, `settings.yt_subscribers`) y, si no se conoce, se quita su frase. La primera es la invitación al canal: su imagen (`/email/canal-…`) lleva a suscribirse y no añade el recuadro «Hazte miembro».
+- **Despedida**: todos los emails de la newsletter terminan con `FAREWELL` (`core.js`), que pone `campaignEmail` al montarlos. No se escribe en las plantillas: si está en el texto, no se repite.
 - **Importar contactos**: se pegan desde Excel en `/admin/emails`. Las listas de personas nunca se guardan en el repositorio.
 - **Colaboraciones**: el formulario manda copia a `colaboraciones@`; si el SMTP falla se usa `COLLAB_LEGACY_WEBHOOK`.
 - **Pruebas**: `npm test` y `TEST_DATABASE_URL=<postgres de PRUEBA> npm run test:integration` (borra esa base).

@@ -62,6 +62,16 @@ test('los datos del vídeo salen de su descripción, y lo que falta se quita', (
   assert.ok(isSponsored('Este vídeo incluye una colaboración remunerada con X'));
   assert.ok(!isSponsored('Vídeo normal'));
 });
+test('todos los emails terminan con la despedida, una sola vez', () => {
+  const end = (body, o) => campaignEmail({ subject: 'S', preheader: '', body }, { title: 'V', youtube_id: 'abcdefghijk' }, 'https://x.es/baja', o);
+  for (const body of ['Hola', 'Hola\n\n{video}\n\nPD: adiós', 'Hola\n\n¡Que tengas un buen dia! 👍', 'Hola\n\nQue tengas un buen día 😊👍\n\nPD: adiós']) for (const members of [true, false]) {
+    const m = end(body, { members });
+    for (const part of [m.html, m.text]) assert.equal(part.match(/que tengas/gi).length, 1, body);
+    assert.match(m.html, /Que tengas un buen día 😊👍<\/p><\/td>/); assert.match(m.text, /\n\nQue tengas un buen día 😊👍\n\n--\n/);
+  }
+  assert.match(end('Que tengas un buen día de impresión').text, /buen día de impresión[^]*Que tengas un buen día 😊👍/);
+  assert.doesNotMatch(end('Hola', { farewell: false }).html, /Que tengas/);
+});
 test('importar contactos pegados desde Excel', () => {
   const tab = 'Fecha\tNombre\tApellidos\tEmail\tPaís\n1/1\tana maría\tP\tAna@x.es\tEspaña\n1/1\tLuis\tQ\tluis@gmail.con\tEspaña\n1/1\tAna\tP\tana@x.es\tEspaña';
   assert.deepEqual(parseContacts(tab, { cleanEmail, firstName }), { contacts: [{ email: 'ana@x.es', name: 'Ana', country: 'España' }], bad: ['luis@gmail.con'] });

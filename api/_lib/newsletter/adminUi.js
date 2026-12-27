@@ -1,7 +1,7 @@
 // api/_lib/newsletter/adminUi.js - /admin/emails: envíos y automatización, plantillas y estadísticas de la newsletter.
 import { INTERESTED, INTERESTED_LABEL } from './interested.js';
 import { mailConfigured, mailFrom, sendMail } from '../mail.js';
-import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, guideLink, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS, viewCopy } from './core.js';
+import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, FAREWELL_SINCE, guideLink, TEST_ID, campaignEmail, cleanEmail, firstName, oneLine, unsubUrl, UNSUB_REASONS, viewCopy } from './core.js';
 import { makeCalendarAdmin, upcoming } from './calendarUi.js';
 import { fillYear, nextYearly } from './schedule.js';
 import { madrid } from './auto.js';
@@ -550,11 +550,11 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
 
   /** El email que salió hacia una persona: su copia guardada o, en los envíos anteriores a guardarla, montado de nuevo con su nombre. */
   async function sentPreview(pool, req, res) {
-    const { rows: [d] } = await pool.query(`SELECT d.campaign_id, d.tracked, d.sent_html, s.first_name FROM email_deliveries d JOIN subscribers s ON s.id = d.subscriber_id WHERE d.id = $1 AND d.status IN ('sent','failed')`, [parseInt(req.query.envio, 10) || 0]);
+    const { rows: [d] } = await pool.query(`SELECT d.campaign_id, d.tracked, d.attempted_at, d.sent_html, s.first_name FROM email_deliveries d JOIN subscribers s ON s.id = d.subscriber_id WHERE d.id = $1 AND d.status IN ('sent','failed')`, [parseInt(req.query.envio, 10) || 0]);
     if (!d) return res.status(404).send('No encontrado');
     if (d.sent_html) return framed(res, viewCopy(d.sent_html));
     const c = await getCampaign(pool, d.campaign_id);
-    return framed(res, campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: d.first_name, delivery: d.tracked ? TEST_ID : null, members: (c.kind !== 'manual' || c.template_id) && (await getConfig(pool)).members }).html);
+    return framed(res, campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: d.first_name, delivery: d.tracked ? TEST_ID : null, farewell: new Date(d.attempted_at) >= FAREWELL_SINCE, members: (c.kind !== 'manual' || c.template_id) && (await getConfig(pool)).members }).html);
   }
 
   async function preview(pool, req, res) {
