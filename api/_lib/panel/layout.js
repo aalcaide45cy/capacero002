@@ -16,6 +16,7 @@ const ICONS = {
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   members: '<path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6z"/><circle cx="12" cy="10" r="2.5"/><path d="M7.5 16c.9-1.7 2.6-2.5 4.5-2.5s3.6.8 4.5 2.5"/>',
+  camino: '<path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/>',
   tools: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
   audit: '<path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -38,7 +39,7 @@ export const NAV = [
   { label: 'Contenido', items: [['campaigns', 'Campañas'], ['videos', 'Vídeos'], ['models', 'Modelos']] },
   { label: 'Emails', items: [['emails', 'Newsletter'], ['subscribers', 'Suscriptores']] },
   { label: 'Comunicación', items: [['messages', 'Mensajes privados'], ['collaborations', 'Colaboraciones'], ['notifications', 'Notificaciones push']] },
-  { label: 'Membresía', items: [['members', 'Miembros'], ['tools', 'Herramientas']] },
+  { label: 'Membresía', items: [['camino', 'Camino a miembro'], ['members', 'Miembros'], ['tools', 'Herramientas']] },
   { label: 'Sistema', items: [['settings', 'Ajustes'], ['audit', 'Auditoría']] }
 ];
 const isHere = (p, route) => p === route || (p !== '' && route.startsWith(p + '/'));
