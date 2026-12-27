@@ -47,6 +47,8 @@ END $f$;
 CREATE FUNCTION pg_temp.sitio(b text) RETURNS text LANGUAGE sql AS $f$ SELECT CASE WHEN b ~* '\msoportes?\M' THEN 'Taller' ELSE 'soporte por Discord' END $f$;
 CREATE FUNCTION pg_temp.antiguo(t text) RETURNS boolean LANGUAGE sql AS $f$ SELECT t ~ 'Taller Pro|Primera Capa (o|es|tiene|\()|(nivel|está|«)\s?Primera Capa|Dios del 3D|^Mecenas' $f$;
 
+-- Copia de los textos anteriores, por si hay que volver atrás.
+CREATE TABLE textos_backup_059 AS SELECT 'email_templates' AS tabla, id, subject, preheader, body FROM email_templates WHERE pg_temp.antiguo(subject) OR pg_temp.antiguo(preheader) OR pg_temp.antiguo(body);
 UPDATE email_templates SET updated_at = now(), subject = pg_temp.niveles(subject, pg_temp.sitio(body)), preheader = pg_temp.niveles(preheader, pg_temp.sitio(body)), body = pg_temp.niveles(body, pg_temp.sitio(body))
 WHERE pg_temp.antiguo(subject) OR pg_temp.antiguo(preheader) OR pg_temp.antiguo(body);
 
@@ -57,6 +59,7 @@ DO $m$ BEGIN
     WHERE (status <> 'sent' OR kind IN ('guia1', 'guia2')) AND (pg_temp.antiguo(subject) OR pg_temp.antiguo(preheader) OR pg_temp.antiguo(body));
   END IF;
   IF to_regclass('dm_messages') IS NOT NULL THEN
+    INSERT INTO textos_backup_059 SELECT 'dm_messages', id, title, hint, body FROM dm_messages WHERE pg_temp.antiguo(title) OR pg_temp.antiguo(hint) OR pg_temp.antiguo(body);
     UPDATE dm_messages SET updated_at = now(), title = pg_temp.niveles(title, 'soporte por Discord'), hint = pg_temp.niveles(hint, 'soporte por Discord'), body = pg_temp.niveles(body, 'soporte por Discord')
     WHERE pg_temp.antiguo(title) OR pg_temp.antiguo(hint) OR pg_temp.antiguo(body);
   END IF;
