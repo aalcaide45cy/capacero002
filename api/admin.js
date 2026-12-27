@@ -35,6 +35,7 @@ import { VIEW, btn, esc, head, icon, kpis, page, sectionOf } from './_lib/panel/
 import { PINS_KEY, listPins, togglePin } from './_lib/panel/pins.js';
 import { makeMemberPathAdmin } from './_lib/panel/memberPath.js';
 import { makeStatsAdmin } from './_lib/panel/statsHome.js';
+import { cleanQuery, likeOf, makeSearchAdmin } from './_lib/panel/search.js';
 
 // Plazo fijo desde que se entra, en cada dispositivo; no hay corte por inactividad.
 const SESSION_DAYS = 15;
@@ -318,7 +319,9 @@ async function pageDashboard(pool, ctx) {
 const VIDEO_VIEWS = { web: 'En la web', retenido: 'Retenidos', sincat: 'Sin categoría', oculto: 'Ocultos', nopublico: 'No públicos en YouTube', destacado: 'Destacados' };
 
 async function pageVideos(pool, ctx) {
-  const { rows } = await pool.query(`SELECT youtube_id, slug, title, published_at, views, hidden, is_featured, is_scheduled, is_short, extra->>'category' AS category, key_tip, delay_hold, yt_public FROM videos ORDER BY published_at DESC NULLS LAST LIMIT 300`);
+  const q = cleanQuery(ctx.query.q); // llega desde el buscador general
+  const { rows } = await pool.query(`SELECT youtube_id, slug, title, published_at, views, hidden, is_featured, is_scheduled, is_short, extra->>'category' AS category, key_tip, delay_hold, yt_public FROM videos
+    WHERE $1 = '' OR title ILIKE $1 OR youtube_id ILIKE $1 ORDER BY published_at DESC NULLS LAST LIMIT 300`, [q && likeOf(q)]);
   const cats = (await pool.query(`SELECT DISTINCT extra->>'category' c FROM videos WHERE extra->>'category' IS NOT NULL ORDER BY 1`)).rows.map(r => r.c);
   const csrf = esc(ctx.session.csrf);
   const ver = ctx.query.ver in VIDEO_VIEWS ? ctx.query.ver : '';
@@ -327,6 +330,7 @@ async function pageVideos(pool, ctx) {
   const count = (k) => rows.filter(v => marks(v).includes(k)).length;
   const post = (v, action, extra, label, cls) => `<form method="post" action="/admin/videos/${action}"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${esc(v.youtube_id)}">${extra}<button${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
   return `${head('Vídeos', { sub: `${num(count('web'))} en la web de ${num(rows.length)} guardados. Los nuevos del canal entran solos; aquí se les pone categoría, se ocultan o se adelantan.`, actions: btn('Añadir vídeo', { open: 'nuevo', ic: 'plus' }) })}${flashBox(ctx.query)}
+  ${q ? `<div class="flash">Solo ${rows.length === 1 ? 'el vídeo' : 'los vídeos'} con «${esc(q)}». <a href="/admin/videos">Ver todos</a></div>` : ''}
   <details class="card pop" id="nuevo"><summary>Añadir un vídeo pegando el enlace</summary>
   <form class="form" method="post" action="/admin/videos/add"><input type="hidden" name="csrf" value="${csrf}">
     <label>Enlace de YouTube</label><input name="url" required placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
@@ -515,6 +519,7 @@ const SUBSCRIBERS = makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit })
 const BACKUPS = makeBackupAdmin({ esc, fmtDate, num, flashBox, audit });
 const MEMBER_PATH = makeMemberPathAdmin({ esc, fmtDate, num });
 const STATS = makeStatsAdmin({ esc, num, fmtDay });
+const SEARCH = makeSearchAdmin({ esc, num });
 
 const POST_ACTIONS = {
   ...BACKUPS.actions,
@@ -794,7 +799,7 @@ export default async function handler(req, res) {
 
     if (route === 'campaigns/data') return await CAMPAIGNS.data(pool, ctx, res);
 
-    const views = { ...BACKUPS.views, ...MEMBER_PATH.views, ...STATS.views, ...CAMPAIGNS.views, ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, settings: pageSettings, audit: pageAudit };
+    const views = { ...BACKUPS.views, ...MEMBER_PATH.views, ...STATS.views, ...SEARCH.views, ...CAMPAIGNS.views, ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, settings: pageSettings, audit: pageAudit };
     // Un trozo de pantalla que se pide solo para refrescarlo no necesita el menú.
     const partial = Boolean(ctx.query.parte);
     const [badges, pins] = partial ? [{}, []] : await Promise.all([navBadges(pool), safe(getSetting(pool, PINS_KEY, [])).then(listPins)]);
