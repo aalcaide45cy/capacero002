@@ -53,6 +53,8 @@ UPDATE email_templates SET updated_at = now(), subject = pg_temp.niveles(subject
 WHERE pg_temp.antiguo(subject) OR pg_temp.antiguo(preheader) OR pg_temp.antiguo(body);
 
 DO $m$ BEGIN
+  -- La copia nocturna se hace con el rol de la web, que tiene que poder leer todas las tablas.
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_web') THEN GRANT SELECT ON textos_backup_059 TO app_web; END IF;
   -- Emails ya creados que aún pueden salir, y la bienvenida de la guía, que es un solo envío al que se va sumando gente. Lo enviado no se toca.
   IF to_regclass('email_campaigns') IS NOT NULL THEN
     UPDATE email_campaigns SET updated_at = now(), subject = pg_temp.niveles(subject, pg_temp.sitio(body)), preheader = pg_temp.niveles(preheader, pg_temp.sitio(body)), body = pg_temp.niveles(body, pg_temp.sitio(body))
