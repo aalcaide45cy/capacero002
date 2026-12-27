@@ -265,6 +265,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     // Sin vídeo de miembros nuevo, ningún email montado lleva al viejo ni lo anuncia: abre los niveles
     if (!MEMBERS_VIDEO_READY) for (const t of tpls) {
       const m = campaignEmail(t, t.youtube_id ? { youtube_id: t.youtube_id, title: 'V' } : null, 'https://x/u', { members: true });
+      assert.match(m.html, /Que tengas un buen día 😊👍<\/p><\/td>/, t.subject); assert.equal(m.html.match(/que tengas un buen/gi).length, 1, t.subject);
       assert.doesNotMatch(m.html + m.text, new RegExp(`${MEMBERS_VIDEO.youtube_id}|51 segundos|\\[\\[`), t.subject);
       if (t.body.includes(MEMBERS_VIDEO.youtube_id) || t.youtube_id === MEMBERS_VIDEO.youtube_id) assert.ok(m.html.includes(JOIN_URL) && m.text.includes(JOIN_URL), t.subject);
     }
