@@ -29,6 +29,7 @@ const ICONS = {
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   pin: '<path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+  find: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'
 };
 export const icon = (k) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k] || ''}</svg>`;
@@ -47,7 +48,9 @@ export const NAV = [
 const UNDER = { tools: 'settings' };
 const isHere = (p, r) => { const route = UNDER[r.split('/')[0]] ?? r; return p === route || (p !== '' && route.startsWith(p + '/')); };
 /** Nombre del apartado del menú al que pertenece una ruta ('emails/templates' -> 'Newsletter'). */
-export const sectionOf = (route) => NAV.flatMap(g => g.items).find(([p]) => isHere(p, route))?.[1] || '';
+/** Pantallas con nombre propio que no cuelgan de ningún apartado del menú. */
+const OWN = { buscar: 'Buscar' };
+export const sectionOf = (route) => OWN[route] || NAV.flatMap(g => g.items).find(([p]) => isHere(p, route))?.[1] || '';
 
 export const ADMIN_CSS = `
 :root{color-scheme:dark;--bg:#0b0d13;--side:#0e1118;--card:#141822;--card2:#181d29;--line:#232938;--line2:#30384b;--text:#eef0f6;--mut:#949cb0;--acc:#4cc3f7;--acc2:#6b6ff2;--ok:#3ecf8e;--bad:#f77b7b;--warn:#f5c04e;--r:12px;
@@ -166,6 +169,8 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .quick a small{display:block;color:var(--mut);font-size:12.5px;font-weight:500}
 .state{list-style:none;margin:0;padding:0}.state li{display:flex;gap:10px;align-items:baseline;padding:6px 0}.state li::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--ok);transform:translateY(-1px)}.state li.no::before{background:var(--bad)}.state li.off::before{background:var(--mut)}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:16px}.cols>.card{margin:0}
+.find{margin:0;padding:0 12px 10px}.find input{height:38px;padding:0 12px;font-size:14px}
+.find.big{display:flex;gap:10px;padding:0;margin:0 0 16px}.find.big input{height:46px;font-size:16px;flex:1 1 auto}
 .figs{display:flex;flex-wrap:wrap;gap:12px 30px}.figs b{display:block;font-size:24px;font-weight:700;letter-spacing:-.4px;line-height:1.2}
 
 /* Newsletter: calendario y lector de emails */
@@ -198,7 +203,7 @@ progress{height:8px;border:0;border-radius:99px;overflow:hidden;background:var(-
  .shell{display:block}
  .top{display:flex;position:sticky;top:0;z-index:30;align-items:center;gap:6px;height:54px;padding:0 8px;background:var(--side);border-bottom:1px solid var(--line)}
  .top button{display:flex;align-items:center;gap:8px;padding:9px 10px;background:none;box-shadow:none;color:var(--text);font-size:15px;font-weight:650}.top button .ic{width:22px;height:22px}
- .top a{display:flex;margin-left:auto;padding:6px}.top img{width:30px;height:30px;border-radius:8px;display:block}
+ .top a{display:flex;margin-left:auto;padding:6px}.top a.s{color:var(--text);padding:9px}.top a.s .ic{width:22px;height:22px}.top a.s+a{margin-left:0}.top img{width:30px;height:30px;border-radius:8px;display:block}
  aside{position:fixed;inset:0 auto 0 0;z-index:50;width:min(300px,86vw);height:100dvh;border-right:1px solid var(--line);transform:translateX(-102%);visibility:hidden;transition:transform .2s ease,visibility .2s}
  :root[data-nav=open] aside{transform:none;visibility:visible;box-shadow:0 0 40px rgba(0,0,0,.45)}
  .scrim{display:block;position:fixed;inset:0;z-index:40;background:rgba(4,6,12,.6);opacity:0;pointer-events:none;transition:opacity .2s}:root[data-nav=open] .scrim{opacity:1;pointer-events:auto}
@@ -447,8 +452,9 @@ export function page(res, title, body, { nonce, session, status = 200, nav = tru
   const link = ([p, l]) => `<a href="/admin${p ? '/' + p : ''}"${isHere(p, route) ? ' class="on" aria-current="page"' : ''}>${icon(p)}<span>${l}</span>${badges[p] ? `<b class="badge">${Number(badges[p]) > 99 ? '99+' : Number(badges[p])}</b>` : ''}</a>`;
   const menu = NAV.map(g => `${g.label ? `<div class="sect">${g.label}</div>` : ''}${g.items.map(link).join('')}`).join('');
   const layout = shell
-    ? `<div class="shell"><div class="top"><button type="button" data-nav-open aria-controls="menu" aria-expanded="false">${icon('menu')}<span>${esc(sectionOf(route) || 'Menú')}</span></button><a href="/admin" aria-label="Inicio"><img src="/logo-emblem.png" alt=""></a></div>
+    ? `<div class="shell"><div class="top"><button type="button" data-nav-open aria-controls="menu" aria-expanded="false">${icon('menu')}<span>${esc(sectionOf(route) || 'Menú')}</span></button><a class="s" href="/admin/buscar" aria-label="Buscar en el panel">${icon('find')}</a><a href="/admin" aria-label="Inicio"><img src="/logo-emblem.png" alt=""></a></div>
 <aside id="menu"><a class="brand" href="/admin"><img src="/logo-emblem.png" alt=""><div>Capa Cero 3D<small>Panel de control</small></div></a>
+<form class="find" method="get" action="/admin/buscar" role="search"><input type="search" name="q" maxlength="80" placeholder="Buscar en el panel" aria-label="Buscar en el panel" autocomplete="off"></form>
 <nav class="menu" aria-label="Apartados del panel">${menu}</nav>
 <div class="foot"><a href="/" ${VIEW} data-title="capacero3d.com">${icon('eye')}<span>Ver la web</span></a>${themeBtn('Tema claro u oscuro')}<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button>${icon('logout')}<span>Salir</span></button></form></div></aside>
 <div class="scrim" data-nav-close></div>

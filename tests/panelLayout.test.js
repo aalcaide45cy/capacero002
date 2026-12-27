@@ -1,6 +1,7 @@
 // Marco del panel /admin: el menú por grupos, a qué apartado pertenece cada pantalla y las piezas de cabecera.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { SCREENS, cleanQuery, findScreens, likeOf } from '../api/_lib/panel/search.js';
 import { NAV, VIEW, btn, head, kpis, page, readSort, sectionOf, sortHead, sortPick } from '../api/_lib/panel/layout.js';
 
 const render = (opts) => {
@@ -104,4 +105,22 @@ test('lo que no es del panel se abre en el visor, dentro del panel', () => {
   assert.match(inside, /<a href="\/" data-view [^>]*data-title="capacero3d.com">/);
   assert.match(inside, /a\[data-view\]/);
   assert.doesNotMatch(render({}), /a\[data-view\]/);
+});
+
+test('buscador: encuentra pantallas sin acentos ni mayúsculas, y el menú lo lleva arriba', () => {
+  const names = (q) => findScreens(q).map(([n]) => n);
+  assert.deepEqual(names('estadisticas'), ['Estadísticas', 'Estadísticas de los emails']);
+  assert.deepEqual(names('  GUÍA '), ['Enlace de la guía']);
+  assert.equal(names('copia')[0], 'Copias de seguridad');
+  assert.ok(names('precio').includes('Niveles, precios y plazas') && names('teleprompter').includes('Herramientas'));
+  assert.deepEqual(names('miembro lista'), ['Subir lista de miembros']);
+  assert.deepEqual([names(''), names('zzzz')], [[], []]);
+  assert.equal(cleanQuery(['  a   b  ', 'x']), 'a b');
+  assert.equal(cleanQuery('x'.repeat(200)).length, 80);
+  assert.equal(likeOf('50%_a\\'), '%50\\%\\_a\\\\%');
+  // Cada apartado del menú se puede encontrar por su nombre.
+  for (const [p, label] of NAV.flatMap((g) => g.items)) assert.ok(SCREENS.some(([, href]) => href === `/admin${p ? '/' + p : ''}`), label);
+  const html = render({ session: { csrf: 'c' }, route: 'buscar' });
+  assert.ok(html.includes('<form class="find" method="get" action="/admin/buscar" role="search">') && html.includes('<a class="s" href="/admin/buscar"'));
+  assert.equal(sectionOf('buscar'), 'Buscar');
 });
