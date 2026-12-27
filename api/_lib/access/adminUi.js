@@ -3,7 +3,8 @@ import { checkEmail } from '../../../src/utils/emailCheck.js';
 import { syncMembers, importMembersCsv } from './members.js';
 import { revokeLostAccess } from './core.js';
 import { googleConfigured } from './google.js';
-import { btn, head } from '../panel/layout.js';
+import { btn, head, kpis } from '../panel/layout.js';
+import { YT_CUT, businessData, eur, listState, priceField, savePrices } from './business.js';
 
 const SLUG_RE = /^[a-z0-9-]{2,40}$/;
 const MODES = { admin: 'Solo yo (administrador)', members: 'Miembros e invitados, según nivel', public: 'Pública (cualquiera)' };
@@ -15,7 +16,7 @@ export function makeAccessAdmin(h) {
 
   async function pageMembers(pool, ctx) {
     const q = String(ctx.query.q || '').trim().slice(0, 80);
-    const [oauth, counts, members, guests, users, tools] = await Promise.all([
+    const [oauth, counts, members, guests, users, tools, biz] = await Promise.all([
       pool.query('SELECT account_email, connected_at, last_sync_at, last_ok_at, last_error, last_counts, last_import_at, members_api, refresh_token_enc IS NOT NULL AS connected FROM access_oauth WHERE id = 1'),
       pool.query(`SELECT (SELECT count(*) FROM yt_members WHERE status = 'active')::int active, (SELECT count(*) FROM yt_members WHERE status = 'gone')::int gone,
                          (SELECT count(*) FROM site_users WHERE NOT is_owner)::int accounts,
@@ -27,9 +28,23 @@ export function makeAccessAdmin(h) {
       pool.query(`SELECT u.id, u.email, u.name, u.channel_id, u.last_login_at, u.is_owner,
                          (SELECT count(*) FROM site_sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > now())::int sessions
                     FROM site_users u ORDER BY u.last_login_at DESC NULLS LAST LIMIT 100`),
-      pool.query('SELECT slug, name, access, enabled FROM access_tools ORDER BY sort_order, slug')
+      pool.query('SELECT slug, name, access, enabled FROM access_tools ORDER BY sort_order, slug'),
+      businessData(pool)
     ]);
     const o = oauth.rows[0] || {};
+    const mv = biz.moves, was = (n) => `el mes pasado: ${num(n)}`;
+    const stale = biz.list?.stale ? `<div class="flash err">${biz.list.never ? 'Aún no has subido la lista de miembros' : `La lista de miembros es de hace ${num(biz.list.days)} días`}: las altas, las bajas y lo que pagan pueden no estar al día. <a href="#lista">Subirla ahora</a></div>` : '';
+    const levels = `<div class="card scroll" id="niveles"><h2>Niveles</h2>
+    ${biz.levels.length ? `<form method="post" action="/admin/members/prices">${csrfInput(ctx)}
+    <table class="rows" data-nosort><tr><th>Nivel</th><th class="num">Miembros</th><th>Precio al mes</th><th class="num">Pagan al mes</th></tr>
+    ${biz.levels.map((l) => `<tr><td><b>${esc(l.name)}</b></td><td class="num" data-l="Miembros">${num(l.members)}</td>
+      <td data-l="Precio al mes"><input type="hidden" name="level" value="${esc(l.level_id)}"><input name="price" inputmode="decimal" maxlength="8" value="${priceField(l.price_cents)}" placeholder="sin precio" aria-label="Precio al mes de ${esc(l.name)}" style="width:110px"> €</td>
+      <td class="num" data-l="Pagan al mes">${l.price_cents == null ? '<span class="mut">—</span>' : eur(l.price_cents * l.members)}</td></tr>`).join('')}
+    ${biz.other ? `<tr><td class="mut">Con un nivel que no reconozco</td><td class="num" data-l="Miembros">${num(biz.other)}</td><td></td><td class="num mut">—</td></tr>` : ''}
+    <tr><td><b>Total</b></td><td class="num" data-l="Miembros"><b>${num(mv.active)}</b></td><td></td><td class="num" data-l="Pagan al mes"><b>${eur(biz.gross)}</b></td></tr></table>
+    <p style="margin:14px 0 0"><button>Guardar precios</button></p></form>
+    <p class="mut" style="margin:12px 0 0">YouTube no dice el precio de cada nivel: escríbelo tú y cámbialo si lo cambias allí. Lo que pagan es una estimación: YouTube se queda alrededor del ${Math.round(YT_CUT * 100)} %, así que te llegan unos <b>${eur(biz.net)}</b> al mes, antes de impuestos. En iPhone el precio es más alto y no se tiene en cuenta.${biz.unpriced ? ` Hay ${num(biz.unpriced)} ${biz.unpriced === 1 ? 'miembro sin precio' : 'miembros sin precio'}: el total se queda corto.` : ''}</p>`
+    : '<p class="mut" style="margin:0">Los niveles aparecen al conectar el canal y pulsar «Sincronizar ahora».</p>'}</div>`;
     const c = counts.rows[0];
     const openTools = tools.rows.filter(t => t.access === 'members' && t.enabled);
     const nameOf = Object.fromEntries(tools.rows.map(t => [t.slug, t.name]));
@@ -46,8 +61,15 @@ export function makeAccessAdmin(h) {
     <p class="mut" style="margin:12px 0 0">La sincronización se hace sola cada día y retira el acceso a quien ya no sea miembro.</p></div>`;
     return `${head('Miembros', { sub: 'Quién es miembro del canal, a quién has invitado y qué cuentas han entrado en la web.', actions: btn('Invitar a alguien', { open: 'invitar', ic: 'plus' }) })}${flashBox(ctx.query)}
   ${configured ? '' : '<div class="flash err">Faltan <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> en Cloudflare. Mientras no estén, el inicio de sesión con Google no funciona y las herramientas siguen abiertas.</div>'}
-  <div class="grid"><div class="card"><div class="mut">Miembros activos</div><div class="big">${num(c.active)}</div></div><div class="card"><div class="mut">Bajas</div><div class="big">${num(c.gone)}</div></div>
-    <div class="card"><div class="mut">Cuentas que han entrado</div><div class="big">${num(c.accounts)}</div></div><div class="card"><div class="mut">Con sesión abierta</div><div class="big">${num(c.sessions)}</div></div></div>
+  ${stale}
+  ${kpis([
+    ['Miembros activos', num(mv.active), `${num(c.gone)} ${c.gone === 1 ? 'baja' : 'bajas'} desde el principio`, '#miembros'],
+    ['Altas este mes', num(mv.joined), was(mv.joined_prev), '/admin/camino'],
+    ['Bajas este mes', num(mv.gone), was(mv.gone_prev)],
+    ['Pagan al mes', eur(biz.gross), `te llegan unos ${eur(biz.net)}`, '#niveles']
+  ])}
+  ${levels}
+  <div class="grid"><div class="card"><div class="mut">Cuentas que han entrado</div><div class="big">${num(c.accounts)}</div></div><div class="card"><div class="mut">Con sesión abierta</div><div class="big">${num(c.sessions)}</div></div></div>
   ${o.connected ? '' : connection}
   <details class="card pop" id="invitar"><summary>Invitar a alguien (acceso manual)</summary><p class="mut">Entra con su cuenta de Google aunque no sea miembro. Solo las herramientas que marques.</p>
     <form class="form" method="post" action="/admin/guests/add">${csrfInput(ctx)}
@@ -56,7 +78,7 @@ export function makeAccessAdmin(h) {
       <div class="chk" style="margin-bottom:0"><input type="checkbox" name="all_tools" id="gall"><label for="gall" style="margin:0;color:inherit">Todas las herramientas en modo «Miembros e invitados»</label></div>
       <div class="row" style="margin:6px 0 12px">${openTools.map(t => `<label style="display:flex;align-items:center;margin:4px 0;color:var(--text)"><input type="checkbox" name="tool" value="${esc(t.slug)}">${esc(t.name)}</label>`).join('')}</div>
       <button>Dar acceso</button></form></details>
-  <div class="card scroll"><h2>Miembros del canal</h2><form method="get" action="/admin/members" class="filters" style="margin-top:0"><input type="search" name="q" placeholder="Buscar por nombre o email" aria-label="Buscar" value="${esc(q)}"><button class="sec">Buscar</button>${q ? '<a href="/admin/members">Quitar filtro</a>' : ''}</form>
+  <div class="card scroll" id="miembros"><h2>Miembros del canal</h2><form method="get" action="/admin/members" class="filters" style="margin-top:0"><input type="search" name="q" placeholder="Buscar por nombre o email" aria-label="Buscar" value="${esc(q)}"><button class="sec">Buscar</button>${q ? '<a href="/admin/members">Quitar filtro</a>' : ''}</form>
     <table class="rows"><tr><th>Miembro</th><th>Nivel</th><th>Desde</th><th>Estado</th><th>Cuenta en la web</th></tr>
     ${members.rows.map(m => `<tr><td><b>${esc(m.display_name || m.channel_id)}</b></td><td data-l="Nivel">${esc(m.highest_level_name || '—')}</td><td data-l="Desde">${m.member_since ? fmtDate(m.member_since).split(',')[0] : '—'}</td>
       <td>${m.status === 'active' ? '<span class="tag ok">Activo</span>' : `<span class="tag bad">Baja</span><div class="mut">${fmtDate(m.gone_at)}</div>`}</td>
@@ -119,6 +141,12 @@ export function makeAccessAdmin(h) {
       if (r.skipped) return ['/admin/members', 'e', 'Primero conecta el canal de YouTube.'];
       if (r.csvOnly) return ['/admin/members', 'm', `Niveles actualizados (${r.levels}). La lista de miembros no se puede leer automáticamente: súbela con el archivo de Studio.`];
       return ['/admin/members', 'm', `Sincronizado: ${r.members} miembros, ${r.gone} bajas, ${r.revoked.sessions} sesiones retiradas.`];
+    },
+    async 'members/prices'(pool, ctx) {
+      const r = await savePrices(pool, ctx.body.level, ctx.body.price);
+      if (r.error) return ['/admin/members', 'e', r.error];
+      if (r.saved) await audit(pool, ctx.session, 'level_prices', { changed: r.saved }, ctx.ip);
+      return ['/admin/members', 'm', r.saved ? 'Precios guardados.' : 'No has cambiado ningún precio.'];
     },
     async 'members/import'(pool, ctx) {
       const text = String(ctx.body.csv || '');
@@ -210,7 +238,15 @@ export function makeAccessAdmin(h) {
     }
   };
 
-  return { views: { members: pageMembers, tools: pageTools }, actions };
+  /** Aviso para «Qué hacer» de Inicio cuando la lista de miembros se ha quedado vieja. */
+  async function todo(pool) {
+    const st = listState((await pool.query('SELECT last_import_at, last_ok_at, members_api FROM access_oauth WHERE id = 1')).rows[0]);
+    if (!st?.stale) return null;
+    return [st.never ? '<a href="/admin/members#lista">Sube la lista de miembros</a> de YouTube Studio: sin ella no se ven altas ni bajas.'
+      : `<a href="/admin/members#lista">La lista de miembros</a> es de hace ${num(st.days)} días. Súbela de nuevo para ver las altas y las bajas.`, '/admin/members#lista', 'Subirla'];
+  }
+
+  return { views: { members: pageMembers, tools: pageTools }, actions, todo };
 }
 
 /** Script de la página de miembros: lee el CSV elegido y lo pone en el formulario (sin subir archivos binarios). */

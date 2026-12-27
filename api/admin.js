@@ -251,7 +251,7 @@ const configChecks = () => [
 
 async function pageDashboard(pool, ctx) {
   const pins = ctx.pins || [];
-  const [v, s, n, r, d, q, live, col, subs, mem, auto, backup] = await Promise.all([
+  const [v, s, n, r, d, q, live, col, subs, mem, auto, backup, memList] = await Promise.all([
     pool.query(`SELECT count(*) total, coalesce(sum(views) FILTER (WHERE NOT hidden AND yt_public),0) views, max(published_at) last,
       count(*) FILTER (WHERE NOT hidden AND NOT is_short AND yt_public AND NOT delay_hold) visible,
       count(*) FILTER (WHERE NOT hidden AND yt_public AND delay_hold) held,
@@ -267,13 +267,15 @@ async function pageDashboard(pool, ctx) {
     safe(pool.query(`SELECT count(*)::int n FROM subscribers s WHERE ${CAN_RECEIVE}`)),
     safe(pool.query(`SELECT count(*)::int n FROM yt_members WHERE status = 'active'`)),
     safe(getConfig(pool)),
-    safe(BACKUPS.todo(pool))
+    safe(BACKUPS.todo(pool)),
+    safe(ACCESS.todo(pool))
   ]);
   const run = r.rows[0], t = v.rows[0];
   const missing = searchesWithoutResults(q.rows, live.rows);
   const fresh = col?.rows[0].n || 0;
   const todo = [
     backup,
+    memList,
     fresh && [`<a href="/admin/collaborations">${plural(fresh, 'mensaje nuevo', 'mensajes nuevos')}</a> en Colaboraciones.`, '/admin/collaborations', 'Leer'],
     Number(t.uncategorized) && [`<a href="/admin/videos?ver=sincat">${plural(t.uncategorized, 'vídeo sin categoría', 'vídeos sin categoría')}</a>: ponles una para que se sumen a su curso.`, '/admin/videos?ver=sincat', 'Ver cuáles'],
     Number(t.held) && [`<a href="/admin/videos?ver=retenido">${plural(t.held, 'vídeo retenido', 'vídeos retenidos')}</a>: sale solo al cumplirse el retraso, o ya con «Publicar ya».`, '/admin/videos?ver=retenido', 'Verlos'],
