@@ -35,6 +35,8 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
       CREATE TABLE yt_members (channel_id text PRIMARY KEY, member_since timestamptz, status text NOT NULL DEFAULT 'active', first_seen_at timestamptz NOT NULL DEFAULT now(), gone_at timestamptz);
       CREATE TABLE access_oauth (id int PRIMARY KEY, last_import_at timestamptz, last_ok_at timestamptz, members_api text);`);
     await pool.query(fs.readFileSync(new URL('../db/migrations/030_mensajes_privados.sql', import.meta.url), 'utf8'));
+    await pool.query(`CREATE TABLE videos (youtube_id text PRIMARY KEY, slug text, title text)`);
+    await pool.query(fs.readFileSync(new URL('../db/migrations/060_miembro_por_video.sql', import.meta.url), 'utf8'));
     const token = crypto.randomBytes(32).toString('base64url');
     await pool.query(`INSERT INTO admin_users (email) VALUES ('admin@x.es')`);
     await pool.query(`INSERT INTO admin_sessions (admin_id, token_hash, expires_at) VALUES (1, $1, now() + interval '1 hour')`, [sha256(token)]);
@@ -66,6 +68,15 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
     await pool.query(`INSERT INTO web_trails (id, subscriber_id) VALUES ('t1', 4), ('t2', 3), ('t3', NULL)`);
     await pool.query(`INSERT INTO web_steps (trail, at, kind, label) VALUES ('t1', ${ago(20)}, 'click', 'Hacerme miembro: Bajo el vídeo (web)'), ('t1', now(), 'click', 'YouTube'), ('t2', now(), 'click', 'Hacerme miembro: Cabecera del vídeo'), ('t3', now(), 'click', 'Hacerme miembro: x')`);
     await pool.query(`UPDATE subscribers SET status = 'unsubscribed' WHERE id = 3`);
+    // Por vídeo: dos pulsaciones de verdad por /unirme/web y otras ya guardadas; una fuera del periodo y una de un vídeo retirado de la web.
+    await pool.query(`INSERT INTO videos (youtube_id, slug, title) VALUES ('aaaaaaaaaaa', 'primera-capa', 'La <primera> capa'), ('bbbbbbbbbbb', 'soportes', 'Soportes')`);
+    const press = (query, ua = 'Mozilla/5.0 (Windows NT 10.0) Chrome/143') => admin({ method: 'GET', query: { p: 'unirme/web', ...query }, headers: { host: 'www.capacero3d.com', 'user-agent': ua } },
+      { setHeader() { return this; }, status() { return this; }, end() { return this; } });
+    await press({ v: 'aaaaaaaaaaa', l: 'bajo' }); await press({ v: 'aaaaaaaaaaa', l: 'cabecera' });
+    await press({ v: 'aaaaaaaaaaa', l: 'bajo' }, 'Googlebot/2.1 (+http://www.google.com/bot.html)'); await press({ v: 'mal', l: 'bajo' }); await press({});
+    await pool.query(`UPDATE join_clicks SET clicks = clicks - 4 WHERE network = 'web' AND day = (now() AT TIME ZONE 'Europe/Madrid')::date`);
+    await pool.query(`INSERT INTO join_video_clicks (day, video, place, clicks) VALUES ((now() AT TIME ZONE 'Europe/Madrid')::date - 3, 'bbbbbbbbbbb', 'bajo', 5),
+      ((now() AT TIME ZONE 'Europe/Madrid')::date - 20, 'bbbbbbbbbbb', 'bajo', 9), ((now() AT TIME ZONE 'Europe/Madrid')::date - 1, 'ccccccccccc', 'cabecera', 1)`);
     const d = await pathData(pool, 7);
     assert.deepEqual(d.visits, { cur: 3, prev: 1 });
     assert.deepEqual(d.signups, { cur: 1, prev: 1 }, 'los importados y los añadidos a mano no cuentan');
@@ -76,6 +87,7 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
     assert.deepEqual(d.gone, { cur: 1, prev: 0 });
     assert.deepEqual(d.mails.map((m) => [m.id, m.people, m.clicks]), [['1', 2, 3]]);
     assert.deepEqual(d.keen, { n: 3, cur: 2 }, 'solo quien sigue recibiendo emails');
+    assert.deepEqual(d.videos.map((v) => [v.video, v.bajo, v.cabecera, v.clicks]), [['bbbbbbbbbbb', 5, 0, 5], ['aaaaaaaaaaa', 1, 1, 2], ['ccccccccccc', 0, 1, 1]], 'ni robots ni vídeos mal escritos');
     assert.equal(d.weeks.length, 8);
     assert.equal(d.weeks.reduce((a, w) => a + w.visits, 0), 5, 'ocho semanas: la visita de hace 70 días queda fuera');
 
@@ -85,6 +97,10 @@ if (!URL_DB) { test('integración camino a miembro (omitida: falta TEST_DATABASE
     assert.ok(html.includes('▲ 4 más</span> · antes 6') && html.includes('Sin red') && html.includes('ha habido 1 baja.'));
     assert.match(html, /<a href="\/admin\/camino" class="on" aria-current="page">/, 'está en el menú');
     assert.ok(html.includes('<b>3 personas de tu lista han pulsado «Hazte miembro»</b>, 2 en estos 7 días') && html.includes('href="/admin/emails/templates?para=int"') && html.includes('href="/admin/subscribers?st=int"'));
+    assert.ok(html.includes('<a class="t" href="/video/primera-capa" data-view') && html.includes('>La &lt;primera&gt; capa</a>') && html.includes('ya no está en la web (ccccccccccc)'));
+    assert.equal((await pathData(pool, 30)).videos[0].clicks, 14);
+    await pool.query('DROP TABLE join_video_clicks');
+    assert.ok((await call('camino', { cookie })).body.includes('Nadie ha pulsado «Hacerme miembro» bajo un vídeo'), 'sin la tabla, la pantalla sale igual');
     // Con 30 días entra todo lo de este mes y lo anterior queda como «antes».
     const month = await pathData(pool, 30);
     assert.deepEqual(month.visits, { cur: 4, prev: 1 });

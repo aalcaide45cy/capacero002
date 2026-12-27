@@ -340,7 +340,7 @@ export default function V4VideoModal({ video, onClose, onSelectVideo, allVideos 
                 href={JOIN_URL}
                 target="_blank"
                 rel="noopener"
-                onClick={() => trackJoin('Cabecera del vídeo')}
+                onClick={() => trackJoin('Cabecera del vídeo', video, 'cabecera')}
                 className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-950/60 hover:bg-amber-900/70 border border-amber-500/50 text-amber-200 hover:text-white text-xs font-bold transition-all active:scale-95 cursor-pointer shadow-sm"
                 title="Hacerme miembro del canal"
                 aria-label="Hacerme miembro del canal"
