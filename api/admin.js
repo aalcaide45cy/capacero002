@@ -33,6 +33,7 @@ import { COMPOSER_CSS } from './_lib/campaigns/composerCss.js';
 import { ADMIN_TRACKING, CAN_RECEIVE } from './_lib/newsletter/core.js';
 import { VIEW, btn, esc, head, icon, kpis, page, sectionOf } from './_lib/panel/layout.js';
 import { PINS_KEY, listPins, togglePin } from './_lib/panel/pins.js';
+import { makeMemberPathAdmin } from './_lib/panel/memberPath.js';
 
 // Plazo fijo desde que se entra, en cada dispositivo; no hay corte por inactividad.
 const SESSION_DAYS = 15;
@@ -401,6 +402,7 @@ async function pageStats(pool) {
     pool.query(`SELECT date_trunc('day', ts) d, count(*) c, count(DISTINCT visitor_id) u FROM visits WHERE ts > now() - interval '14 days' GROUP BY 1 ORDER BY 1 DESC`)
   ]);
   const more = [
+    ['camino', 'Camino a miembro', 'De la visita a hacerse miembro, paso a paso', '/admin/camino'],
     ['stats', 'Panel completo de la web', 'Visitas, búsquedas, países y vídeos', '/estadisticas', true],
     ['emails', 'Emails', 'Aperturas, clics y bajas', '/admin/emails/stats'],
     ['subscribers', 'Enlace de la guía', 'Quién lo pulsa y hasta dónde llega', '/admin/emails/guide'],
@@ -528,6 +530,7 @@ const MESSAGES = makeMessagesAdmin({ esc, num, flashBox, audit });
 const CAMPAIGNS = makeCampaignsAdmin({ esc, num, flashBox, audit });
 const SUBSCRIBERS = makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit });
 const BACKUPS = makeBackupAdmin({ esc, fmtDate, num, flashBox, audit });
+const MEMBER_PATH = makeMemberPathAdmin({ esc, fmtDate, num });
 
 const POST_ACTIONS = {
   ...BACKUPS.actions,
@@ -807,7 +810,7 @@ export default async function handler(req, res) {
 
     if (route === 'campaigns/data') return await CAMPAIGNS.data(pool, ctx, res);
 
-    const views = { ...BACKUPS.views, ...CAMPAIGNS.views, ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
+    const views = { ...BACKUPS.views, ...MEMBER_PATH.views, ...CAMPAIGNS.views, ...ACCESS.views, ...NEWSLETTER.views, ...SUBSCRIBERS.views, ...MESSAGES.views, '': pageDashboard, videos: pageVideos, models: pageModels, collaborations: pageCollaborations, notifications: pageNotifications, stats: pageStats, settings: pageSettings, audit: pageAudit };
     // Un trozo de pantalla que se pide solo para refrescarlo no necesita el menú.
     const partial = Boolean(ctx.query.parte);
     const [badges, pins] = partial ? [{}, []] : await Promise.all([navBadges(pool), safe(getSetting(pool, PINS_KEY, [])).then(listPins)]);
