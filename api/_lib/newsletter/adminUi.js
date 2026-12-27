@@ -5,6 +5,7 @@ import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, guideLink, TEST_ID, campa
 import { makeCalendarAdmin, upcoming } from './calendarUi.js';
 import { fillYear, nextYearly } from './schedule.js';
 import { madrid } from './auto.js';
+import { alreadyHas, enqueueOnce, fillOnce } from './once.js';
 import { BOUNCES, REJECTED, bounceState, collectBounces } from './bounces.js';
 import { getConfig } from './config.js';
 import { guideStats } from './guide.js';
@@ -19,8 +20,8 @@ import { EDITOR, cleanImage, cleanVideo, makeEditorAdmin } from './editorUi.js';
 const BACK = '/admin/emails', TPL = '/admin/emails/templates', CAL = '/admin/emails/calendar', PAGE = 25;
 const AUDIENCES = { all: 'Todos los suscriptores', curso: 'Solo la lista de espera del curso' };
 const audienceName = (a) => a === 'sel' ? 'Personas elegidas' : a === 'sin_guia' ? 'Quien no ha pedido la guía en la web' : AUDIENCES[a];
-const KINDS = { cola: 'Emails de cada pocos días', video1: 'Vídeo nuevo: el día que se publica', video2: 'Vídeo nuevo: al día siguiente', guia1: 'Guía: al confirmar el alta', guia2: 'Guía: a los dos días' };
-const ORIGIN = { cola: 'automático', video1: 'vídeo nuevo', video2: 'vídeo, 2.º aviso', guia1: 'guía', guia2: 'guía, invitación' };
+const KINDS = { cola: 'Emails de cada pocos días', video1: 'Vídeo nuevo: el día que se publica', video2: 'Vídeo nuevo: al día siguiente', guia1: 'Guía: al confirmar el alta', guia2: 'Guía: a los dos días', unica: 'Cada persona la recibe una sola vez' };
+const ORIGIN = { cola: 'automático', video1: 'vídeo nuevo', video2: 'vídeo, 2.º aviso', guia1: 'guía', guia2: 'guía, invitación', unica: 'una sola vez' };
 const STATUS = { draft: 'borrador', sending: 'enviando', paused: 'parado', sent: 'enviado' };
 
 /** Marcar todas, contar las marcadas y pedir confirmación si se actúa sobre toda la búsqueda. */
@@ -186,8 +187,9 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     ]);
     const pages = Math.max(1, Math.ceil(found / PAGE)), pg = Math.min(pages, Math.max(1, parseInt(ctx.query.pg, 10) || 1));
     const { rows } = await pool.query(`SELECT t.*, (SELECT to_char(max(auto_day), 'DD/MM/YYYY') FROM email_campaigns c WHERE c.template_id = t.id) used,
-      EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola' AND (t.requeued_at IS NULL OR c.created_at > t.requeued_at)) spent FROM email_templates t WHERE ${f.where}
-      ORDER BY ${f.sort.key ? `${TPL_SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'}, ` : ''}(t.kind = 'cola'), t.kind, t.position LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
+      EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola' AND (t.requeued_at IS NULL OR c.created_at > t.requeued_at)) spent,
+      CASE WHEN t.kind = 'unica' THEN (SELECT count(*)::int FROM subscribers s WHERE ${CAN_RECEIVE} AND NOT ${alreadyHas('s.id', 't.id')}) END falta FROM email_templates t WHERE ${f.where}
+      ORDER BY ${f.sort.key ? `${TPL_SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'}, ` : ''}(t.kind <> 'unica'), (t.kind = 'cola'), t.kind, t.position LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
     const out = f.st === 'fuera';
     const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
     return `${top(TPL, `${num(tot.n)} plantillas, ${num(tot.ok)} aprobadas${tot.out ? `, ${num(tot.out)} descartadas` : ''}. Una plantilla sin aprobar nunca sale sola.`)}${flashBox(ctx.query)}
@@ -196,7 +198,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     <label for="ts">Asunto</label><input id="ts" name="subject" required maxlength="150" value="${esc(edit.subject)}">
     <label for="tp">Vista previa</label><input id="tp" name="preheader" maxlength="150" value="${esc(edit.preheader)}">
     <label for="tb">Mensaje</label><textarea id="tb" name="body" rows="18" required maxlength="20000">${esc(edit.body)}</textarea>
-    <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.yearly ? ' · <code>{año}</code> año del envío · <code>{año_nuevo}</code> el siguiente · <code>{solo 2026}</code>…<code>{/solo}</code> texto que sale solo si se envía ese año' : ''}${!edit.kind.startsWith('video') ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}</p>
+    <p class="mut"><code>{nombre}</code> nombre de la persona · <code>{video}</code> miniatura y botón del vídeo${edit.yearly ? ' · <code>{año}</code> año del envío · <code>{año_nuevo}</code> el siguiente · <code>{solo 2026}</code>…<code>{/solo}</code> texto que sale solo si se envía ese año' : ''}${!edit.kind.startsWith('video') ? '' : ' · <code>{titulo}</code> <code>{resumen}</code> <code>{puntos}</code> salen de la descripción de YouTube'}${edit.kind === 'unica' ? ' · <code>{suscriptores}</code> los del canal, a la centena de abajo' : ''}</p>
     <p><button>Guardar</button> <a href="${esc(tplUrl(f, { pg }))}" style="color:var(--mut)">cancelar</a></p></form></div>` : ''}
   <form method="get" action="${TPL}" class="filters"><input type="search" name="q" value="${esc(f.q)}" placeholder="Buscar en el asunto o el texto" aria-label="Buscar">
     <select name="st" aria-label="Estado">${Object.entries(STATES).map(([k, l]) => opt(k, l, k === f.st)).join('')}</select>
@@ -207,12 +209,12 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     ${out ? '<button name="act" value="back" class="go">Recuperar</button>' : '<button name="act" value="on" class="go">Aprobar</button><button name="act" value="off">Quitar aprobación</button><button name="act" value="out" class="del">Descartar</button>'}</form>
   <div class="card scroll"><table class="rows" data-server><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th>${TPL_COLS.map(([key, label]) => sortHead(label, key, f.sort, (o) => tplUrl({ ...f, orden: o }), { pick: key === 'estado' ? 'st' : '' })).join('')}<th></th></tr>
   ${rows.map(t => `<tr><td class="pick"><input type="checkbox" name="ids" value="${t.id}" form="bulk" aria-label="Marcar ${esc(t.subject)}"></td><td><b>${esc(t.subject)}</b><div class="mut">${t.yearly ? `Felicitación: sale sola cada ${t.yearly.split('-').reverse().join('/')}` : t.kind === 'cola' ? `n.º ${t.position}${t.topic ? ` · ${esc(t.topic)}` : ''}` : KINDS[t.kind]}${t.audience === 'curso' ? ' · solo lista del curso' : t.audience === 'sin_guia' ? ' · solo quien no la ha pedido en la web' : ''}</div></td>
-    <td>${t.discarded ? '<span class="tag">Descartada</span>' : t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}${t.kind === 'cola' && !t.spent && !t.yearly ? ', otra vez en la cola' : ''}</div>` : ''}</td>
-    <td><div class="acts wrap"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${esc(tplUrl(f, { pg, edit: t.id }))}">Editar</a><a href="${EDITOR}?t=${t.id}" title="Abre el editor con este email ya escrito, como borrador nuevo. La plantilla no cambia.">Usar en un email</a>
+    <td>${t.discarded ? '<span class="tag">Descartada</span>' : t.kind === 'unica' ? `<span class="tag${t.approved ? ' ok' : ''}">${t.approved ? 'Automática' : 'Solo a mano'}</span><div class="mut">${t.approved && t.auto_days ? `A los nuevos, a los ${t.auto_days} días. ` : ''}${t.falta ? `Falta${t.falta === 1 ? '' : 'n'} por recibirla: ${num(t.falta)}` : 'Ya la tienen todos'}</div>` : t.approved ? '<span class="tag ok">Aprobada</span>' : '<span class="tag">Sin aprobar</span>'}${t.used ? `<div class="mut">${t.kind === 'cola' ? 'enviada' : 'último uso'} ${esc(t.used)}${t.kind === 'cola' && !t.spent && !t.yearly ? ', otra vez en la cola' : ''}</div>` : ''}</td>
+    <td><div class="acts wrap"><a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer</a><a href="${esc(tplUrl(f, { pg, edit: t.id }))}">Editar</a>${t.kind === 'unica' ? '' : `<a href="${EDITOR}?t=${t.id}" title="Abre el editor con este email ya escrito, como borrador nuevo. La plantilla no cambia.">Usar en un email</a>`}
       <form method="post" action="/admin/emails/template-test">${field(ctx, t.id)}${filterFields(f, pg)}<button>Enviarme una prueba</button></form>
-      <a href="${TPL}?enviar=${t.id}${f.para ? '&marca=int' : ''}"${f.para ? ' class="main"' : ''}>${f.para ? 'Enviar a los interesados' : 'Enviar a quien elija'}</a>
+      <a href="${TPL}?enviar=${t.id}${f.para ? '&marca=int' : ''}"${f.para || t.kind === 'unica' ? ' class="main"' : ''}>${f.para ? 'Enviar a los interesados' : t.kind === 'unica' ? 'Enviar a quien no la tiene' : 'Enviar a quien elija'}</a>
       ${t.spent && !t.discarded && !t.yearly ? `<form method="post" action="/admin/emails/template-requeue">${field(ctx, t.id)}${filterFields(f, pg)}<button>Volver a la cola</button></form>` : ''}
-      ${t.discarded ? '' : `<form method="post" action="/admin/emails/template-approve">${field(ctx, t.id)}${filterFields(f, pg)}<input type="hidden" name="on" value="${t.approved ? '' : '1'}"><button${t.approved ? '' : ' class="go"'}>${t.approved ? 'Quitar aprobación' : 'Aprobar'}</button></form>`}</div></td></tr>`).join('') || '<tr><td colspan="4" class="mut">No hay plantillas con ese filtro.</td></tr>'}
+      ${t.discarded || (t.kind === 'unica' && !t.auto_days) ? '' : `<form method="post" action="/admin/emails/template-approve">${field(ctx, t.id)}${filterFields(f, pg)}<input type="hidden" name="on" value="${t.approved ? '' : '1'}"><button${t.approved ? '' : ' class="go"'}>${t.kind === 'unica' ? (t.approved ? 'No enviar sola a los nuevos' : 'Enviar sola a los nuevos') : t.approved ? 'Quitar aprobación' : 'Aprobar'}</button></form>`}</div></td></tr>`).join('') || '<tr><td colspan="4" class="mut">No hay plantillas con ese filtro.</td></tr>'}
   </table>${pages > 1 ? `<div class="acts pager">${pg > 2 ? `<a href="${esc(tplUrl(f))}">Primera</a>` : ''}${pg > 1 ? `<a href="${esc(tplUrl(f, { pg: pg - 1 }))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(tplUrl(f, { pg: pg + 1 }))}">Siguiente</a>` : ''}${pg < pages - 1 ? `<a href="${esc(tplUrl(f, { pg: pages }))}">Última</a>` : ''}</div>` : ''}</div>`;
   }
 
@@ -220,21 +222,23 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const t = await getTemplate(pool, ctx.query.enviar);
     if (!t) return `${top(TPL)}<p>Esa plantilla no existe.</p>`;
     const { rows } = await pool.query(
-      `SELECT s.id, s.email, s.first_name, s.source, coalesce(x.sent, 0)::int sent, coalesce(x.opened, 0)::int opened, x.got, i.last_at keen_at FROM subscribers s LEFT JOIN (${INTERESTED}) i ON i.subscriber_id = s.id LEFT JOIN (
+      `SELECT s.id, s.email, s.first_name, s.source, coalesce(x.sent, 0)::int sent, coalesce(x.opened, 0)::int opened, x.got, i.last_at keen_at, ${alreadyHas('s.id', '$1')} has FROM subscribers s LEFT JOIN (${INTERESTED}) i ON i.subscriber_id = s.id LEFT JOIN (
          SELECT d.subscriber_id, count(DISTINCT d.id) sent, count(DISTINCT e.delivery_id) opened, max(d.attempted_at) FILTER (WHERE c.template_id = $1) got
          FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id LEFT JOIN email_events e ON e.delivery_id = d.id AND e.type IN ('open','click') WHERE d.status = 'sent' GROUP BY 1) x ON x.subscriber_id = s.id
        WHERE ${CAN_RECEIVE} ORDER BY lower(s.email) LIMIT 5000`, [t.id]);
     const sources = Object.fromEntries([...new Set(rows.map(s => s.source))].sort().map(v => [`o:${v}`, v]));
+    const once = t.kind === 'unica', left = rows.filter(s => !s.has).length;
     const keen = ctx.query.marca === 'int' && rows.some(s => s.keen_at); // se llega desde «Interesados»: salen ya marcados y solo se ven ellos
     return `${sheet(esc(t.subject), [TPL, 'Plantillas'])}${flashBox(ctx.query)}
-  <p class="mut">Marca a quién quieres enviárselo. Sale ahora, de uno en uno y solo a esas personas. No cambia la cola ni los envíos automáticos. <a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer el email</a></p>
+  <p class="mut">${once ? 'Nadie la recibe dos veces: quien ya la tiene no se puede marcar. Sale ahora, de uno en uno, y no cambia los envíos automáticos.' : 'Marca a quién quieres enviárselo. Sale ahora, de uno en uno y solo a esas personas. No cambia la cola ni los envíos automáticos.'} <a href="/admin/emails/preview?t=${t.id}" target="_blank" rel="noopener">Leer el email</a></p>
+  ${!once || keen ? '' : left ? `<div class="flash">${left === 1 ? 'Está marcada la única persona que aún no la ha recibido' : `Están marcadas las ${num(left)} personas que aún no la han recibido`}. Quita a quien no quieras y pulsa el botón.</div>` : '<div class="flash">Ya la ha recibido todo el mundo. Cuando se apunte alguien nuevo, saldrá aquí.</div>'}
   ${keen ? '<div class="flash">Ya están marcados quienes han pulsado «Hazte miembro». Puede que alguno ya sea miembro: YouTube no lo dice. Para ver a todos, cambia el filtro «Interés».</div>' : ''}
   <form method="post" action="/admin/emails/send-to" id="send">${field(ctx, t.id)}
-    ${listBar('to', 'Buscar por email o nombre', [['Origen', 'Todos los orígenes', sources], ['Este email', 'Lo recibió o no', { falta: 'Aún no recibió este email', ya: 'Ya recibió este email' }], ['Actividad', 'Cualquier actividad', { abre: 'Abre los emails', noabre: 'Recibe y no abre', nuevo: 'Nunca ha recibido ninguno' }], ['Interés', 'Cualquier interés', { int: INTERESTED_LABEL }, keen ? 'int' : '']],
-      `<button type="button" class="sec" data-mark="all">Marcar los que se ven</button><button type="button" class="sec" data-mark="none">Quitar marcas</button><button id="go" data-zero="Marca a quién enviarlo" data-one="Enviar a 1 persona" data-many="Enviar a {n} personas">Enviar</button><a href="${TPL}">Volver</a>`)}
+    ${listBar('to', 'Buscar por email o nombre', [['Origen', 'Todos los orígenes', sources], ['Este email', 'Lo recibió o no', { falta: 'Aún no recibió este email', ya: 'Ya recibió este email' }, once && left && !keen ? 'falta' : ''], ['Actividad', 'Cualquier actividad', { abre: 'Abre los emails', noabre: 'Recibe y no abre', nuevo: 'Nunca ha recibido ninguno' }], ['Interés', 'Cualquier interés', { int: INTERESTED_LABEL }, keen ? 'int' : '']],
+      `<button type="button" class="sec" data-mark="all">Marcar los que se ven</button><button type="button" class="sec" data-mark="none">Quitar marcas</button><button id="go"${once ? ' data-ask="1"' : ''} data-zero="Marca a quién enviarlo" data-one="Enviar a 1 persona" data-many="Enviar a {n} personas">Enviar</button><a href="${TPL}">Volver</a>`)}
     <div class="card scroll"><table class="rows" id="to"><tr><th class="pick"></th><th>Persona</th><th>Origen</th><th>Emails</th></tr>
-    ${rows.map(s => `<tr${row(`o:${s.source}`, s.got ? 'ya' : 'falta', s.opened ? 'abre' : s.sent ? 'noabre' : 'nuevo', s.keen_at && 'int')}><td class="pick"><input type="checkbox" name="ids" value="${s.id}" id="p${s.id}"${keen && s.keen_at ? ' checked' : ''}></td><td><label for="p${s.id}" style="margin:0;color:inherit">${esc(s.email)} <span class="mut">${esc(s.first_name || '')}</span></label></td><td class="mut">${esc(s.source)}</td>
-      <td class="mut">${s.sent ? `Recibidos: ${num(s.sent)} · Abiertos: ${num(s.opened)}` : 'ninguno todavía'}${s.got ? `<div>Este ya lo recibió: ${fmtDate(s.got)}</div>` : ''}${s.keen_at ? `<div>Pulsó «Hazte miembro» el ${fmtDate(s.keen_at).split(',')[0]}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Nadie recibe emails todavía. Actívalo en Suscriptores.</td></tr>'}</table></div></form>
+    ${rows.map(s => `<tr${row(`o:${s.source}`, s.got || (once && s.has) ? 'ya' : 'falta', s.opened ? 'abre' : s.sent ? 'noabre' : 'nuevo', s.keen_at && 'int')}><td class="pick">${once && s.has ? '' : `<input type="checkbox" name="ids" value="${s.id}" id="p${s.id}"${(keen ? s.keen_at : once) ? ' checked' : ''}>`}</td><td><label for="p${s.id}" style="margin:0;color:inherit">${esc(s.email)} <span class="mut">${esc(s.first_name || '')}</span></label></td><td class="mut">${esc(s.source)}</td>
+      <td class="mut">${s.sent ? `Recibidos: ${num(s.sent)} · Abiertos: ${num(s.opened)}` : 'ninguno todavía'}${s.got ? `<div>Este ya lo recibió: ${fmtDate(s.got)}</div>` : once && s.has ? '<div>Este ya va de camino</div>' : ''}${s.keen_at ? `<div>Pulsó «Hazte miembro» el ${fmtDate(s.keen_at).split(',')[0]}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">Nadie recibe emails todavía. Actívalo en Suscriptores.</td></tr>'}</table></div></form>
     <p class="mut">Solo salen las personas que tienes activadas en <a href="/admin/subscribers">Suscriptores</a>.</p>`;
   }
 
@@ -296,7 +300,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <div class="grid">${[['Enviados', num(t.sent)], ['Medidos', num(t.measured)], ['Abiertos', `${num(t.opened)} · ${pct(t.opened, t.measured)}`], ['Con clic', `${num(t.clicked)} · ${pct(t.clicked, t.measured)}`], ['Bajas', num(t.unsub)], ['No llegaron', num(t.failed)], ['Por spam', num(t.spam)]].map(([l, v]) => `<div class="card"><div class="mut">${l}</div><div class="big">${v}</div></div>`).join('')}</div>${NOTE}
   ${signupCards(signup, days)}
   ${guideCard(g)}
-  <div class="card scroll"><h2>Por email</h2>${listBar('bymail', 'Buscar por asunto', [['Tipo', 'Todos los tipos', { manual: 'Manuales', cola: 'Automáticos', video: 'Vídeo nuevo', guia: 'Guía' }], ['Resultado', 'Todos', { abierto: 'Con aperturas', cero: 'Sin aperturas', clic: 'Con clics', baja: 'Con bajas', fallo: 'Con fallos' }]])}<table id="bymail"><tr><th>Email</th><th>Enviados</th><th>Abiertos</th><th>Clic</th><th>Bajas</th><th>No llegaron</th></tr>
+  <div class="card scroll"><h2>Por email</h2>${listBar('bymail', 'Buscar por asunto', [['Tipo', 'Todos los tipos', { manual: 'Manuales', cola: 'Automáticos', video: 'Vídeo nuevo', guia: 'Guía', unica: 'De una sola vez' }], ['Resultado', 'Todos', { abierto: 'Con aperturas', cero: 'Sin aperturas', clic: 'Con clics', baja: 'Con bajas', fallo: 'Con fallos' }]])}<table id="bymail"><tr><th>Email</th><th>Enviados</th><th>Abiertos</th><th>Clic</th><th>Bajas</th><th>No llegaron</th></tr>
   ${byMail.map(r => `<tr${row(r.kind.replace(/\d$/, ''), r.opened ? 'abierto' : 'cero', r.clicked && 'clic', r.unsub && 'baja', r.failed && 'fallo')}><td><a href="/admin/emails/stats?id=${r.id}">${esc(r.subject)}</a><div class="mut">${ORIGIN[r.kind] || 'manual'} · ${fmtDate(r.started_at)}</div></td><td>${num(r.sent)}</td><td>${num(r.opened)} <span class="mut">${pct(r.opened, r.measured)}</span></td><td>${num(r.clicked)} <span class="mut">${pct(r.clicked, r.measured)}</span></td><td>${num(r.unsub)}</td><td>${num(r.failed)}${r.spam ? `<div class="mut">${num(r.spam)} por spam</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se ha enviado ninguno.</td></tr>'}</table></div>
   <div class="card scroll"><h2>Por persona</h2><p><a style="color:var(--acc)" href="/admin/emails/export">Descargar todos los datos (para hoja de cálculo)</a></p>${listBar('people', 'Buscar por email o nombre', [['Resultado', 'Todas', { abierto: 'Abren', cero: 'No abren', clic: 'Pulsan enlaces', fallo: 'No les llega', baja: 'Se dieron de baja' }]])}<table id="people"><tr><th>Persona</th><th>Enviados</th><th>Abiertos</th><th>Con clic</th><th>No llegaron</th><th>Última vez</th></tr>
   ${people.map(r => `<tr${row(r.opened ? 'abierto' : 'cero', r.clicked && 'clic', r.failed && 'fallo', r.status === 'unsubscribed' && 'baja')}><td><a href="${personUrl(r.id)}">${esc(r.email)}</a><div class="mut">${esc(r.first_name || '')}${r.status === 'active' ? '' : ` ${r.status === 'unsubscribed' ? 'baja' : 'no llega'}`}</div></td><td>${num(r.sent)}</td><td>${r.opened ? num(r.opened) : `<span class="mut">${r.measured ? 'ninguno' : 'sin medir'}</span>`}</td><td>${r.measured ? num(r.clicked) : '—'}</td><td>${num(r.failed)}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin datos.</td></tr>'}</table></div>
@@ -372,6 +376,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
     const isVideo = t.kind.startsWith('video');
     if (isVideo) id = (await pool.query(`SELECT youtube_id FROM videos WHERE NOT hidden AND yt_public AND NOT is_short AND NOT is_scheduled ORDER BY published_at DESC NULLS LAST LIMIT 1`)).rows[0]?.youtube_id;
     const video = await campaignVideo(pool, id);
+    if (t.kind === 'unica') t = { ...t, ...(await fillOnce(pool, t)) };
     const fill = (s) => isVideo && video ? fillVideo(s, videoFields(video)) : t.yearly ? fillYear(s, nextYearly(t.yearly, madrid().day)) : s;
     return { video, mail: { subject: oneLine(fill(t.subject), 150), preheader: fill(t.preheader), body: fill(t.body), image: t.image, youtube_id: id || null, template_id: t.id } };
   }
@@ -406,7 +411,8 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       const on = ctx.body.on === '1';
       await pool.query('UPDATE email_templates SET approved = $2, updated_at = now() WHERE id = $1 AND NOT discarded', [parseInt(ctx.body.id, 10) || 0, on]);
       await audit(pool, ctx.session, 'email_template_approved', { id: ctx.body.id, on }, ctx.ip);
-      return [backTo(ctx.body), 'm', on ? 'Plantilla aprobada.' : 'Aprobación quitada.'];
+      const once = (await getTemplate(pool, ctx.body.id))?.kind === 'unica';
+      return [backTo(ctx.body), 'm', once ? (on ? 'Hecho. Saldrá sola a los nuevos.' : 'Hecho. Ya no sale sola; puedes enviarla tú.') : on ? 'Plantilla aprobada.' : 'Aprobación quitada.'];
     },
     async 'emails/template-requeue'(pool, ctx) {
       const { rowCount } = await pool.query(`UPDATE email_templates t SET requeued_at = now(), updated_at = now() WHERE t.id = $1 AND t.kind = 'cola' AND t.yearly IS NULL AND NOT t.discarded AND EXISTS (SELECT 1 FROM email_campaigns c WHERE c.template_id = t.id AND c.kind = 'cola')`, [parseInt(ctx.body.id, 10) || 0]);
@@ -422,9 +428,10 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
       if (!ids.length) return [to, 'e', 'Marca al menos una persona.'];
       const { mail, video } = await fillTemplate(pool, t);
       if (mail.youtube_id && !video) return [to, 'e', 'El vídeo de esta plantilla ya no es público.'];
-      const total = await startSelected(pool, mail, ids);
-      if (!total) return [to, 'e', 'Ninguna de esas personas puede recibir emails, o ya lo tienen pendiente de salir.'];
+      const once = t.kind === 'unica', total = once ? await enqueueOnce(pool, t, ids) : await startSelected(pool, mail, ids);
+      if (!total) return [to, 'e', once ? 'Esas personas ya la tienen o no pueden recibir emails.' : 'Ninguna de esas personas puede recibir emails, o ya lo tienen pendiente de salir.'];
       await audit(pool, ctx.session, 'email_sent', { template: t.id, total }, ctx.ip);
+      if (once && (await pool.query(`SELECT 1 FROM email_campaigns WHERE template_id = $1 AND kind = 'unica' AND status = 'paused'`, [t.id])).rowCount) return [BACK, 'm', 'Añadidas, pero este envío está parado. Pulsa «Seguir enviando» para que salga.'];
       return [BACK, ...result(await dispatch(pool, 35000), total)];
     },
     async 'emails/template-test'(pool, ctx) {
