@@ -364,7 +364,7 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
     assert.deepEqual((await pool.query('SELECT type, count(*)::int n FROM email_events GROUP BY type ORDER BY type')).rows, [{ type: 'click', n: 1 }, { type: 'open', n: 1 }, { type: 'unsub', n: 1 }]);
     const camp = (await pool.query(`SELECT id FROM email_campaigns WHERE subject LIKE 'El curso%'`)).rows[0].id;
     const { rows: [{ total }] } = await pool.query('SELECT count(*)::int total FROM email_templates WHERE NOT discarded');
-    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, new RegExp(`${total} plantillas, 9 aprobadas`)], ['emails/templates', { edit: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 medidos · 1 abiertos \(100 %\)/], ['emails/export', {}, /email_id,subject/]]) {
+    for (const [p, query, re] of [['emails', {}, /activado/], ['emails/templates', {}, new RegExp(`${total} plantillas, 9 aprobadas`)], ['emails/editor', { tpl: '1' }, /Editar plantilla/], ['emails/stats', {}, /Por persona/], ['emails/stats', { id: camp }, /2 enviados · 1 medidos · 1 abiertos \(100 %\)/], ['emails/export', {}, /email_id,subject/]]) {
       const v = await call('GET', p, { cookie, query }); assert.equal(v.status, 200, p); assert.match(v.body, re);
     }
     // Quién recibe: activar y desactivar en lote, sin revivir bajas ni dar permiso a quien no lo dio
@@ -562,6 +562,26 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       assert.match(await post('subscribers/purge', { expect: String(n) }), new RegExp(`${n} direcciones eliminadas`)); assert.equal(await all(), had - n);
       assert.match(await post('emails/import', { ok: 'on', note: 'prueba', rows: 'Nombre\tEmail\nR\tRebota@x.es\nN\tnueva@x.es' }), /1 contactos listos.*1 se habían dado de baja o su dirección falla/); assert.equal(await all(), had - n + 1);
       assert.doesNotMatch((await call('GET', 'subscribers', { cookie })).body, /subscribers\/purge/); }
+    { // Editar plantillas en el editor: abrir y guardar cualquiera deja el email igual, y sus marcas y su tipo no se pierden.
+      const { BLOCKS_JS } = await import('../api/_lib/newsletter/editorUi.js'); const { bodyToHtml } = await import('../api/_lib/newsletter/core.js');
+      const blocks = new Function(`${BLOCKS_JS};return {parse,write}`)(), marks = (x) => (x.match(/\{[^}\n]*\}/g) || []).join();
+      const all = (await pool.query('SELECT * FROM email_templates ORDER BY id')).rows; assert.ok(all.length > 500);
+      for (const t of all) { const again = blocks.parse(t.body).map(b => blocks.write(b, true)).join('\n\n'); assert.equal(bodyToHtml(again, { members: 'M' }), bodyToHtml(t.body, { members: 'M' }), `plantilla ${t.id}`); assert.equal(marks(again), marks(t.body), `marcas de la plantilla ${t.id}`); }
+      const year = all.find(t => t.yearly && /\{solo \d{4}\}/.test(t.body)), vid = all.find(t => t.kind === 'video1'), plain = all.find(t => t.kind === 'cola' && !t.yearly && t.image);
+      const page = (await call('GET', 'emails/editor', { cookie, query: { tpl: String(year.id), back: '/admin/emails/templates?q=feliz&pg=2' } })).body;
+      assert.match(page, /action="\/admin\/emails\/template-save"/); assert.match(page, /\{solo \d{4}\}/, 'se abre el texto tal cual, con sus marcas'); assert.match(page, /href="\/admin\/emails\/templates\?q=feliz&amp;pg=2"/); assert.match(page, /no se cambia aquí/);
+      assert.match((await call('GET', 'emails/editor', { cookie, query: { tpl: String(year.id), back: 'https://evil.test/' } })).body, /class="back" href="\/admin\/emails\/templates"/);
+      assert.match((await call('GET', 'emails/editor', { cookie, query: { tpl: '99999999' } })).body, /no existe/);
+      const pv = (await call('POST', 'emails/render', { cookie, body: { csrf: csrfFor(token), tpl: String(year.id), subject: year.subject, body: 'Feliz {año}\n\n{solo 1999}viejo{/solo}', image: '/email/otra.jpg' } })).body;
+      assert.match(pv, /Feliz 20\d\d/); assert.doesNotMatch(pv, /viejo|\{solo|otra\.jpg/); assert.match(pv, /fiestas-/); assert.match(pv, /<title>[^<{]+<\/title>/); assert.match(pv, /Que tengas un buen día/);
+      const save = (t, extra) => post('emails/template-save', { from: 'editor', id: String(t.id), subject: t.subject, preheader: t.preheader, body: t.body, image: t.image || '', youtube_id: t.youtube_id || '', ...extra });
+      const row = async (t) => (await pool.query('SELECT * FROM email_templates WHERE id = $1', [t.id])).rows[0], same = (a, b) => ['subject', 'preheader', 'body', 'image', 'youtube_id', 'approved', 'yearly', 'kind', 'position', 'family', 'topic', 'discarded'].forEach(k => assert.deepEqual(a[k], b[k], k));
+      for (const t of [year, vid, plain, ...all.filter(x => x.kind === 'unica')]) { assert.match(await save(t), new RegExp(`^/admin/emails/editor\\?tpl=${t.id}&back=.*Plantilla guardada`)); same(await row(t), t); }
+      await save(year, { image: '/email/otra.jpg' }); assert.equal((await row(year)).image, year.image, 'la imagen de una felicitación no se cambia');
+      await save(vid, { youtube_id: 'abcdefghijk' }); assert.equal((await row(vid)).youtube_id, vid.youtube_id, 'el vídeo de las de vídeo nuevo no se fija');
+      await save(plain, { image: '/email/otra.jpg', youtube_id: 'abcdefghijk', body: 'Nuevo\n\n{video}' }); { const r = await row(plain); assert.equal(r.image, '/email/otra.jpg'); assert.equal(r.youtube_id, 'abcdefghijk'); assert.equal(r.body, 'Nuevo\n\n{video}'); }
+      await save(plain); same(await row(plain), plain);
+      assert.match(await save(plain, { body: ' ' }), /Falta el asunto o el mensaje/); same(await row(plain), plain); }
     for (const { id: tid, kind } of (await pool.query('SELECT id, kind FROM email_templates')).rows) assert.match((await call('GET', 'emails/preview', { cookie, query: { t: tid } })).body, !kind.startsWith('video') ? /Hola, Alfonso/ : /Vídeo|vídeo/);
     { const r = await call('GET', 'emails/preview', { cookie, query: { t: '1' } }); assert.match(r.headers['content-security-policy'], /frame-ancestors 'self'/); assert.equal(r.headers['x-frame-options'], 'SAMEORIGIN'); assert.match((await call('GET', 'emails', { cookie })).headers['content-security-policy'], /frame-ancestors 'none'/); }
   });
