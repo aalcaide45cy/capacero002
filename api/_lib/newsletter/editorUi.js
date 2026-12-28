@@ -13,6 +13,10 @@ const LIMIT = 20000;
 
 /** Imagen de un email: una de las propias (public/email) o una dirección https. Cualquier otra cosa se descarta. */
 export const cleanImage = (v) => { const s = String(v || '').trim(); return /^\/email\/[\w.-]{1,150}\.(?:jpe?g|png|webp|gif)$/i.test(s) || (/^https:\/\/[^\s"'<>]{4,490}$/.test(s)) ? s : null; };
+/** Imágenes que deciden cómo se monta el email (felicitación, guía, canal): en una plantilla no se cambian desde el editor. */
+export const lockedImage = (t) => /^\/email\/(fiestas|guia|canal)-/.test(String(t?.image || ''));
+/** Plantillas de vídeo nuevo: el vídeo es el que toque al enviarlas, no uno fijo. */
+export const autoVideo = (t) => String(t?.kind || '').startsWith('video');
 export const cleanVideo = (v) => /^[\w-]{11}$/.test(String(v || '')) ? String(v) : null;
 
 // Estilos solo de esta pantalla. Se sirven con el resto de la hoja del panel (page, opción css).
@@ -54,17 +58,8 @@ main:has(.ed){max-width:1500px}
 @media(max-width:640px){.ed-dlg{width:100vw;height:100dvh;border-radius:0}.ed-grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));padding:10px}.ed-strip button{width:92px}.ed-add .ed-h .mut{display:none}}
 `;
 
-// Guion del editor. Es texto (String.raw), no el texto de una función: al publicar, el empaquetador reescribe las funciones y su texto deja de valer en el navegador (PR #126).
-export const EDITOR_JS = String.raw`(function(){
-var root=document.getElementById('ed');if(!root)return;
-var D=JSON.parse(root.dataset.ed),form=document.getElementById('ed-form'),pv=document.getElementById('ed-pv'),list=document.getElementById('ed-blocks'),strip=document.getElementById('ed-strip');
-var F=form.elements,blocks=[],active=-1,dirty=false,timer=0,ICON=D.icons;
-var NAMES={p:'Texto',h:'Título',ul:'Lista',btn:'Botón',img:'Imagen',video:'Vídeo',box:'Hazte miembro',hr:'Línea'};
-var BTN=/^\[\[([^\]\n]+)\]\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/,IMG=/^!\[([^\]\n]*)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/,LINK=/\[([^\]\n]+)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)/g;
-function el(tag,attrs,kids){var n=document.createElement(tag),k;for(k in attrs||{}){if(k==='text')n.textContent=attrs[k];else if(k==='html')n.innerHTML=attrs[k];else if(attrs[k]!==false&&attrs[k]!=null)n.setAttribute(k,attrs[k]===true?'':attrs[k])}(kids||[]).forEach(function(c){if(c)n.appendChild(c)});return n}
-function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
-
-// ----- Del texto guardado a bloques, y vuelta -----
+// Del texto guardado a bloques, y vuelta. Va aparte para poder probarlo con todas las plantillas: abrir y guardar no debe cambiar el email.
+export const BLOCKS_JS = String.raw`var BTN=/^\[\[([^\]\n]+)\]\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/,IMG=/^!\[([^\]\n]*)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)$/;
 function parse(body){return String(body||'').replace(/\r\n?/g,'\n').split(/\n{2,}/).map(function(b){return b.trim()}).filter(Boolean).map(function(b){
   var m,lines=b.split('\n');
   if(b==='{video}')return {t:'video'};if(b==='{miembros}')return {t:'box'};if(/^-{3,}$/.test(b))return {t:'hr'};
@@ -74,15 +69,30 @@ function parse(body){return String(body||'').replace(/\r\n?/g,'\n').split(/\n{2,
   return {t:'p',text:b}})}
 function one(s){return String(s||'').replace(/\s+/g,' ').trim()}
 function okUrl(u){return /^(https:\/\/[^\s)]+|\/[^\s)]*)$/.test(u||'')}
-function write(b){
-  if(b.t==='video')return D.videos.length&&b.id?'{video}':'';if(b.t==='box')return '{miembros}';if(b.t==='hr')return '---';
+function write(b,auto){
+  if(b.t==='video')return auto||b.id?'{video}':'';if(b.t==='box')return '{miembros}';if(b.t==='hr')return '---';
   if(b.t==='btn')return one(b.label)&&okUrl(b.url)?'[['+one(b.label).replace(/[\[\]]/g,'')+']]('+b.url+')':'';
   if(b.t==='img')return okUrl(b.url)?'!['+one(b.alt).replace(/[\[\]]/g,'')+']('+b.url+')':'';
   if(b.t==='h')return one(b.text)?'## '+one(b.text):'';
   if(b.t==='ul')return b.text.split('\n').map(one).filter(Boolean).map(function(l){return '- '+l}).join('\n');
-  return String(b.text||'').replace(/\n{3,}/g,'\n\n').trim()}
-function body(){return blocks.map(write).filter(Boolean).join('\n\n')}
-function videoId(){var v=blocks.filter(function(b){return b.t==='video'})[0];return v&&v.id||''}
+  return String(b.text||'').replace(/\n{3,}/g,'\n\n').trim()}`;
+
+// Guion del editor. Es texto (String.raw), no el texto de una función: al publicar, el empaquetador reescribe las funciones y su texto deja de valer en el navegador (PR #126).
+export const EDITOR_JS = String.raw`(function(){
+var root=document.getElementById('ed');if(!root)return;
+var D=JSON.parse(root.dataset.ed),form=document.getElementById('ed-form'),pv=document.getElementById('ed-pv'),list=document.getElementById('ed-blocks'),strip=document.getElementById('ed-strip');
+var F=form.elements,blocks=[],active=-1,dirty=false,timer=0,ICON=D.icons;
+var NAMES={p:'Texto',h:'Título',ul:'Lista',btn:'Botón',img:'Imagen',video:'Vídeo',box:'Hazte miembro',hr:'Línea'};
+var LINK=/\[([^\]\n]+)\]\((https:\/\/[^\s)]+|\/[^\s)]*)\)/g;
+function el(tag,attrs,kids){var n=document.createElement(tag),k;for(k in attrs||{}){if(k==='text')n.textContent=attrs[k];else if(k==='html')n.innerHTML=attrs[k];else if(attrs[k]!==false&&attrs[k]!=null)n.setAttribute(k,attrs[k]===true?'':attrs[k])}(kids||[]).forEach(function(c){if(c)n.appendChild(c)});return n}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+
+__BLOCKS__
+var first=null;
+function fresh(){return blocks.map(function(b){return write(b,D.autoVideo)}).filter(Boolean).join('\n\n')}
+// Si los bloques están como al abrir, se guarda el texto tal cual estaba: ni un espacio cambia.
+function body(){var now=fresh();return first!==null&&now===first[0]&&videoId()===first[1]?D.body:now}
+function videoId(){if(D.autoVideo)return '';var v=blocks.filter(function(b){return b.t==='video'})[0];return v&&v.id||''}
 
 // ----- Texto con negrita y enlaces: se edita viéndolo y se guarda como **negrita** y [texto](enlace) -----
 function toRich(text){var out='',last=0,m;LINK.lastIndex=0;function plain(s){return esc(s).replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>')}
@@ -99,12 +109,12 @@ function fromRich(node,bold){var out='';[].forEach.call(node.childNodes,function
 // ----- Vista previa: la monta el servidor con el mismo código que envía. Dos marcos: el nuevo carga oculto y luego se cambia, sin parpadeo -----
 var frames=[].slice.call(document.querySelectorAll('.ed-frame iframe')),front=0,busy=false,again=false;
 function sync(){F.body.value=body();F.youtube_id.value=videoId();var n=F.body.value.length,c=document.getElementById('ed-count');c.textContent=n>D.limit*0.8?n+' de '+D.limit+' letras':'';
-  var who=function(s){return s.replace(/,?\s*\{nombre\}/g,', Alfonso').replace(/^, /,'')};
-  document.getElementById('ed-in-s').textContent=who(F.subject.value)||'(sin asunto)';document.getElementById('ed-in-p').textContent=F.preheader.value?' · '+who(F.preheader.value):''}
-function refresh(){if(busy){again=true;return}busy=true;sync();['subject','preheader','body','image','youtube_id'].forEach(function(k){pv.elements[k].value=F[k].value});pv.target=frames[1-front].name;pv.submit();
+}
+function inbox(sub,pre){document.getElementById('ed-in-s').textContent=sub||'(sin asunto)';document.getElementById('ed-in-p').textContent=pre?' · '+pre:''}
+function refresh(){if(busy){again=true;return}busy=true;sync();if(!F.body.value&&D.tpl){busy=false;return}['subject','preheader','body','image','youtube_id'].forEach(function(k){pv.elements[k].value=F[k].value});pv.target=frames[1-front].name;pv.submit();
   setTimeout(function(){if(busy){busy=false;if(again){again=false;refresh()}}},8000)}
 frames.forEach(function(f,i){f.addEventListener('load',function(){if(i===front||!busy)return;var doc=null,y=0;
-  try{y=frames[front].contentWindow.scrollY||0;doc=f.contentDocument;f.contentWindow.scrollTo(0,y);doc.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('a'))e.preventDefault()})}catch(e){}
+  try{y=frames[front].contentWindow.scrollY||0;doc=f.contentDocument;f.contentWindow.scrollTo(0,y);doc.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('a'))e.preventDefault()});var pre=doc.body.firstElementChild;inbox(doc.title,pre&&pre.tagName==='DIV'?pre.textContent:'')}catch(e){}
   frames[front].classList.remove('on');f.classList.add('on');front=i;busy=false;if(again){again=false;refresh()}})});
 function changed(){dirty=true;sync();clearTimeout(timer);timer=setTimeout(refresh,450)}
 
@@ -139,7 +149,7 @@ function editor(b,i){var kids=[],inp;
     ch.addEventListener('click',function(){gallery('img',function(t){b.url=t.image;if(!one(alt.value)){b.alt=t.subject;alt.value=b.alt}paint();changed()})});
     alt.addEventListener('input',function(){b.alt=alt.value;changed()});u2.addEventListener('change',function(){var v=u2.value.trim();if(v&&!okUrl(v))return;b.url=v;paint();changed()});
     kids=[el('div',{class:'ed-pic'},[th,ch])].concat(field('Descripción de la imagen',alt),[el('div',{style:'margin-top:8px'},[u2])])}
-  else if(b.t==='video'){if(!D.videos.length)kids=[el('p',{class:'ed-note',text:'Todavía no hay vídeos públicos para elegir.'})];else{var sel=el('select',{'aria-label':'Vídeo'});D.videos.forEach(function(v){sel.appendChild(el('option',{value:v[0],text:v[1]}))});
+  else if(b.t==='video'){if(D.autoVideo)kids=[el('p',{class:'ed-note',text:'Aquí va el vídeo nuevo que toque en cada envío, con su miniatura y su botón. En la vista previa sale el último publicado.'})];else if(!D.videos.length&&!b.id)kids=[el('p',{class:'ed-note',text:'Todavía no hay vídeos públicos para elegir.'})];else{var sel=el('select',{'aria-label':'Vídeo'});D.videos.forEach(function(v){sel.appendChild(el('option',{value:v[0],text:v[1]}))});
     if(!b.id||!D.videos.some(function(v){return v[0]===b.id}))b.id=b.id||D.videos[0][0];if(!D.videos.some(function(v){return v[0]===b.id}))sel.insertBefore(el('option',{value:b.id,text:'El vídeo que ya tenía este email'}),sel.firstChild);sel.value=b.id;
     sel.addEventListener('change',function(){b.id=sel.value;changed()});kids=[sel,el('p',{class:'ed-note',style:'margin-top:8px',text:'Sale la miniatura, el título y el botón «Ver el vídeo en YouTube».'})]}}
   else if(b.t==='box')kids=[el('div',{class:'ed-box'},[el('b',{text:'Recuadro «Hazte miembro»'}),document.createTextNode('El recuadro azul de tus emails, con su botón. El texto lo pone solo, según el asunto.')])];
@@ -165,6 +175,7 @@ strip.addEventListener('click',function(e){var x=e.target.closest('button[data-a
 // ----- Imagen de arriba, galería y plantillas -----
 var hero=document.getElementById('ed-hero'),heroTh=hero.querySelector('.th'),heroOff=hero.querySelector('[data-off]');
 function paintHero(){var v=F.image.value;heroTh.classList.toggle('has',!!v);heroTh.style.backgroundImage=thumb(v);heroTh.textContent=v?(v.charAt(0)==='/'?'':'Imagen de fuera'):'Sin imagen';heroOff.hidden=!v}
+if(D.lockHero){hero.querySelector('[data-pick]').hidden=true;heroOff.remove();heroOff=document.createElement('i')}
 hero.querySelector('[data-pick]').addEventListener('click',function(){gallery('img',function(t){F.image.value=t.image;paintHero();changed()})});
 heroOff.addEventListener('click',function(){F.image.value='';paintHero();changed()});
 var dlg=document.getElementById('ed-gal'),grid=dlg.querySelector('.ed-grid'),find=dlg.querySelector('input'),topic=dlg.querySelector('select'),mode='img',done=null;
@@ -178,13 +189,13 @@ find.addEventListener('input',fill);topic.addEventListener('change',fill);dlg.ad
 var tplBtn=document.getElementById('ed-tpl');if(tplBtn)tplBtn.addEventListener('click',function(){gallery('tpl')});
 
 // ----- Arranque -----
-blocks=parse(D.body);if(D.video){var vb=blocks.filter(function(b){return b.t==='video'})[0];if(vb)vb.id=D.video;else blocks.push({t:'video',id:D.video})}else blocks=blocks.filter(function(b){return b.t!=='video'});
+blocks=parse(D.body);if(D.autoVideo){}else if(D.video){var vb=blocks.filter(function(b){return b.t==='video'})[0];if(vb)vb.id=D.video;else blocks.push({t:'video',id:D.video})}else blocks=blocks.filter(function(b){return b.t!=='video'});
 [F.subject,F.preheader].forEach(function(x){x.addEventListener('input',changed)});
 [].forEach.call(document.querySelectorAll('.ed-seg button'),function(x){x.addEventListener('click',function(){[].forEach.call(x.parentNode.children,function(y){y.setAttribute('aria-pressed',y===x)});document.querySelector('.ed-frame').classList.toggle('m',x.dataset.w==='m')})});
 form.addEventListener('submit',function(e){sync();if(!F.body.value){e.preventDefault();var n=document.getElementById('ed-count');n.textContent='Añade algún bloque con contenido antes de guardar.';return}dirty=false});
 window.addEventListener('beforeunload',function(e){if(dirty){e.preventDefault();e.returnValue=''}});
-paintHero();draw();root.hidden=false;refresh();if(D.fresh_start)dirty=true;
-})();`;
+paintHero();draw();first=[fresh(),videoId()];root.hidden=false;refresh();if(D.fresh_start)dirty=true;
+})();`.replace('__BLOCKS__', () => BLOCKS_JS);
 
 /** Quien tenga fijado o guardado el enlace antiguo (/admin/emails#escribir) llega al editor. */
 export const OLD_WRITE_JS = `if(location.hash==='#escribir')location.replace('${EDITOR}');`;
@@ -214,7 +225,11 @@ const STRIP = [
   ['hr', 'hr', 'Línea', { t: 'hr' }]
 ];
 
-export function makeEditorAdmin({ esc, num, flashBox, field, getCampaign, getTemplate, fillTemplate, framed, AUDIENCES, CAN_RECEIVE }) {
+/** De dónde se vino a editar una plantilla (la lista, con sus filtros y su página), para volver allí. Solo direcciones de esa lista. */
+export const tplBack = (v) => /^\/admin\/emails\/templates(\?[\w=&%.+-]{0,300})?$/.test(String(v || '')) ? String(v) : TPL;
+const TPL = '/admin/emails/templates';
+
+export function makeEditorAdmin({ esc, num, flashBox, field, getCampaign, getTemplate, fillTemplate, renderTemplate, framed, AUDIENCES, CAN_RECEIVE }) {
   async function view(pool, ctx) {
     const [aud, videos, tpl, edit, base] = await Promise.all([
       pool.query(`SELECT count(*)::int "all", count(*) FILTER (WHERE 'curso' = ANY(interests))::int curso FROM subscribers s WHERE ${CAN_RECEIVE}`),
@@ -223,13 +238,17 @@ export function makeEditorAdmin({ esc, num, flashBox, field, getCampaign, getTem
       ctx.query.id ? getCampaign(pool, ctx.query.id) : null,
       ctx.query.t ? getTemplate(pool, ctx.query.t) : null
     ]);
+    // Editar una plantilla en su sitio: se abre su texto tal cual, con sus marcas, y se guarda sobre ella.
+    const own = ctx.query.tpl ? await getTemplate(pool, ctx.query.tpl) : null;
+    if (ctx.query.tpl && !own) return `${head('Esa plantilla no existe', { back: [TPL, 'Plantillas'] })}`;
+    const back = tplBack(ctx.query.back);
     if (edit && edit.status !== 'draft') return `${head('Ese email ya se envió', { back: [BACK, 'Envíos'], sub: 'Un email enviado no se puede cambiar.' })}`;
     const from = !edit && base ? (await fillTemplate(pool, base)).mail : null;
-    const c = edit || (from && { ...from, audience: 'all' }) || { subject: '', preheader: '', body: '', image: null, youtube_id: null, audience: 'all' };
+    const c = own || edit || (from && { ...from, audience: 'all' }) || { subject: '', preheader: '', body: '', image: null, youtube_id: null, audience: 'all' };
     const n = aud.rows[0];
     const topics = [...new Set(tpl.rows.map(t => t.topic).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
     const data = {
-      body: c.body, video: c.youtube_id || '', limit: LIMIT, self: EDITOR, watch: youtubeUrl(''), fresh_start: Boolean(from),
+      body: c.body, video: c.youtube_id || '', limit: LIMIT, self: EDITOR, watch: youtubeUrl(''), fresh_start: Boolean(from), tpl: Boolean(own), autoVideo: autoVideo(own), lockHero: lockedImage(own),
       videos: videos.rows.map(v => [v.youtube_id, v.title]),
       links: [['Hazte miembro', JOIN_URL, 'Hazte miembro'], ['Descargar la guía', GUIDE_URL, 'Descargar la guía']],
       templates: tpl.rows.map(t => ({ id: Number(t.id), subject: t.subject, topic: t.topic || '', image: cleanImage(t.image)?.startsWith('/') ? t.image : '' })),
@@ -237,40 +256,55 @@ export function makeEditorAdmin({ esc, num, flashBox, field, getCampaign, getTem
       icons: Object.fromEntries(Object.keys(ICONS).map(k => [k, svg(k)]))
     };
     const hidden = (name, value) => `<input type="hidden" name="${name}" value="${esc(value ?? '')}">`;
-    return `${head(edit ? 'Editar borrador' : 'Escribir un email', { back: [BACK, 'Envíos'], sub: 'Lo montas por bloques y ves al lado el email tal como llegará.', actions: `<button type="button" class="sec" id="ed-tpl">Empezar desde una plantilla</button>` })}${flashBox(ctx.query)}
+    const code = (s) => `<code>${s}</code>`;
+    const marks = own && [`${code('{nombre}')} pone el nombre de cada persona`,
+      own.yearly && `${code('{año}')} el año del envío y ${code('{año_nuevo}')} el siguiente`, own.yearly && `lo escrito entre ${code('{solo 2026}')} y ${code('{/solo}')} sale solo si se envía ese año`,
+      autoVideo(own) && `${code('{titulo}')}, ${code('{resumen}')} y ${code('{puntos}')} salen de la descripción del vídeo en YouTube`,
+      own.kind === 'unica' && `${code('{suscriptores}')} son los del canal, a la centena de abajo`].filter(Boolean);
+    const top = own ? head('Editar plantilla', { back: [back, 'Plantillas'], sub: 'Lo montas por bloques y ves al lado el email tal como llegará. Los cambios valen para los próximos envíos.' })
+      : head(edit ? 'Editar borrador' : 'Escribir un email', { back: [BACK, 'Envíos'], sub: 'Lo montas por bloques y ves al lado el email tal como llegará.', actions: `<button type="button" class="sec" id="ed-tpl">Empezar desde una plantilla</button>` });
+    return `${top}${flashBox(ctx.query)}
 <noscript><div class="flash err">El editor necesita JavaScript.</div></noscript>
 <div class="ed" id="ed" hidden data-ed="${esc(JSON.stringify(data))}">
-<form class="ed-l" id="ed-form" method="post" action="/admin/emails/save">${field(ctx, edit?.id)}${hidden('from', 'editor')}${hidden('body', c.body)}${hidden('image', c.image)}${hidden('youtube_id', c.youtube_id)}
+<form class="ed-l" id="ed-form" method="post" action="/admin/emails/${own ? 'template-save' : 'save'}">${field(ctx, own?.id || edit?.id)}${hidden('from', 'editor')}${own ? hidden('back', back) : ''}${hidden('body', c.body)}${hidden('image', c.image)}${hidden('youtube_id', c.youtube_id)}
   <div class="card" data-loose><label for="es">Asunto</label><input id="es" name="subject" required maxlength="150" value="${esc(c.subject)}">
     <label for="ep">Texto de vista previa (opcional, sale junto al asunto)</label><input id="ep" name="preheader" maxlength="150" value="${esc(c.preheader)}"></div>
   <div class="card" data-loose><div class="ed-h">Imagen de arriba <span class="mut">opcional</span></div>
     <div class="ed-hero" id="ed-hero"><div class="th"></div><div><div class="do"><button type="button" class="sec" data-pick>Elegir imagen</button><button type="button" class="sec" data-off hidden>Quitar</button></div>
-    <p class="ed-note" style="margin-top:8px">Va a todo el ancho, encima del texto. Quien la pulsa va al vídeo de la membresía.</p></div></div></div>
-  <div class="card" data-loose><div class="ed-h">Contenido</div><div id="ed-blocks"></div>
+    <p class="ed-note" style="margin-top:8px">${lockedImage(own) ? 'La imagen de este email va con su tipo y no se cambia aquí.' : 'Va a todo el ancho, encima del texto.'}</p></div></div></div>
+  <div class="card" data-loose><div class="ed-h">Contenido</div>${marks ? `<p class="ed-note" style="margin:0 0 12px">Marcas que se rellenan solas: ${marks.join(' · ')}. Déjalas escritas tal cual.</p>` : ''}<div id="ed-blocks"></div>
     <div class="ed-add"><div class="ed-h">Añadir un bloque <span class="mut">se pone debajo del que tengas marcado</span></div>
     <div class="ed-car"><button type="button" class="sec" data-slide="-1" aria-label="Ver bloques anteriores">${svg('prev')}</button>
       <div class="ed-strip" id="ed-strip">${STRIP.map(([k, ic, label, , once]) => `<button type="button" data-add="${k}"${once ? ` data-once="${once}"` : ''}>${svg(ic)}${esc(label)}</button>`).join('')}</div>
       <button type="button" class="sec" data-slide="1" aria-label="Ver más bloques">${svg('next')}</button></div></div></div>
-  <div class="card" data-loose><label for="ea">Para quién</label><select id="ea" name="audience">${Object.entries(AUDIENCES).map(([k, l]) => `<option value="${k}"${k === c.audience ? ' selected' : ''}>${l} (${num(n[k])})</option>`).join('')}</select>
+  ${own ? `<div class="card" data-loose><p class="ed-note" style="margin:0 0 14px">Guardar no envía nada ni cambia si está aprobada. La despedida y el enlace de baja se añaden solos.</p>
+    <div class="ed-end"><button name="then" value="">Guardar plantilla</button><button class="sec" name="then" value="test">Guardar y enviarme una prueba</button><span class="ed-count" id="ed-count" role="status"></span></div></div>` : `<div class="card" data-loose><label for="ea">Para quién</label><select id="ea" name="audience">${Object.entries(AUDIENCES).map(([k, l]) => `<option value="${k}"${k === c.audience ? ' selected' : ''}>${l} (${num(n[k])})</option>`).join('')}</select>
     <p class="ed-note" style="margin:10px 0 14px">Guardar no envía nada. El enlace de baja se añade solo. Se envía desde la lista de Envíos.</p>
-    <div class="ed-end"><button name="then" value="">Guardar borrador</button><button class="sec" name="then" value="test">Guardar y enviarme una prueba</button><span class="ed-count" id="ed-count" role="status"></span></div></div>
+    <div class="ed-end"><button name="then" value="">Guardar borrador</button><button class="sec" name="then" value="test">Guardar y enviarme una prueba</button><span class="ed-count" id="ed-count" role="status"></span></div></div>`}
 </form>
 <div class="ed-r"><div class="ed-bar"><b>Así llegará</b><div class="ed-seg" role="group" aria-label="Tamaño de la vista previa"><button type="button" data-w="d" aria-pressed="true">Ordenador</button><button type="button" data-w="m" aria-pressed="false">Móvil</button></div></div>
   <div class="ed-inbox"><img src="/logo-emblem.png" alt=""><div><b>Capa Cero 3D</b><span id="ed-in-s"></span><span id="ed-in-p"></span></div></div>
   <div class="ed-frame"><iframe name="edpv0" title="Vista previa del email" class="on"></iframe><iframe name="edpv1" title="Vista previa del email"></iframe></div></div>
 </div>
-<form id="ed-pv" method="post" action="/admin/emails/render" target="edpv1" hidden>${field(ctx, edit?.id)}${['subject', 'preheader', 'body', 'image', 'youtube_id'].map(k => hidden(k, '')).join('')}</form>
+<form id="ed-pv" method="post" action="/admin/emails/render" target="edpv1" hidden>${field(ctx, own ? 0 : edit?.id)}${own ? hidden('tpl', own.id) : ''}${['subject', 'preheader', 'body', 'image', 'youtube_id'].map(k => hidden(k, '')).join('')}</form>
 <dialog class="ed-dlg" id="ed-gal"><header><b></b><input type="search" aria-label="Buscar"><select aria-label="Tema"><option value="">Todos los temas</option>${topics.map(t => `<option>${esc(t)}</option>`).join('')}</select><button type="button" class="sec" data-x>Cerrar</button></header><div class="ed-grid"></div></dialog>`;
   }
 
+  // El asunto ya relleno viaja en el título de la vista previa, para enseñarlo encima como se verá en la bandeja de entrada.
+  const titled = (mail) => mail.html.replace('<head>', `<head><title>${esc(mail.subject)}</title>`);
   /** La vista previa del editor: el email montado con lo que hay escrito ahora mismo, sin guardar nada. Enlaces y baja de prueba. */
   async function render(pool, ctx, res) {
     const b = ctx.body || {};
+    const own = b.tpl ? await getTemplate(pool, b.tpl) : null;
+    if (own) { // una plantilla: con sus marcas rellenas como al enviarla (vídeo, año, cifra) y su recuadro de miembros
+      const t = { ...own, subject: oneLine(b.subject, 150), preheader: oneLine(b.preheader, 150), body: String(b.body || '').replace(/\r\n?/g, '\n').slice(0, LIMIT), image: lockedImage(own) ? own.image : cleanImage(b.image), youtube_id: autoVideo(own) ? own.youtube_id : cleanVideo(b.youtube_id) };
+      return framed(res, titled(await renderTemplate(pool, t)));
+    }
     const saved = b.id ? await getCampaign(pool, b.id) : null;
-    const c = { subject: oneLine(b.subject, 150), preheader: oneLine(b.preheader, 150), body: String(b.body || '').slice(0, LIMIT), image: cleanImage(b.image), youtube_id: cleanVideo(b.youtube_id) };
+    const c = { subject: oneLine(b.subject, 150), preheader: oneLine(b.preheader, 150), body: String(b.body || '').replace(/\r\n?/g, '\n').slice(0, LIMIT), image: cleanImage(b.image), youtube_id: cleanVideo(b.youtube_id) };
     const members = Boolean(saved && (saved.kind !== 'manual' || saved.template_id)) && (await getConfig(pool)).members;
     const mail = campaignEmail(c, await campaignVideo(pool, c.youtube_id), unsubUrl(TEST_ID), { name: 'Alfonso', delivery: TEST_ID, members });
-    return framed(res, mail.html);
+    return framed(res, titled(mail));
   }
 
   return { view, render };
