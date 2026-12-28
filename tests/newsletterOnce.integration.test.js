@@ -35,7 +35,7 @@ if (!URL_DB) { test('integración versiones (omitida: falta TEST_DATABASE_URL)',
       CREATE TABLE admin_sessions (id bigserial PRIMARY KEY, admin_id bigint, token_hash text, ip text, user_agent text, expires_at timestamptz, revoked_at timestamptz);
       CREATE TABLE sync_runs (id bigserial PRIMARY KEY, source text, status text, started_at timestamptz DEFAULT now(), finished_at timestamptz, new_videos int, updated_videos int, error text);
       CREATE TABLE audit_log (id bigserial PRIMARY KEY, admin_id bigint, action text, detail jsonb, ip text, ts timestamptz DEFAULT now());`);
-    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|034|035|036|047|048|049|050|052|053|055|056|057|063|064|065)_/;
+    const wanted = /^(001|003|006|010|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|034|035|036|047|048|049|050|052|053|055|056|057|063|064|065|066)_/;
     for (const f of fs.readdirSync(new URL('../db/migrations/', import.meta.url)).filter(f => wanted.test(f)).sort()) await pool.query(fs.readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'));
     let outbox = [], reject = null;
     setMailTransport(async (m) => { if (m.to === reject) throw Object.assign(new Error('550 rejected as spam'), { responseCode: 550 }); outbox.push(m); });
@@ -58,7 +58,7 @@ if (!URL_DB) { test('integración versiones (omitida: falta TEST_DATABASE_URL)',
     const post = async (p, body) => decodeURIComponent((await call('POST', p, { cookie, body: { csrf: csrfFor(token), ...body } })).headers.location);
     const page = async (query) => (await call('GET', 'emails/templates', { cookie, query })).body;
     const vs = (await pool.query(`SELECT * FROM email_templates WHERE family = 'canal' ORDER BY position`)).rows, [old, ...live] = vs, tpl = live[1], id = String(tpl.id);
-    assert.ok(old.discarded && !old.approved); assert.equal(live.length, 4);
+    assert.ok(old.discarded && !old.approved); assert.equal(live.length, 4); assert.equal(new Set(vs.map(v => v.image)).size, 5, 'cada versión, con su imagen');
     for (const v of live) { assert.ok(v.approved && !v.discarded && v.auto_days === 5 && +v.auto_since === +old.auto_since, v.subject); assert.ok(fs.existsSync(new URL(`../public${v.image}`, import.meta.url))); assert.match(v.body, /^Hola, \{nombre\}:\n\n.*\{suscriptores\}.*\n\n\[\[Suscribirme al canal\]\]/s); }
     const add = async (email) => (await one(`INSERT INTO subscribers (email, first_name, status, consent_marketing, tracking_ok, consent_at) VALUES ($1, 'Luis', 'active', true, true, now()) RETURNING id`, [email])).id;
     const a = await add('a@x.es'), b = await add('b@x.es'), c = await add('c@x.es');
