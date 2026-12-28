@@ -1,5 +1,5 @@
-// api/_lib/newsletter/once.js - Plantillas «unica»: cada persona las recibe una sola vez. Las envía el administrador a quien aún no las tiene
-// y, si están encendidas (approved), salen solas a los `auto_days` días a quien se apunta en la web desde `auto_since`.
+// api/_lib/newsletter/once.js - Plantillas «unica»: un mismo email en varias versiones (`family`). A quien se apunta en la web desde `auto_since`
+// le llega sola una de las encendidas (approved) a los `auto_days` días, repartidas por igual para compararlas. A mano se envían como cualquier otra, también repetidas.
 // También la cifra {suscriptores} de sus textos: los suscriptores del canal de YouTube, redondeados hacia abajo.
 import { mailConfigured } from '../mail.js';
 import { fetchSubscriberCount } from '../youtube.js';
@@ -8,10 +8,8 @@ import { getConfig } from './config.js';
 import { CAN_RECEIVE } from './core.js';
 import { isPaused, weekday } from './schedule.js';
 
-/** SQL: ese envío le llegó, está de camino o se cortó a mitad y no se sabe. Lo rechazado y lo cancelado no cuentan: no lo ha recibido. */
-const taken = (d) => `(${d}.status IN ('pending','sending','sent') OR (${d}.status = 'failed' AND ${d}.error = 'Envío interrumpido'))`;
-/** SQL: la persona ya tiene esa plantilla. Los dos son expresiones SQL. */
-export const alreadyHas = (subscriber, template) => `EXISTS (SELECT 1 FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id WHERE d.subscriber_id = ${subscriber} AND c.template_id = ${template} AND ${taken('d')})`;
+/** Nombre de cada email con versiones, para el panel. */
+export const FAMILIES = { canal: 'Email del canal de YouTube' };
 
 const MARK = '{suscriptores}', KEY = 'yt_subscribers', FRESH_MS = 3600000;
 
@@ -44,25 +42,36 @@ export async function fillOnce(pool, t) {
   return Object.fromEntries(parts.map(k => [k, fillSubscribers(t[k], count)]));
 }
 
-/** Suma personas al envío de esa plantilla. Quien ya la tiene o no puede recibir emails se queda fuera. Devuelve cuántas entran. */
-export async function enqueueOnce(pool, t, ids) {
+/**
+ * Reparte personas entre versiones: cada una va a la que menos lleva asignadas y, si empatan, a una al azar.
+ * `counts`: Map de id de versión a cuántas lleva. Devuelve un Map de id de versión a personas.
+ */
+export function share(ids, versions, counts = new Map(), random = Math.random) {
+  const n = new Map(versions.map(v => [v, counts.get(v) || 0])), out = new Map(versions.map(v => [v, []]));
+  for (const id of ids) {
+    const least = Math.min(...n.values()), tied = versions.filter(v => n.get(v) === least), v = tied[Math.floor(random() * tied.length)];
+    out.get(v).push(id); n.set(v, least + 1);
+  }
+  return out;
+}
+
+/** Suma personas al envío automático de esa versión (uno por versión, que va creciendo). Quien ya tiene asignada una versión se queda fuera. Devuelve cuántas entran. */
+async function enqueueOnce(pool, t, ids) {
   if (!ids.length) return 0;
   const m = await fillOnce(pool, t);
   const { rowCount } = await pool.query(
-    `WITH p AS (SELECT s.id FROM subscribers s WHERE s.id = ANY($1::bigint[]) AND ${CAN_RECEIVE} AND NOT ${alreadyHas('s.id', '$2')}),
+    `WITH p AS (INSERT INTO email_once (family, subscriber_id, template_id) SELECT $7, s.id, $2 FROM subscribers s WHERE s.id = ANY($1::bigint[]) AND ${CAN_RECEIVE} ON CONFLICT DO NOTHING RETURNING subscriber_id),
           c AS (INSERT INTO email_campaigns (kind, subject, preheader, body, image, template_id, audience, status, started_at)
                 SELECT 'unica', $3, $4, $5, $6, $2, 'sel', 'sending', now() WHERE EXISTS (SELECT 1 FROM p)
                 ON CONFLICT (template_id) WHERE kind = 'unica' DO UPDATE SET subject = EXCLUDED.subject, preheader = EXCLUDED.preheader, body = EXCLUDED.body, image = EXCLUDED.image,
                   status = CASE WHEN email_campaigns.status = 'paused' THEN 'paused' ELSE 'sending' END RETURNING id)
-     INSERT INTO email_deliveries (campaign_id, subscriber_id) SELECT c.id, p.id FROM c, p
-     ON CONFLICT (campaign_id, subscriber_id) DO UPDATE SET status = 'pending', attempts = 0, error = NULL, bounce = NULL WHERE NOT ${taken('email_deliveries')}
-     RETURNING 1`, [ids, t.id, m.subject, m.preheader, m.body, t.image]);
+     INSERT INTO email_deliveries (campaign_id, subscriber_id) SELECT c.id, p.subscriber_id FROM c, p ON CONFLICT DO NOTHING RETURNING 1`, [ids, t.id, m.subject, m.preheader, m.body, t.image, t.family]);
   return rowCount;
 }
 
 /**
- * Envía las encendidas a quien le toca hoy, a la hora de los demás envíos y con sus mismas pausas, días y tope semanal (por persona).
- * Si ese día ya recibe otro email, o hay pausa, sale el siguiente día posible. Lo cancelado o rechazado no se reintenta solo.
+ * Envía una versión a quien le toca hoy, a la hora de los demás envíos y con sus mismas pausas, días y tope semanal (por persona).
+ * Si ese día ya recibe otro email, o hay pausa, sale el siguiente día posible. A quien ya recibió alguna versión, también a mano, no le llega.
  */
 export async function runOnce(pool, now = new Date()) {
   // Quien entra justo cuando termina el envío anterior podría quedarse sin salir: aquí se retoma.
@@ -70,16 +79,21 @@ export async function runOnce(pool, now = new Date()) {
   const cfg = await getConfig(pool), { day, time } = madrid(now);
   if (!cfg.on || !mailConfigured() || time < cfg.time || time >= DAY_END || isPaused(cfg, day) || !cfg.days.includes(weekday(day))) return { invited: 0 };
   if ((await pool.query('SELECT 1 FROM email_plan WHERE day = $1::date AND template_id IS NULL', [day])).rowCount) return { invited: 0 }; // «No enviar nada este día»
-  const { rows: list } = await pool.query(`SELECT * FROM email_templates WHERE kind = 'unica' AND approved AND NOT discarded AND auto_days IS NOT NULL AND auto_since IS NOT NULL ORDER BY position`);
+  const { rows: list } = await pool.query(`SELECT * FROM email_templates WHERE kind = 'unica' AND approved AND NOT discarded AND auto_days IS NOT NULL AND auto_since IS NOT NULL AND family IS NOT NULL ORDER BY position`);
   let invited = 0;
-  for (const t of list) { // de una en una: quien recibe la primera hoy ya no recibe la segunda
+  for (const family of new Set(list.map(t => t.family))) {
+    const versions = list.filter(t => t.family === family), [t] = versions;
     const { rows } = await pool.query(
       `SELECT s.id FROM subscribers s WHERE ${CAN_RECEIVE} AND s.guide_at IS NOT NULL AND s.consent_at >= $2 AND (s.consent_at AT TIME ZONE 'Europe/Madrid')::date + $3::int <= $1::date
-         AND NOT EXISTS (SELECT 1 FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id WHERE d.subscriber_id = s.id AND c.template_id = $4)
+         AND NOT EXISTS (SELECT 1 FROM email_once o WHERE o.family = $4 AND o.subscriber_id = s.id)
+         AND NOT EXISTS (SELECT 1 FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id JOIN email_templates v ON v.id = c.template_id WHERE d.subscriber_id = s.id AND v.family = $4 AND d.status IN ('pending','sending','sent'))
          AND NOT EXISTS (SELECT 1 FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id WHERE d.subscriber_id = s.id AND (d.status IN ('pending','sending') OR c.auto_day = $1::date OR (d.attempted_at AT TIME ZONE 'Europe/Madrid')::date = $1::date))
          AND (SELECT count(*) FROM email_deliveries d JOIN email_campaigns c ON c.id = d.campaign_id WHERE d.subscriber_id = s.id AND d.status = 'sent' AND c.audience <> 'sel' AND (d.attempted_at AT TIME ZONE 'Europe/Madrid')::date > $1::date - 7) < $5`,
-      [day, t.auto_since, t.auto_days, t.id, cfg.max]);
-    invited += await enqueueOnce(pool, t, rows.map(r => r.id));
+      [day, t.auto_since, t.auto_days, family, cfg.max]);
+    if (!rows.length) continue;
+    const { rows: had } = await pool.query('SELECT template_id, count(*)::int n FROM email_once WHERE family = $1 GROUP BY 1', [family]);
+    const parts = share(rows.map(r => r.id), versions.map(v => v.id), new Map(had.map(r => [r.template_id, r.n])));
+    for (const v of versions) invited += await enqueueOnce(pool, v, parts.get(v.id));
   }
   return { invited };
 }

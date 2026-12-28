@@ -467,3 +467,13 @@ export function page(res, title, body, { nonce, session, status = 200, nav = tru
 <script nonce="${nonce}">${THEME_HEAD}</script><style nonce="${nonce}">${ADMIN_CSS}${css}</style></head><body>${layout}${js}</body></html>`;
   res.status(status).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
 }
+
+const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' });
+/** Hace cuánto, en días de Madrid: «hoy», «ayer», «hace 5 días», «hace 3 meses». */
+export function ago(date, now = new Date()) {
+  const n = Math.round((Date.parse(DAY.format(now)) - Date.parse(DAY.format(new Date(date)))) / 86400000);
+  if (n < 1) return 'hoy';
+  if (n === 1) return 'ayer';
+  if (n < 60) return `hace ${n} días`;
+  return n < 730 ? `hace ${Math.round(n / 30.44)} meses` : `hace ${Math.round(n / 365.25)} años`;
+}
