@@ -2,6 +2,11 @@
 import { ADMIN_TRACKING, CAN_RECEIVE, COURSE_TRACKING, cleanEmail, looksMistyped, oneLine } from './core.js';
 import { btn, head, kpis, readSort, sortHead, sortPick } from '../panel/layout.js';
 import { INTERESTED, INTERESTED_LABEL, whereOf } from './interested.js';
+import { WALKS } from './webTrail.js';
+
+// Punto junto al nombre según lo que ha mirado en la web (WALKS)
+const WALK = { 1: ['#22c55e', 'Se dio un paseo por la web'], 2: ['#3b82f6', 'Curioseó más: 3 páginas o vídeos, o vio parte de un vídeo'] };
+const dot = (level) => `<span aria-hidden="true" style="display:inline-block;flex:none;width:11px;height:11px;border-radius:50%;background:${WALK[level][0]}"></span>`;
 
 const PAGE = 50, URL_BASE = '/admin/subscribers';
 const STATES = { '': 'Todos', si: 'Reciben emails', no: 'No reciben', int: INTERESTED_LABEL, baja: 'Bajas y direcciones que fallan', falla: 'Solo direcciones que fallan' };
@@ -55,7 +60,7 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
       mailCounts(pool, f.dias)
     ]);
     const pages = Math.max(1, Math.ceil(found / PAGE)), pg = Math.min(pages, Math.max(1, parseInt(ctx.query.pg, 10) || 1));
-    const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can, i.last_at keen_at, i.by_email, i.by_web FROM subscribers s LEFT JOIN (${INTERESTED}) i ON i.subscriber_id = s.id WHERE ${f.where} ORDER BY ${SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'} NULLS LAST, s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
+    const { rows } = await pool.query(`SELECT s.*, (${CAN_RECEIVE}) gets, (${CAN_ENABLE}) can, i.last_at keen_at, i.by_email, i.by_web, w.level walk FROM subscribers s LEFT JOIN (${INTERESTED}) i ON i.subscriber_id = s.id LEFT JOIN (${WALKS}) w ON w.subscriber_id = s.id WHERE ${f.where} ORDER BY ${SORTS[f.sort.key]} ${f.sort.dir < 0 ? 'DESC' : 'ASC'} NULLS LAST, s.created_at DESC, s.id DESC LIMIT ${PAGE} OFFSET ${(pg - 1) * PAGE}`, f.params);
     const csrf = `<input type="hidden" name="csrf" value="${esc(ctx.session.csrf)}">`;
     const keep = csrf + Object.entries({ q: f.q, st: f.st, o: f.o, pais: f.pais, orden: f.orden, dias: dias(f), pg }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
     const opt = (v, l, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
@@ -80,9 +85,10 @@ export function makeSubscribersAdmin({ esc, fmtDate, num, flashBox, audit }) {
   <form method="post" action="${URL_BASE}/receive" id="bulk" class="acts bulk">${keep}<input type="hidden" name="expect" value="${found}">
     <select name="scope" aria-label="A cuáles"><option value="sel">Marcadas</option><option value="all">Las ${num(found)} de esta búsqueda</option></select>
     <button name="act" value="on" class="go">Activar</button><button name="act" value="off">Desactivar</button></form>
-  <div class="card scroll"><table class="rows" data-server><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th>${SORT_COLS.map(([key, label]) => sortHead(label, key, f.sort, (o) => listUrl(f, 1, o), { desc: key === 'alta', pick: { pais: 'pais', origen: 'o', estado: 'st' }[key] })).join('')}<th></th></tr>
+  <div class="card scroll"><div style="display:flex;flex-wrap:wrap;gap:6px 20px;margin:0 0 6px">${Object.entries(WALK).map(([k, [, l]]) => `<span style="display:inline-flex;align-items:center;gap:8px">${dot(k)}${l}</span>`).join('')}</div>
+  <p class="mut" style="margin:0 0 12px">Sin punto: solo la guía o el email, o no se sabe (no aceptó las cookies o se apuntó antes del 26/12/2026).</p><table class="rows" data-server><tr><th class="pick"><input type="checkbox" id="all" aria-label="Marcar todas las de esta página"></th>${SORT_COLS.map(([key, label]) => sortHead(label, key, f.sort, (o) => listUrl(f, 1, o), { desc: key === 'alta', pick: { pais: 'pais', origen: 'o', estado: 'st' }[key] })).join('')}<th></th></tr>
   ${rows.map(r => `<tr><td class="pick"><input type="checkbox" name="ids" value="${r.id}" form="bulk" aria-label="Marcar ${esc(r.email)}"></td>
-    <td><a href="/admin/emails/stats?persona=${r.id}">${esc(r.email)}</a><div class="mut">${esc([r.first_name, r.last_name].filter(Boolean).join(' '))}</div></td>
+    <td>${r.walk ? `<a href="/admin/emails/web?persona=${r.id}" title="${WALK[r.walk][1]}. Ver lo que hizo" aria-label="${WALK[r.walk][1]}. Ver lo que hizo" style="display:inline-block;margin-right:8px;text-decoration:none">${dot(r.walk)}</a>` : ''}<a href="/admin/emails/stats?persona=${r.id}">${esc(r.email)}</a><div class="mut">${esc([r.first_name, r.last_name].filter(Boolean).join(' '))}</div></td>
     <td class="mut" data-l="País">${esc(r.country || '—')}</td><td class="mut" data-l="Origen">${esc(r.source)}</td><td class="mut" data-l="Se apuntó" style="white-space:nowrap">${fmtDate(r.created_at)}</td><td>${state(r)}${r.keen_at ? `<div class="tags"><span class="tag warn" title="Pulsó «Hazte miembro» ${whereOf(r)}">Interesado</span></div><div class="mut">pulsó el ${fmtDate(r.keen_at).split(',')[0]}</div>` : ''}</td>
     <td><div class="acts"><a href="/admin/emails/stats?persona=${r.id}#editar">Editar</a>${r.gets ? one(r, 'off', 'Desactivar') : r.can ? one(r, 'on', 'Activar', ' class="go"') : ''}</div></td></tr>`).join('') || '<tr><td colspan="7" class="mut">Sin resultados.</td></tr>'}
   </table>${pages > 1 ? `<div class="acts pager">${pg > 1 ? `<a href="${esc(listUrl(f, pg - 1))}">Anterior</a>` : ''}<span class="mut">Página ${pg} de ${pages}</span>${pg < pages ? `<a href="${esc(listUrl(f, pg + 1))}">Siguiente</a>` : ''}</div>` : ''}</div>

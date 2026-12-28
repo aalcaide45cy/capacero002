@@ -38,6 +38,15 @@ export async function saveSteps(pool, b) {
 }
 
 // ---------- Panel ----------
+/**
+ * Quién se ha dado un paseo por la web: level 1, miró algo más que la guía y la página donde se apuntó; level 2, vio 3 páginas o vídeos distintos o al menos la cuarta parte de un vídeo.
+ * No cuentan la guía, la política de privacidad, irse ni cerrar ventanas. Quien no llega a eso no sale.
+ */
+export const WALKS = `SELECT subscriber_id, CASE WHEN places >= 3 OR watched THEN 2 ELSE 1 END level FROM (
+    SELECT t.subscriber_id, count(DISTINCT s.path) places, bool_or(s.kind IN ('progress', 'done')) watched, bool_or(NOT (s.kind = 'page' AND s.id = (SELECT min(f.id) FROM web_steps f WHERE f.trail = s.trail))) moved
+    FROM web_steps s JOIN web_trails t ON t.id = s.trail
+    WHERE t.subscriber_id IS NOT NULL AND s.kind <> 'leave' AND NOT (s.kind = 'click' AND s.label ~* '^(cerrar|close|×|✕)') AND s.path !~ '^/(guia|politica-privacidad)(/|$)'
+    GROUP BY 1) x WHERE moved`;
 /** Cada paso con su persona (p) y los segundos desde el anterior. El tiempo tras salir no cuenta. */
 const STEPS = `SELECT s.*, coalesce('s' || t.subscriber_id, 'r' || t.request_id) p, extract(epoch FROM s.at - lag(s.at) OVER w) gap, lag(s.kind) OVER w prev
   FROM web_steps s JOIN web_trails t ON t.id = s.trail WINDOW w AS (PARTITION BY coalesce('s' || t.subscriber_id, 'r' || t.request_id) ORDER BY s.at, s.id)`;

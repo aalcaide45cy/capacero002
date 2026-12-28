@@ -63,6 +63,8 @@ En YouTube se pone `https://www.capacero3d.com/guia?v=ID_DEL_VIDEO`. En los mens
 
 La política (apartado 5) habla de páginas, vídeos y botones: no se guarda lo que buscan ni lo que escriben. Los bloques con `data-no-trail` (apuntes, copias, código QR) y los formularios no cuentan. Solo se ve el navegador donde se apuntó; lo que pasa dentro de YouTube, no.
 
+En `/admin/subscribers`, el punto junto al nombre sale de `WALKS`: verde, miró algo más que la guía y la página donde se apuntó; azul, 3 páginas o vídeos distintos o el 25 % de un vídeo.
+
 ## Membresía y vídeos «primero para miembros»
 
 - El vídeo que explica la membresía está en `MEMBERS_VIDEO` (`core.js`). Dos plantillas tratan de él y los demás emails automáticos llevan un recuadro final «Hazte miembro», que se quita en Envíos.
