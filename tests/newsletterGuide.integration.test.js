@@ -183,6 +183,15 @@ if (!URL_DB) { test('integración guía (omitida: falta TEST_DATABASE_URL)', { s
       const { id } = await one(`SELECT id FROM subscribers WHERE email = 'web@x.es'`);
       const seen = await web({ persona: String(id) }); assert.match(seen, /Visita 2 .*Usó el buscador.*Abrió el vídeo <b>Mi &lt;b&gt;vídeo.*Visita 1 .*Entró en <b>Portada/s);
       if (process.env.PANEL_WEB) { fs.writeFileSync(process.env.PANEL_WEB, await web()); fs.writeFileSync(`${process.env.PANEL_WEB}.persona.html`, seen); }
+      // Punto en Suscriptores: nada por la guía, el alta en portada o cerrar la ventana; verde si mira algo más; azul con 3 sitios o parte de un vídeo
+      const go = (...s) => send({ trail: T, steps: s.map(([kind, path, label = '']) => ({ kind, path, label })) });
+      const color = async (...s) => { await pool.query('DELETE FROM web_steps'); await go(...s); const b = (await call('GET', 'subscribers', { cookie, query: { q: 'web@x.es' } })).body; assert.match(b, /Curioseó más.*Sin punto/s); if (process.env.PANEL_WEB) fs.writeFileSync(`${process.env.PANEL_WEB}.sus.html`, b); return /emails\/web\?persona=\d+"[^>]*>.*?background:(#\w+)/.exec(b)?.[1] || null; };
+      const G = '#22c55e', B = '#3b82f6';
+      assert.equal(await color(['page', '/guia'], ['click', '/guia', 'x'], ['page', '/politica-privacidad'], ['leave', '/']), null);
+      assert.equal(await color(['page', '/'], ['click', '/', 'Cerrar'], ['leave', '/']), null);
+      assert.equal(await color(['page', '/guia'], ['page', '/']), G); assert.equal(await color(['page', '/'], ['click', '/', 'Bambu Studio']), G);
+      assert.equal(await color(['page', '/'], ['video', '/video/a'], ['play', '/video/a']), G);
+      assert.equal(await color(['page', '/'], ['video', '/video/a'], ['progress', '/video/a']), B); assert.equal(await color(['page', '/'], ['video', '/video/a'], ['video', '/video/b']), B);
       assert.match(await web({ persona: '999999' }), /no hay datos de la web/);
       await call('POST', 'newsletter/baja', { body: { t: unsubToken(id) } }); assert.equal(await steps(), 0, 'la baja borra el recorrido');
       await send({ trail: T, steps: [page] }); assert.equal(await steps(), 0);
