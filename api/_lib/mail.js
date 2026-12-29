@@ -20,7 +20,7 @@ function cloudflareSocket({ host, port }, done) {
     if (settled) return;
     settled = true;
     clearTimeout(timer);
-    if (err) { socket.destroy(); done(err); } else done(null, { connection: socket, secured: true });
+    if (err) { socket.destroy(); done(Object.assign(err, { command: 'CONN' })); } else done(null, { connection: socket, secured: true });
   };
   const socket = tls.connect({ host, port, servername: host });
   const timer = setTimeout(() => finish(new Error('El servidor de correo no responde')), 10000);

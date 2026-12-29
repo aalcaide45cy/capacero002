@@ -530,6 +530,11 @@ if (!URL_DB) { test('integración newsletter (omitida: falta TEST_DATABASE_URL)'
       setMailTransport(async () => { throw Object.assign(new Error('450 Mail send limit exceeded.'), { responseCode: 450 }); });
       for (let i = 0; i < 40; i++) await sendNext(pool);
       { const { rows: [r] } = await pool.query(`SELECT count(*) FILTER (WHERE status = 'failed')::int malos, max(attempts)::int veces FROM email_deliveries WHERE error LIKE '%limit exceeded%'`); assert.equal(r.malos, 0); assert.ok(r.veces > 3); }
+      // Tampoco si no se llega a conectar con el servidor: ni se pierde el email ni se retira a la persona
+      setMailTransport(async () => { throw Object.assign(new Error('El servidor de correo no responde'), { command: 'CONN' }); });
+      for (let i = 0; i < 80; i++) assert.equal((await sendNext(pool)).wait, 600000);
+      setMailTransport(async () => { throw new Error('fallo raro'); }); await sendNext(pool);
+      { const { rows: [r] } = await pool.query(`SELECT count(*) FILTER (WHERE d.status = 'failed')::int malos, count(*) FILTER (WHERE d.status = 'pending')::int esperan, count(d.bounce)::int rechazos, count(*) FILTER (WHERE s.status <> 'active')::int fuera FROM email_deliveries d JOIN subscribers s ON s.id = d.subscriber_id WHERE d.campaign_id = (SELECT max(id) FROM email_campaigns WHERE status = 'sending')`); assert.deepEqual(r, { malos: 1, esperan: 5, rechazos: 0, fuera: 0 }); }
       await pool.query(`DELETE FROM email_campaigns WHERE status = 'sending'; DELETE FROM subscribers WHERE source = 'ritmo'`);
       await post('emails/save', { subject: 'B1', body: 'x' }); await post('emails/save', { subject: 'B2', body: 'x' });
       { const { rows } = await pool.query(`SELECT id FROM email_campaigns WHERE status = 'draft'`); assert.match(await post('emails/delete', { ids: rows.map(r => String(r.id)) }), new RegExp(`${rows.length} borradores borrados`)); }

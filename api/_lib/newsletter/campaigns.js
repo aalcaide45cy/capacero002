@@ -6,11 +6,19 @@ import { getConfig } from './config.js';
 import { reaches } from './schedule.js';
 import { isSponsored } from './videoText.js';
 
-// Pausa entre un email y el siguiente, y topes por hora. IONOS admite 50 por hora con 0 a 7 días de contrato, 100 hasta el día 14, 400 hasta el 30 y 500 después.
+// Lo que admite IONOS por hora según los días del buzón: 50 los días 0 a 7, 100 hasta el 14, 400 hasta el 30 y 500 después.
+// No se sabe desde cuándo cuenta: el 24/12/2026 todavía cortaba a los 50, así que se cuenta desde ese día, que es lo más tarde que pudo empezar.
 // Los envíos grandes dejan sitio a la guía, y los dos a los emails de confirmación, que salen al momento y sin pasar por aquí.
-export const PACE = { gapMs: 5000, hourly: 30, guideHourly: 40 };
+const MAILBOX_DAY_0 = Date.parse('2026-12-24T23:59:59Z');
+const TIERS = [[31, { hourly: 430, guideHourly: 465 }], [15, { hourly: 340, guideHourly: 370 }], [8, { hourly: 70, guideHourly: 85 }], [-Infinity, { hourly: 30, guideHourly: 40 }]];
+/** Topes por hora que tocan en una fecha. Suben solos, siempre por debajo de los de IONOS. */
+export const hourlyCaps = (at = Date.now()) => TIERS.find(([days]) => (at - MAILBOX_DAY_0) / 86400000 >= days)[1];
+
+/** Pausa entre un email y el siguiente. `hourly` y `guideHourly` solo se escriben en las pruebas. */
+export const PACE = { gapMs: 5000, hourly: null, guideHourly: null };
+export const hourlyCap = (guide = false) => { const k = guide ? 'guideHourly' : 'hourly'; return PACE[k] ?? hourlyCaps()[k]; };
 const RETRY_MS = 10 * 60000; // espera tras un «inténtalo más tarde» del servidor
-const MAX_ATTEMPTS = 3;
+const MAX_ATTEMPTS = 10;
 
 export async function campaignVideo(pool, youtubeId) {
   if (!youtubeId) return null;
@@ -67,7 +75,7 @@ export async function sendNext(pool) {
   if (!c) return { wait: null };
   // Cupo por hora: si está lleno, se espera a que caduque el intento que lo libera.
   const { rows: [full] } = await pool.query(
-    `SELECT extract(epoch FROM attempted_at + interval '1 hour' - now())::float8 AS secs FROM email_deliveries WHERE attempted_at > now() - interval '1 hour' ORDER BY attempted_at DESC OFFSET $1 LIMIT 1`, [(c.kind === 'guia1' ? PACE.guideHourly : PACE.hourly) - 1]);
+    `SELECT extract(epoch FROM attempted_at + interval '1 hour' - now())::float8 AS secs FROM email_deliveries WHERE attempted_at > now() - interval '1 hour' ORDER BY attempted_at DESC OFFSET $1 LIMIT 1`, [hourlyCap(c.kind === 'guia1') - 1]);
   if (full) return { wait: Math.ceil(full.secs * 1000) + 1000, stopped: 'cupo' };
   if (!await takeTurn(pool)) return { wait: PACE.gapMs };
   try {
@@ -94,15 +102,18 @@ async function deliver(pool, c) {
   } catch (err) {
     const msg = String(err.message || err).slice(0, 300);
     if (retryable(err)) {
-      // Un fallo de conexión o de contraseña no es culpa del destinatario: se conserva y se deja para la próxima tarea programada.
-      const ownFault = !err.responseCode || err.code === 'EAUTH', quota = /limit exceeded/i.test(msg); // el cupo del buzón tampoco es culpa suya
+      // Un fallo de conexión o de contraseña no es culpa del destinatario: se conserva sin contar los intentos. Con la contraseña mal se espera a la próxima tarea programada, para no insistir.
+      const ownFault = !err.responseCode || err.code === 'EAUTH' || err.command === 'CONN', quota = /limit exceeded/i.test(msg); // el cupo del buzón tampoco es culpa suya
       await mark(!ownFault && !quota && d.attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', msg);
       await pool.query('UPDATE email_campaigns SET last_error = $2 WHERE id = $1', [c.id, msg]);
-      return { wait: ownFault ? null : RETRY_MS, stopped: 'error' };
+      return { wait: err.code === 'EAUTH' ? null : RETRY_MS, stopped: 'error' };
     }
     await mark('failed', msg);
-    await pool.query('UPDATE email_deliveries SET bounce = $2 WHERE id = $1', [d.id, classifyBounce(err.responseCode, msg)]);
-    await retireIfDead(pool, d.subscriber_id);
+    // Solo cuenta como rechazo de la dirección si lo ha dicho el servidor de correo.
+    if (err.responseCode) {
+      await pool.query('UPDATE email_deliveries SET bounce = $2 WHERE id = $1', [d.id, classifyBounce(err.responseCode, msg)]);
+      await retireIfDead(pool, d.subscriber_id);
+    }
     await finish(pool);
     return { wait: PACE.gapMs, failed: 1 };
   }
