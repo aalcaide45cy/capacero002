@@ -13,7 +13,7 @@ import { guideCsv, makeGuideVisitsView } from './guideVisits.js';
 import { makeWebTrailView } from './webTrail.js';
 import { parseContacts } from './importContacts.js';
 import { fillVideo, videoFields } from './videoText.js';
-import { PACE, campaignVideo, dispatch, startCampaign, startSelected } from './campaigns.js';
+import { PACE, campaignVideo, dispatch, hourlyCap, startCampaign, startSelected } from './campaigns.js';
 import { ago, btn, head, readSort, sortHead, sortPick } from '../panel/layout.js';
 import { EDITOR, autoVideo, cleanImage, cleanVideo, lockedImage, makeEditorAdmin, tplBack } from './editorUi.js';
 
@@ -108,7 +108,7 @@ export function makeNewsletterAdmin({ esc, fmtDate, num, flashBox, audit }) {
 
   /** Lo que tarda en salir una tanda, contando la pausa y el tope por hora. */
   function eta(n) {
-    const secs = Math.max(n * (PACE.gapMs / 1000 + 1), Math.floor((n - 1) / PACE.hourly) * 3600), m = Math.ceil(secs / 60);
+    const secs = Math.max(n * (PACE.gapMs / 1000 + 1), Math.floor((n - 1) / hourlyCap()) * 3600), m = Math.ceil(secs / 60);
     return secs < 60 ? 'menos de un minuto' : m === 1 ? '1 minuto' : m < 90 ? `unos ${m} minutos` : `unas ${Math.round(m / 60)} horas`;
   }
 
